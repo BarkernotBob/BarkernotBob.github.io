@@ -1,0 +1,19 @@
+{
+  "name": "site-hygiene",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "quartz": {
+    "name": "site-hygiene",
+    "displayName": "Site Hygiene",
+    "description": "Keeps placeholder text, empty folders and raw plugin markup from reaching visitors",
+    "version": "1.0.0",
+    "category": "transformer"
+  }
+}

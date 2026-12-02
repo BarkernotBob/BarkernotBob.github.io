@@ -800,3 +800,59 @@ footer:has(> ul) > p { display: none; }
 .giscus-frame {
   margin-top: 2.5rem;
 }
+
+// ============================================================
+//  UI/UX review fixes (Dec 2026)
+// ============================================================
+
+// Side gutter at EVERY width. Quartz only pads the grid below the desktop
+// breakpoint, so between ~1200px and ~1700px (where the 3 columns fill the
+// whole .page max-width) the wordmark, sidebar and home cards touched the
+// screen edge. One rule on the shared container covers every page type.
+@media all and (min-width: 1201px) {
+  .page > #quartz-body { padding-left: 1.5rem; padding-right: 1.5rem; }
+}
+
+// Home tag chips the page script hides (tag used by no page) must stay hidden
+// even though the chip styles set a display value.
+.home-splash .splash-foot a[hidden] { display: none !important; }
+
+// Inline admonitions: Obsidian's `[!!type|text|color]` rendered by the
+// site-hygiene plugin instead of showing as raw code.
+.inline-callout {
+  display: inline-block;
+  padding: 0.35rem 0.75rem;
+  border-left: 3px solid var(--secondary);
+  border-radius: 6px;
+  background: var(--highlight);
+  color: var(--darkgray);
+  line-height: 1.5;
+}
+.inline-callout-warning, .inline-callout-caution { border-left-color: var(--tertiary); }
+
+// 404 page: centered message inside the normal frame.
+body[data-slug="404"] .center article { padding: 3rem 0; }
+
+// Mobile: the menu button sat alone in ~150px of empty space (desktop-sized
+// sidebar padding + page-header margin). Tighten both so the button sits just
+// above the breadcrumbs.
+@media all and (max-width: 800px) {
+  #quartz-body > .left.sidebar { padding-top: 0.5rem !important; padding-bottom: 0 !important; }
+  #quartz-body > .center > .page-header { margin-top: 0.5rem !important; }
+  // The edge fade on the scrollable section nav covered the first link's first
+  // letter. Extend the nav into the gutter by the fade width so the fade sits
+  // over empty gutter, not over "Notes".
+  .topbar .rr-nav { box-sizing: border-box; margin-left: -14px; margin-right: -14px; padding-left: 14px; padding-right: 14px; width: calc(100% + 28px); }
+}
+
+// Links to unpublished notes (marked "broken" by the site-hygiene plugin) read
+// as plain text: no link styling, not clickable, no hover preview.
+a.internal.broken {
+  pointer-events: none;
+  cursor: text;
+  color: inherit;
+  font-weight: inherit;
+  background: none;
+  padding: 0;
+  opacity: 1;
+}

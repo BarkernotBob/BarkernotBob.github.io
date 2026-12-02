@@ -1,5 +1,6 @@
 ---
 title: Hexchain 3D
+description: "BlockChain with hexagonal pieces. Connect 4 in a row on a 3D board."
 created: 06/24/26
 order: 2
 publish: true

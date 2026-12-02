@@ -495,7 +495,7 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
       if (!article) return
       const seen = new Set()
       const links = []
-      article.querySelectorAll("a.internal").forEach((a) => {
+      article.querySelectorAll("a.internal:not(.broken)").forEach((a) => {
         if (a.closest(".tags") || a.classList.contains("tag-link")) return
         let key = ""
         try { key = new URL(a.href).pathname } catch (e) { return }
@@ -639,6 +639,34 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
     }
     document.addEventListener("nav", quartzHomeRecent)
     quartzHomeRecent()
+  `)
+
+  // --- Home tag chips (custom) -----------------------------------------------
+  // The "browse by tag" chips are hand-picked in content/index.md. Hide any chip
+  // whose tag no published page uses, so a renamed or retired tag can never
+  // send a visitor to an empty or missing tag page.
+  componentResources.afterDOMLoaded.push(`
+    async function quartzHomeTags() {
+      const chips = document.querySelectorAll('.home-splash .splash-foot a[href^="/tags/"]')
+      if (!chips.length) return
+      try {
+        const res = await fetch("/static/contentIndex.json")
+        const idx = await res.json()
+        const used = new Set()
+        Object.entries(idx).forEach(([slug, e]) => {
+          if (slug.startsWith("tags/")) return
+          ;(e.tags || []).forEach((t) => used.add(String(t).toLowerCase()))
+        })
+        chips.forEach((a) => {
+          const tag = decodeURIComponent(a.getAttribute("href").slice("/tags/".length)).toLowerCase()
+          a.hidden = !used.has(tag)
+        })
+      } catch (e) {
+        console.error("[home-tags]", e)
+      }
+    }
+    document.addEventListener("nav", quartzHomeTags)
+    quartzHomeTags()
   `)
   // --------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 # Reader features: Ko-fi · RSS · Comments
 
-Three reader-facing features were added to the site. **RSS** already works. **Ko-fi** and
-**comments** each need a couple of values from you before they switch on. None of this
+Three reader-facing features were added to the site. **RSS** and **Ko-fi** already work.
+**Comments** need a couple of values from you before they switch on. None of this
 requires code knowledge — each step is "open this file, change this line."
 
 After any change here: double-click **Preview Website.command** to check it, then
@@ -9,30 +9,16 @@ After any change here: double-click **Preview Website.command** to check it, the
 
 ---
 
-## 1. Ko-fi "Support me" button
+## 1. Ko-fi "Support me" link (on)
 
-A small floating **Support me** button sits in the bottom-right corner of every page and
-opens your Ko-fi page in a new tab.
+Your Ko-fi page (https://ko-fi.com/theprofit) is linked in two places:
 
-**To turn it on — one value:**
+- **Home page:** a "☕ Support me on Ko-fi" button next to "Subscribe via RSS".
+  Edit it in `content/index.md`.
+- **Every other page:** a footer line at the bottom. Edit it in
+  `quartz.config.default.yaml`, under `github:quartz-community/footer` → `links`.
 
-1. Find your Ko-fi page name — the part after `ko-fi.com/` in your profile link. If your
-   page is `https://ko-fi.com/isaiahbarker`, your name is `isaiahbarker`.
-2. Open **`quartz/components/Body.tsx`**. Near the top, change this line:
-
-   ```js
-   const KOFI_NAME = ""
-   ```
-
-   to your name in the quotes:
-
-   ```js
-   const KOFI_NAME = "isaiahbarker"
-   ```
-3. Preview, then Publish.
-
-While `KOFI_NAME` is left empty (`""`), the button simply doesn't show — so nothing breaks
-if you forget. You only need your Ko-fi page *name*, not your login.
+If your Ko-fi name ever changes, update the link in both files.
 
 ---
 
@@ -106,6 +92,6 @@ Open the repo, click **Watch** (top-right) → **Custom** → tick **Discussions
 
 | Feature  | Files involved                                                              | Needs from you                          |
 | -------- | -------------------------------------------------------------------------- | --------------------------------------- |
-| Ko-fi    | `quartz/components/Body.tsx`, `quartz/styles/custom.scss`                   | Your Ko-fi page name                    |
+| Ko-fi    | `content/index.md`, `quartz.config.default.yaml` (footer)                   | Nothing (already on)                    |
 | RSS      | `quartz/components/Head.tsx`, `content/index.md` (feed already auto-built)  | Nothing (verify `/index.xml` once)      |
 | Comments | `quartz.config.default.yaml`, `quartz/styles/custom.scss`                   | Enable Discussions + 2 giscus IDs       |

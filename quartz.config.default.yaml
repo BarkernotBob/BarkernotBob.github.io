@@ -263,11 +263,10 @@ plugins:
       # excluded separately under layout.byPageType below.
       condition: not-index
   - source: github:quartz-community/footer
-    enabled: false
+    enabled: true
     options:
       links:
-        GitHub: https://github.com/jackyzha0/quartz
-        Discord Community: https://discord.gg/cRFFHYye7t
+        "☕ Support me on Ko-fi": https://ko-fi.com/theprofit
   - source: github:quartz-community/recent-notes
     enabled: false
   - source: github:quartz-community/spacer

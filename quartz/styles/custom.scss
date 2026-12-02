@@ -367,6 +367,8 @@ blockquote {
     border-bottom: 1px solid var(--lightgray);
     border-left: 3px solid transparent;
     transition: background 0.18s ease, border-color 0.18s ease, padding-left 0.18s ease;
+    // The whole row opens its title link (cardClick.inline.ts).
+    cursor: pointer;
   }
   .section-li > .section:hover {
     background: color-mix(in srgb, var(--secondary) 7%, transparent);

@@ -1,5 +1,7 @@
 ---
 title: Protestant Sabbath Theology
+aliases:
+  - games/Protestant-Sabbath-Theology
 publish: true
 tags:
   - bible

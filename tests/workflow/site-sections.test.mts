@@ -10,6 +10,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
+import os from "node:os"
+import { execFileSync } from "node:child_process"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -65,13 +67,33 @@ test("Publish and Preview agree on where apps go", () => {
   }
 })
 
-test("launcher scripts skip apps that already have a page anywhere in content/", () => {
-  for (const s of scripts) {
-    assert.match(
-      s.src,
-      /grep -rqF --include='\*\.md' "data-static-redirect=\\"\/static\/\$\{fname\}\\"" content; then continue; fi/,
-      `${s.name} lost the duplicate-page guard`,
+test("launcher scripts skip apps that already have a published page anywhere in content/", () => {
+  // Run each script's real guard (bash-compatible) against a scratch content/ tree.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "launch-guard-"))
+  const page = (rel: string, fname: string, extra = "") => {
+    fs.mkdirSync(path.dirname(path.join(tmp, "content", rel)), { recursive: true })
+    fs.writeFileSync(
+      path.join(tmp, "content", rel),
+      `---\ntitle: x\n${extra}---\n<a data-static-redirect="/static/${fname}">go</a>\n`,
     )
+  }
+  page("notes/Theology/Has A Page.md", "HasPage.html")
+  page("notes/Draft Only.md", "DraftOnly.html", "publish: false\n")
+  try {
+    for (const s of scripts) {
+      const m = s.src.match(/^\s*(if grep -rlF[^]*?then continue; fi)$/m)
+      assert.ok(m, `${s.name} lost the duplicate-page guard`)
+      const skips = (fname: string) =>
+        execFileSync("bash", ["-c", `fname='${fname}'; for _ in 1; do ${m[1]}; echo create; done`], {
+          cwd: tmp,
+          encoding: "utf8",
+        }).trim() === ""
+      assert.equal(skips("HasPage.html"), true, `${s.name}: would duplicate a page filed elsewhere`)
+      assert.equal(skips("DraftOnly.html"), false, `${s.name}: an unpublished note hid the app`)
+      assert.equal(skips("Brand-New.html"), false, `${s.name}: a new app got no page`)
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
   }
 })
 

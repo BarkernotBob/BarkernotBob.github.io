@@ -382,7 +382,7 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
           const a = li.querySelector(".desc a")
           if (!desc || !a || desc.querySelector(".desc-text")) return
           let slug = ""
-          try { slug = new URL(a.href).pathname.replace(/^\\//, "").replace(/\\/$/, "") } catch (e) { return }
+          try { slug = decodeURIComponent(new URL(a.href).pathname).replace(/^\\//, "").replace(/\\/$/, "") } catch (e) { return }
           const entry = idx[slug] || idx[slug + "/index"]
           if (!entry || !entry.content) return
           // contentIndex.json stores text HTML-escaped ("Ball&amp;Chain"); textContent

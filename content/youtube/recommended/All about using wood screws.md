@@ -1,5 +1,7 @@
 ---
 title: "What Pros Know About Screws. That Beginners Don't."
+aliases:
+  - youtube/All-about-using-wood-screws
 url: https://m.youtube.com/watch?v=SMYbr93rsCE&pp=ugUEEgJlbg%3D%3D
 author: 
 published: 

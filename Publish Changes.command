@@ -55,7 +55,9 @@ for f in quartz/static/*.html(N); do
   # Already has a page ANYWHERE in content/ (e.g. a theology note under notes/ whose
   # file name has spaces)? Then don't make a second one. Checking only the default
   # folder is what once dropped 4 notes into Games.
-  if grep -rqF --include='*.md' "data-static-redirect=\"/static/${fname}\"" content; then continue; fi
+  # (Pages marked "publish: false" don't count: they never reach the site.)
+  if grep -rlF --include='*.md' "data-static-redirect=\"/static/${fname}\"" content \
+     | xargs -I{} grep -L '^publish: *false' {} | grep -q .; then continue; fi
   if [ ! -f "$note" ]; then
     mkdir -p "content/${folder}"
     cat > "$note" <<EOF

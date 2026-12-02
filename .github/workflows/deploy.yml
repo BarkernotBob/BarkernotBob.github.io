@@ -117,6 +117,8 @@ jobs:
       - run: npm ci
       - name: Run deploy-gate suite
         run: npx tsx --test tests/workflow/deploy-gate.test.mts
+      - name: Run site-sections suite (no misfiled pages, no double-escaped excerpts)
+        run: npx tsx --test tests/workflow/site-sections.test.mts
 
   # ---- App regression gate (GAP-W2b) -------------------------------------------
   # GitHub Actions has no per-job `paths` filter, so a change-detection job decides

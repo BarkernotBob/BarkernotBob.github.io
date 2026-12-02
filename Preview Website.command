@@ -58,15 +58,19 @@ done
 SITE_ORIGIN="https://barkernotbob.github.io"
 # Which menu folder each app belongs in (default: games). Add a line per new app.
 typeset -A LAUNCH_FOLDER
-LAUNCH_FOLDER=(Blockchain games Hexchain games BallChain games Dodecachain games Tax-Modeler tools)
+LAUNCH_FOLDER=(Blockchain games Hexchain games BallChain games Dodecachain games VeggieTales-Chess games Tax-Modeler tools Logos-Concordance tools)
 # Apps that stay HIDDEN: no menu/sidebar page is made; share their /static URL directly.
 typeset -A LAUNCH_SKIP
-LAUNCH_SKIP=(Trashback 1)
+LAUNCH_SKIP=(Trashback 1 Backlog 1)
 for f in quartz/static/*.html(N); do
   fname="${f:t}"; base="${f:t:r}"
   if [ -n "${LAUNCH_SKIP[$base]}" ]; then continue; fi
   folder="${LAUNCH_FOLDER[$base]:-games}"
   note="content/${folder}/${base}.md"
+  # Already has a page ANYWHERE in content/ (e.g. a theology note under notes/ whose
+  # file name has spaces)? Then don't make a second one. Checking only the default
+  # folder is what once dropped 4 notes into Games.
+  if grep -rqF --include='*.md' "data-static-redirect=\"/static/${fname}\"" content; then continue; fi
   if [ ! -f "$note" ]; then
     mkdir -p "content/${folder}"
     cat > "$note" <<EOF

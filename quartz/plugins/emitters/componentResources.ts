@@ -385,7 +385,12 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
           try { slug = new URL(a.href).pathname.replace(/^\\//, "").replace(/\\/$/, "") } catch (e) { return }
           const entry = idx[slug] || idx[slug + "/index"]
           if (!entry || !entry.content) return
-          const text = entry.content.replace(/\\s+/g, " ").trim()
+          // contentIndex.json stores text HTML-escaped ("Ball&amp;Chain"); textContent
+          // would show that literally, so decode entities first. A <textarea> decodes
+          // without parsing tags or running anything.
+          const dec = document.createElement("textarea")
+          dec.innerHTML = entry.content
+          const text = dec.value.replace(/\\s+/g, " ").trim()
           if (!text) return
           const max = 150
           const snip = text.length > max ? text.slice(0, max).replace(/\\s+\\S*$/, "") + "\\u2026" : text

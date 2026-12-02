@@ -73,6 +73,8 @@ jobs:
         run: npx tsx --test quartz/components/scripts/*.test.ts
       - name: Build
         run: npx quartz build
+      - name: Check RSS feed is readable (no double-escaped HTML, relative links, empty items)
+        run: node tests/workflow/rss-feed.check.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public

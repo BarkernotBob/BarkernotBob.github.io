@@ -1,0 +1,284 @@
+<!doctype html>
+<!--
+  Boox board browser spike. Unlisted page with made-up sample data only.
+  This repo is public: never put real calendar, task or location data here.
+  URL params: ?every=<minutes> redraw interval (default 1)
+              ?t=HH:MM          pin the clock (for screenshots)
+  Any key, page-turn button or tap forces a full redraw with an e-ink flash.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<title>Board spike</title>
+<style>
+  :root { --ink:#000; --gray:#6b6b6b; --light:#c9c9c9; --paper:#fff; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { width:100%; height:100%; background:var(--paper); overflow:hidden; }
+  body { font-family:"Inter","Helvetica Neue",Helvetica,Arial,sans-serif; color:var(--ink);
+         -webkit-user-select:none; user-select:none; touch-action:manipulation; }
+  #stage { position:absolute; left:0; top:0; width:1680px; height:1264px; transform-origin:0 0; }
+  .abs { position:absolute; }
+  /* left column */
+  #todo { left:52px; top:48px; width:594px; height:392px; border:4px solid var(--ink); border-radius:22px; padding:34px 30px; }
+  #todo .t { font-size:44px; font-weight:700; line-height:1.27; }
+  #todo .m { font-size:31px; color:var(--gray); margin-top:22px; line-height:1.3; }
+  #todo .n { font-size:31px; margin-top:28px; padding-top:24px; border-top:2px solid var(--ink); line-height:1.3; }
+  #rule1 { left:52px; top:497px; width:594px; height:5px; background:var(--ink); }
+  #freeBig { left:48px; top:520px; font-size:126px; line-height:1.0; letter-spacing:-2px; white-space:nowrap; }
+  #freeBig b { font-weight:700; }
+  #freeLbl { left:52px; top:670px; font-size:26px; color:var(--gray); }
+  #weekRow { left:52px; top:676px; width:594px; font-size:33px; display:flex; justify-content:space-between; }
+  #weekRow b { font-weight:700; }
+  #bar { left:52px; top:730px; width:594px; height:32px; border:3px solid var(--ink); border-radius:10px; background:var(--ink); overflow:hidden; }
+  #barPassed { height:100%; background:repeating-linear-gradient(135deg,#fff 0 7px,#888 7px 11px); border-right:3px solid var(--ink); }
+  #vrule { left:706px; top:48px; width:5px; height:778px; background:var(--ink); }
+  /* timeline */
+  #tl { left:736px; top:52px; width:892px; height:770px; }
+  .mark { position:absolute; left:0; width:100%; border-top:2px dashed var(--light); }
+  .mlbl { position:absolute; left:0; width:96px; text-align:right; transform:translateY(4px); }
+  .mlbl.h { font-size:32px; font-weight:700; }
+  .mlbl.h small { font-size:18px; font-weight:700; margin-left:4px; }
+  .mlbl.q { font-size:23px; color:var(--gray); }
+  #nowBand { position:absolute; left:0; width:100%; background:#d6d6d6; }
+  #nowTag { position:absolute; left:0; width:100px; background:var(--ink); color:#fff; font-size:24px; font-weight:800;
+            letter-spacing:2px; text-align:center; border-radius:8px; padding:6px 0; }
+  .ev { position:absolute; left:130px; right:8px; background:#fff; border:4px solid var(--ink); border-left-width:12px;
+        border-radius:12px; padding:6px 30px; overflow:hidden; }
+  .ev .et { font-size:38px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ev .er { font-size:30px; }
+  .ev.short { display:flex; align-items:center; gap:14px; }
+  .ev.short .et { font-size:32px; }
+  .ev.short .er { font-size:31px; color:var(--gray); white-space:nowrap; }
+  .ev.focus { border-style:solid; border-color:var(--ink); background:repeating-linear-gradient(135deg,#fff 0 10px,#eee 10px 14px); }
+  .free { position:absolute; left:130px; right:8px; border:3px dashed #9a9a9a; border-radius:12px; padding:0 22px;
+          display:flex; align-items:center; font-size:36px; font-weight:600; color:#555; overflow:hidden; }
+  /* weather */
+  #wrule1 { left:20px; top:850px; width:1640px; height:5px; background:var(--ink); }
+  #wrule2 { left:20px; top:993px; width:1640px; height:5px; background:var(--ink); }
+  #wv { left:702px; top:855px; width:5px; height:138px; background:var(--ink); }
+  #wDate { left:62px; top:905px; font-size:33px; font-weight:700; }
+  #wTemp { left:268px; top:870px; font-size:96px; line-height:1; }
+  #wIcon { left:585px; top:868px; font-size:52px; }
+  #wCond { left:448px; top:942px; font-size:33px; font-weight:700; }
+  #wStats { left:730px; top:888px; width:900px; display:flex; justify-content:space-around; text-align:center; }
+  #wStats div { font-size:27px; color:var(--gray); }
+  #wStats b { display:block; font-size:33px; color:var(--ink); font-weight:600; margin-top:4px; }
+  #chart { left:20px; top:1005px; width:1640px; height:220px; }
+  #diag { left:20px; top:1232px; width:1640px; font-size:21px; color:var(--gray); display:flex; justify-content:space-between; }
+  #flash { position:fixed; inset:0; background:#000; display:none; z-index:9; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="todo" class="abs">
+    <div class="t">Draft Q1 planning one-pager</div>
+    <div class="m">Planning · Due Fri 12/4</div>
+    <div class="n"><b>Due Mon 12/7</b> · Review vendor proposal notes</div>
+  </div>
+  <div id="rule1" class="abs"></div>
+  <div id="freeBig" class="abs"><b id="freeH">0:00</b> Free</div>
+  <div id="weekRow" class="abs"><span><b id="wkPassed">0:00</b> Passed</span><span><b id="wkLeft">0:00</b> Left</span></div>
+  <div id="bar" class="abs"><div id="barPassed"></div></div>
+  <div id="vrule" class="abs"></div>
+  <div id="tl" class="abs"></div>
+
+  <div id="wrule1" class="abs"></div><div id="wrule2" class="abs"></div><div id="wv" class="abs"></div>
+  <div id="wDate" class="abs"></div>
+  <div id="wTemp" class="abs">41°</div>
+  <div id="wIcon" class="abs">☀</div>
+  <div id="wCond" class="abs">Mostly clear</div>
+  <div id="wStats" class="abs">
+    <div>Rain<b>5%</b></div><div>Wind<b>9 mph</b></div><div>Humidity<b>71%</b></div><div>UV<b>2</b></div><div>Sun<b>7:30 AM – 5:05 PM</b></div>
+  </div>
+  <svg id="chart" class="abs" viewBox="0 0 1640 220"></svg>
+  <div id="diag" class="abs"><span id="dL"></span><span id="dR"></span></div>
+</div>
+<div id="flash"></div>
+
+<script>
+(function () {
+  "use strict";
+  var DAY_START = 8 * 60, DAY_END = 16 * 60 + 30;   // workday window, minutes after midnight
+  var LUNCH = [12 * 60, 13 * 60];                    // not counted as free
+  var MIN_FREE = 20;                                 // shorter open gaps neither shown nor counted
+  var WINDOW = 240, BLOCK = 30;                      // rolling 4-hour timeline, 30-min marks
+
+  var qs = {};
+  location.search.replace(/^\?/, "").split("&").forEach(function (kv) {
+    if (!kv) return; var p = kv.split("="); qs[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || "");
+  });
+  var everyMin = Math.max(0.25, parseFloat(qs.every) || 1);
+  var pinned = /^\d{1,2}:\d{2}$/.test(qs.t || "") ? qs.t.split(":").map(Number) : null;
+
+  // ---- Made-up sample calendar (same shape every weekday, a little variety) ----
+  function hm(s) { var p = s.split(":"); return +p[0] * 60 + +p[1]; }
+  function ev(title, a, b) { return { title: title, s: hm(a), e: hm(b), focus: /^focus time/i.test(title) }; }
+  function eventsFor(dow) { // dow 1..5
+    var e = [ev("Standup", "8:30", "8:45"), ev("Focus Time", "9:00", "10:00"), ev("Design review", "10:30", "11:30"),
+             ev("1:1 with manager", "13:30", "14:00"), ev("Team sync", "14:00", "14:30")];
+    if (dow === 2 || dow === 4) e.push(ev("Vendor call", "15:30", "16:00"));
+    if (dow === 3) e.push(ev("Roadmap check-in", "11:30", "12:00"));
+    if (dow === 5) e.push(ev("Demo day", "15:00", "16:00"));
+    return e.sort(function (x, y) { return x.s - y.s || x.e - y.e; });
+  }
+
+  // ---- Free time: real open time left, nothing held back ----
+  function gaps(evs, from) {
+    var w0 = Math.max(DAY_START, from), busy = evs.map(function (x) { return [x.s, x.e]; }).concat([LUNCH]);
+    busy.sort(function (a, b) { return a[0] - b[0]; });
+    var out = [], t = w0;
+    for (var i = 0; i < busy.length; i++) {
+      var s = busy[i][0], f = busy[i][1];
+      if (f <= t) continue;
+      if (s > t) out.push([t, Math.min(s, DAY_END)]);
+      t = Math.max(t, f); if (t >= DAY_END) break;
+    }
+    if (t < DAY_END) out.push([t, DAY_END]);
+    return out.filter(function (g) { return g[1] - g[0] >= MIN_FREE; });
+  }
+  function freeMinutes(evs, from) {
+    var total = 0, w0 = Math.max(DAY_START, from);
+    gaps(evs, from).forEach(function (g) { total += g[1] - g[0]; });
+    for (var m = w0; m < DAY_END; m++) {
+      if (m >= LUNCH[0] && m < LUNCH[1]) continue;
+      var inFocus = evs.some(function (x) { return x.focus && x.s <= m && m < x.e; });
+      var inBusy = evs.some(function (x) { return !x.focus && x.s <= m && m < x.e; });
+      if (inFocus && !inBusy) total++;
+    }
+    return total;
+  }
+  function fmtHM(m) { m = Math.max(0, Math.round(m)); return Math.floor(m / 60) + ":" + ("0" + m % 60).slice(-2); }
+  function fmtT(m, ampm) {
+    var h = Math.floor(m / 60), mi = m % 60, h12 = ((h + 11) % 12) + 1;
+    return h12 + (mi ? ":" + ("0" + mi).slice(-2) : "") + (ampm ? (h < 12 ? " AM" : " PM") : "");
+  }
+
+  // ---- Clock: real time on a weekday 8:00-4:30, otherwise a demo clock so the screen is never empty ----
+  var loadedAt = Date.now();
+  function clock() {
+    var d = new Date(), dow = d.getDay(), min = d.getHours() * 60 + d.getMinutes(), demo = false;
+    if (pinned) { min = pinned[0] * 60 + pinned[1]; if (dow === 0 || dow === 6) dow = 3; demo = true; }
+    else if (dow === 0 || dow === 6 || min < DAY_START || min >= DAY_END) {
+      if (dow === 0 || dow === 6) dow = 3;
+      min = DAY_START + 160 + Math.floor((Date.now() - loadedAt) / 60000) % (DAY_END - DAY_START - 160);
+      demo = true;
+    }
+    return { date: d, dow: dow, min: min, demo: demo };
+  }
+
+  // ---- Render ----
+  var draws = 0, lastKey = "none", wake = "not tried";
+  function el(tag, cls, html) { var x = document.createElement(tag); if (cls) x.className = cls; if (html != null) x.innerHTML = html; return x; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+  function draw() {
+    draws++;
+    var c = clock(), evs = eventsFor(c.dow);
+
+    // Today + week
+    document.getElementById("freeH").textContent = fmtHM(freeMinutes(evs, c.min));
+    var passed = 0, left = 0;
+    for (var d = 1; d <= 5; d++) {
+      var e = eventsFor(d), tot = freeMinutes(e, 0);
+      if (d < c.dow) passed += tot;
+      else if (d > c.dow) left += tot;
+      else { var rest = freeMinutes(e, c.min); passed += tot - rest; left += rest; }
+    }
+    document.getElementById("wkPassed").textContent = fmtHM(passed);
+    document.getElementById("wkLeft").textContent = fmtHM(left);
+    document.getElementById("barPassed").style.width = (passed + left ? 100 * passed / (passed + left) : 0) + "%";
+
+    // Timeline
+    var tl = document.getElementById("tl"), H = 770, ppm = H / WINDOW;
+    var w0 = c.min - c.min % BLOCK, w1 = w0 + WINDOW;
+    function y(m) { return Math.round((m - w0) * ppm); }
+    tl.innerHTML = "";
+    var band = el("div"); band.id = "nowBand"; band.style.top = "0px"; band.style.height = y(w0 + BLOCK) + "px"; tl.appendChild(band);
+    for (var m = w0; m <= w1; m += BLOCK) {
+      if (m > w0) { var mk = el("div", "mark"); mk.style.top = y(m) + "px"; tl.appendChild(mk); }
+      if (m === w0 || m === w1) continue;
+      var lb = el("div", "mlbl " + (m % 60 ? "q" : "h"),
+        m % 60 ? fmtT(m) : fmtT(m) + (m === 12 * 60 ? "<small>PM</small>" : ""));
+      lb.style.top = y(m) + "px"; tl.appendChild(lb);
+    }
+    var tag = el("div", null, "NOW"); tag.id = "nowTag"; tag.style.top = (y(c.min) + 4) + "px"; tl.appendChild(tag);
+    gaps(evs, w0).forEach(function (g) {
+      var a = Math.max(g[0], w0), b = Math.min(g[1], w1); if (b <= a) return;
+      var f = el("div", "free", "Free | " + (g[1] - g[0]) + " minutes");
+      f.style.top = (y(a) + 5) + "px"; f.style.height = Math.max(40, y(b) - y(a) - 10) + "px"; tl.appendChild(f);
+    });
+    evs.forEach(function (x) {
+      if (x.e <= w0 || x.s >= w1) return;
+      var a = Math.max(x.s, w0), b = Math.min(x.e, w1), h = y(b) - y(a) - 10, short = h < 110;
+      var box = el("div", "ev" + (short ? " short" : "") + (x.focus ? " focus" : ""),
+        '<div class="et">' + esc(x.title) + '</div><div class="er">' + fmtT(x.s) + "–" + fmtT(x.e, true) + "</div>");
+      box.style.top = (y(a) + 5) + "px"; box.style.height = Math.max(46, h) + "px"; tl.appendChild(box);
+    });
+
+    // Weather (static sample) + chart
+    var days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    document.getElementById("wDate").textContent = days[c.date.getDay()] + ", " + months[c.date.getMonth()] + " " + c.date.getDate();
+    drawChart(c);
+
+    // Spike diagnostics
+    var now = new Date();
+    document.getElementById("dL").textContent = "SPIKE · sample data · " + (c.demo ? "demo clock " + fmtT(c.min, true) : "live clock");
+    document.getElementById("dR").textContent = "drawn " + now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) +
+      " · every " + everyMin + " min · draw #" + draws + " · last key: " + lastKey + " · screen lock: " + wake +
+      " · " + window.innerWidth + "×" + window.innerHeight + " @" + (window.devicePixelRatio || 1) + "x";
+  }
+
+  function drawChart(c) {
+    var temps = [36, 38, 40, 41, 41, 40, 38, 36, 35, 34, 33, 33, 32], svg = document.getElementById("chart");
+    var lo = Math.min.apply(null, temps), hi = Math.max.apply(null, temps), x0 = 210, dx = 109, top = 40, bot = 130;
+    var startH = Math.floor(c.min / 60) + 1, pts = [], s = "";
+    s += '<text x="140" y="' + (top + 10) + '" font-size="29" font-weight="600" text-anchor="end" fill="#333">Hi ' + hi + '°</text>';
+    s += '<text x="140" y="' + (bot + 10) + '" font-size="29" font-weight="600" text-anchor="end" fill="#333">Lo ' + lo + '°</text>';
+    s += '<line x1="190" y1="' + top + '" x2="1570" y2="' + top + '" stroke="#ccc" stroke-width="2"/>';
+    s += '<line x1="190" y1="' + bot + '" x2="1570" y2="' + bot + '" stroke="#ccc" stroke-width="2"/>';
+    s += '<text x="140" y="208" font-size="27" font-weight="600" text-anchor="end" fill="#333">Rain</text>';
+    temps.forEach(function (t, i) {
+      var x = x0 + i * dx, yy = bot - (t - lo) * (bot - top) / (hi - lo || 1), hr = (startH + i) % 24;
+      pts.push(x + "," + yy.toFixed(1));
+      s += '<circle cx="' + x + '" cy="' + yy.toFixed(1) + '" r="6"/>';
+      s += '<text x="' + x + '" y="' + (yy - 16).toFixed(1) + '" font-size="31" font-weight="600" text-anchor="middle">' + t + '</text>';
+      s += '<text x="' + x + '" y="176" font-size="26" text-anchor="middle" fill="#555">' + (((hr + 11) % 12) + 1) + (hr < 12 ? " AM" : " PM") + '</text>';
+      s += '<text x="' + x + '" y="208" font-size="26" text-anchor="middle" fill="#555">' + (i < 4 ? "5%" : "0%") + '</text>';
+    });
+    svg.innerHTML = '<polyline points="' + pts.join(" ") + '" fill="none" stroke="#000" stroke-width="3"/>' + s;
+  }
+
+  // ---- Fit the 1680x1264 board to any screen (Boox, iPad, desktop) ----
+  function fit() {
+    var st = document.getElementById("stage"), w = window.innerWidth, h = window.innerHeight;
+    var k = Math.min(w / 1680, h / 1264);
+    st.style.transform = "translate(" + ((w - 1680 * k) / 2) + "px," + ((h - 1264 * k) / 2) + "px) scale(" + k + ")";
+  }
+
+  // ---- Forced redraw: black flash clears e-ink ghosting, then draw ----
+  function hardRedraw(why) {
+    lastKey = why;
+    var f = document.getElementById("flash");
+    f.style.display = "block";
+    setTimeout(function () { f.style.display = "none"; draw(); }, 250);
+  }
+  document.addEventListener("keydown", function (e) { e.preventDefault(); hardRedraw(e.key || ("code " + e.keyCode)); });
+  document.addEventListener("click", function () { hardRedraw("tap"); });
+
+  // ---- Keep the screen awake where the browser allows it ----
+  function lock() {
+    if (!navigator.wakeLock) { wake = "unsupported"; return; }
+    navigator.wakeLock.request("screen").then(function () { wake = "on"; }, function () { wake = "refused"; });
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { lock(); draw(); } });
+
+  window.addEventListener("resize", fit);
+  fit(); lock(); draw();
+  setInterval(draw, everyMin * 60000);
+  setTimeout(function () { location.reload(); }, 3 * 3600000); // pick up page changes every 3 hours
+})();
+</script>
+</body>
+</html>

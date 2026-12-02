@@ -1,5 +1,6 @@
 ---
 title: Hexchain 3D
+thumbnail: thumbs/hexchain.webp
 description: "BlockChain with hexagonal pieces. Connect 4 in a row on a 3D board."
 created: 06/24/26
 order: 2

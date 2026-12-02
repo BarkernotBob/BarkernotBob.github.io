@@ -641,6 +641,102 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
     quartzHomeRecent()
   `)
 
+  // --- Home cards: count + featured item (custom) ----------------------------
+  // One routine fills every home card that names a section (data-section="games"):
+  //   - .splash-count  -> "5 games" (published pages under that folder, any depth,
+  //     folder index pages excluded). "Coming soon" if the section is empty.
+  //   - .splash-feature (only on cards with data-feature) -> the page marked
+  //     \`featured: true\` in that section, else its newest page: picture, title,
+  //     one-line summary. Clicking it opens that item (the rest of the card opens
+  //     the section). A new section card needs only those attributes, no new code.
+  componentResources.afterDOMLoaded.push(`
+    async function quartzHomeCards() {
+      const cards = document.querySelectorAll(".home-splash .splash-card[data-section]")
+      if (!cards.length) return
+      let idx
+      try {
+        idx = await (await fetch("/static/contentIndex.json")).json()
+      } catch (e) {
+        console.error("[home-cards]", e)
+        return
+      }
+      const dec = document.createElement("textarea")
+      const plain = (html) => { dec.innerHTML = html || ""; return dec.value.replace(/\\s+/g, " ").trim() }
+      cards.forEach((card) => {
+        const sec = card.dataset.section
+        const items = Object.entries(idx)
+          .filter(([slug]) => slug.startsWith(sec + "/") && slug !== sec + "/index" && !slug.endsWith("/index"))
+          .map(([slug, e]) => Object.assign({ slug: slug }, e))
+        const countEl = card.querySelector(".splash-count")
+        if (countEl) {
+          const n = items.length
+          countEl.textContent = n === 0 ? "Coming soon" : n + " " + (n === 1 ? card.dataset.noun : card.dataset.nouns)
+        }
+        const slot = card.querySelector(".splash-feature")
+        if (!slot || !card.hasAttribute("data-feature")) return
+        slot.replaceChildren()
+        if (!items.length) return
+        const byNewest = (a, b) => (b.ts || 0) - (a.ts || 0)
+        const pick = items.filter((e) => e.featured).sort(byNewest)[0] || items.slice().sort(byNewest)[0]
+        const href = "/" + pick.slug
+        slot.dataset.href = href
+        slot.setAttribute("role", "link")
+        slot.setAttribute("tabindex", "0")
+        slot.setAttribute("aria-label", "Featured: " + plain(pick.title))
+        if (pick.thumbnail) {
+          const img = document.createElement("img")
+          img.className = "sf-img"
+          img.src = pick.thumbnail
+          img.alt = ""
+          img.loading = "lazy"
+          // A picture that fails to load (e.g. a blocked video host) falls back to text only.
+          img.onerror = () => { img.remove(); slot.style.gridTemplateColumns = "1fr" }
+          slot.appendChild(img)
+        } else {
+          slot.style.gridTemplateColumns = "1fr"
+        }
+        const text = document.createElement("span")
+        text.className = "sf-text"
+        const label = document.createElement("span")
+        label.className = "sf-label"
+        label.textContent = pick.featured ? "Featured" : "Newest"
+        const title = document.createElement("span")
+        title.className = "sf-title"
+        title.textContent = plain(pick.title)
+        text.appendChild(label)
+        text.appendChild(title)
+        const summary = plain(pick.content)
+        if (summary) {
+          const d = document.createElement("span")
+          d.className = "sf-desc"
+          d.textContent = summary.length > 140 ? summary.slice(0, 140).replace(/\\s+\\S*$/, "") + "\\u2026" : summary
+          text.appendChild(d)
+        }
+        slot.appendChild(text)
+      })
+    }
+    // The featured item sits inside the card's own <a>, so it can't be a nested
+    // link; open it here instead and stop the card's link from firing.
+    function quartzOpenFeature(e) {
+      const f = e.target.closest && e.target.closest(".home-splash .splash-feature[data-href]")
+      if (!f) return
+      if (e.type === "keydown" && e.key !== "Enter") return
+      e.preventDefault()
+      e.stopPropagation()
+      const url = new URL(f.dataset.href, location.origin)
+      if (window.spaNavigate) window.spaNavigate(url)
+      else location.assign(url)
+    }
+    if (!window.__quartzHomeFeatureBound) {
+      window.__quartzHomeFeatureBound = true
+      document.addEventListener("click", quartzOpenFeature, true)
+      document.addEventListener("keydown", quartzOpenFeature, true)
+    }
+    document.addEventListener("nav", quartzHomeCards)
+    quartzHomeCards()
+  `)
+  // --------------------------------------------------------------------------
+
   // --- Home tag chips (custom) -----------------------------------------------
   // The "browse by tag" chips are hand-picked in content/index.md. Hide any chip
   // whose tag no published page uses, so a renamed or retired tag can never

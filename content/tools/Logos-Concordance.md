@@ -1,5 +1,6 @@
 ---
 title: Logos Concordance
+thumbnail: thumbs/logos-concordance.webp
 description: "Every original-language word of the Bible, by book, with how often it appears versus what you'd expect. Select words to export a Logos search."
 aliases:
   - games/Logos-Concordance

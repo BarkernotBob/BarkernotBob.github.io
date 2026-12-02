@@ -225,4 +225,42 @@ patchFile(contentIndexFile, (src) => {
     .replace(descAnchor, "${__rssBodyV2(content, base)}")
 }, RSS_BODY_MARKER)
 
+// --- 6. content-index: home-card fields ---
+// The home page's Tools / YouTube / Games cards show "N items" plus one featured item,
+// read from contentIndex.json. Add what they need to each entry: `thumbnail` (already
+// resolved to a site path by the site-hygiene transformer), `featured`, and `ts` (the
+// page date in ms, for the "newest item" fallback when nothing is marked featured).
+const CARD_MARKER = "/* home-card-fields patch */"
+patchFile(contentIndexFile, (src) => {
+  const fmMatch = src.match(/const (\w+) = data\.frontmatter \?\? \{\};/)
+  if (!fmMatch || !src.includes(MARKER + " order:")) return null
+  const fm = fmMatch[1]
+  return src.replace(
+    MARKER + " order:",
+    `${CARD_MARKER} thumbnail: typeof ${fm}.thumbnail === "string" ? ${fm}.thumbnail : void 0, ` +
+      `featured: ${fm}.featured === true || ${fm}.featured === "true" ? true : void 0, ` +
+      `ts: date instanceof Date && !isNaN(date) ? date.getTime() : void 0, ${MARKER} order:`,
+  )
+}, CARD_MARKER)
+
+// --- 7. folder-page: thumbnail picture on listing rows ---
+// A page with `thumbnail:` frontmatter (Games and Tools; video pages get one
+// automatically) shows that picture at the left of its row on its folder's list page.
+// Rendered at build time with fixed width/height so nothing shifts when it loads.
+const THUMB_MARKER = "/* listing-thumbnail patch */"
+for (const f of folderPageFiles) {
+  patchFile(f, (src) => {
+    const pageVar = src.match(/const title = (\w+)\.frontmatter\?\.title;/)
+    const anchor = /(\/\* @__PURE__ \*\/ )?(\w+)\("div", \{ class: "desc", children:/
+    const m = src.match(anchor)
+    if (!pageVar || !m) return null
+    const pg = pageVar[1]
+    const h = m[2]
+    const img =
+      `${THUMB_MARKER} ${pg}.frontmatter?.thumbnail ? ${h}("img", { class: "section-thumb", ` +
+      `src: ${pg}.frontmatter.thumbnail, alt: "", loading: "lazy", decoding: "async", width: 160, height: 100 }) : null,\n      `
+    return src.replace(anchor, (full) => img + full)
+  }, THUMB_MARKER)
+}
+
 console.log(`order-frontmatter patch: ${patched} file(s) patched, ${skipped} already current.`)

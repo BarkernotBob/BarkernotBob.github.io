@@ -1,5 +1,6 @@
 ---
 title: Vehicle Cost Calculator
+thumbnail: thumbs/vehicle-cost-calculator.webp
 publish: true
 ---
 

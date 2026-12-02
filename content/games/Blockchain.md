@@ -1,5 +1,7 @@
 ---
 title: BlockChain 3D
+thumbnail: thumbs/blockchain.webp
+featured: true
 description: "The original. Connect 4 in a row on a 3D board, up, across or diagonal. Play a bot, pass one device around, or play online."
 created: 05/28/26
 order: 1

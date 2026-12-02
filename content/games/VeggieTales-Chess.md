@@ -1,5 +1,6 @@
 ---
 title: VeggieTales Chess
+thumbnail: thumbs/veggietales-chess.webp
 description: "3D marble chess with VeggieTales pieces. Pass and play on one device."
 created: 06/27/26
 order: 4

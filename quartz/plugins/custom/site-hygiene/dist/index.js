@@ -26,6 +26,14 @@
 //    as real targets — crawl-links' own disableBrokenWikilinks option doesn't
 //    know about those and marked the home cards broken.
 //
+// 5. THUMBNAILS. Frontmatter `thumbnail:` is written relative to the page's own
+//    folder (e.g. `thumbs/hexchain.webp` in content/games/). It is rewritten to a
+//    site-absolute path so listings, the home cards and the content index can
+//    all use it as-is. A path to a file that doesn't exist is dropped (never a
+//    broken image). A video page without one gets YouTube's own thumbnail for
+//    the video it embeds; a launcher (game/tool) without one gets a placeholder
+//    tile, so a game or tool can never show up picture-less.
+//
 // 3. INLINE ADMONITIONS. Obsidian's `[!!type|text|color]` inline-admonition
 //    syntax arrives as inline code. Render it as a styled callout span instead
 //    of raw markup (which also keeps it out of summaries).
@@ -186,6 +194,35 @@ export function linkResolves(target, slugs) {
   return false
 }
 
+const YT_ID = /(?:youtube(?:-nocookie)?\.com\/(?:embed\/|watch\?(?:[^"'\s]*&)?v=|shorts\/)|youtu\.be\/)([\w-]{11})/
+
+/** Site-absolute thumbnail URL for a page, or "" when it has none. */
+/** The URL Quartz's assets emitter publishes a content file at (same rules as its slugify, which also lower-cases). */
+export function publishedAssetPath(p) {
+  return p
+    .split("/")
+    .map((seg) => seg.replace(/\s/g, "-").replace(/&/g, "-and-").replace(/%/g, "-percent").replace(/\?/g, "").replace(/#/g, ""))
+    .join("/")
+    .toLowerCase()
+}
+
+export const PLACEHOLDER_THUMB = "/static/thumb-placeholder.svg"
+export function resolveThumbnail(relativePath, thumbnail, embedUrls = [], contentDir = null) {
+  if (typeof thumbnail === "string" && thumbnail.trim()) {
+    const t = thumbnail.trim()
+    if (/^https?:\/\//i.test(t)) return t
+    const dir = path.posix.dirname(String(relativePath || "").split(path.sep).join("/"))
+    const abs = t.startsWith("/") ? t : "/" + path.posix.normalize(path.posix.join(dir === "." ? "" : dir, t)).replace(/^\/+/, "")
+    if (abs.startsWith("/static/")) return abs
+    if (!contentDir || fs.existsSync(path.join(contentDir, abs))) return publishedAssetPath(abs)
+  }
+  for (const u of embedUrls) {
+    const m = typeof u === "string" && u.match(YT_ID)
+    if (m) return `https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg`
+  }
+  return ""
+}
+
 function walk(node, fn, parent = null) {
   fn(node, parent)
   if (node.children) for (const c of [...node.children]) walk(c, fn, node)
@@ -236,6 +273,16 @@ function rehypeSiteHygiene(ctx) {
       data.description = desc
       data.text = desc
     }
+
+    // 5. thumbnails
+    const embeds = []
+    walk(tree, (node) => {
+      if (node.type === "element" && node.tagName === "iframe" && typeof node.properties?.src === "string")
+        embeds.push(node.properties.src)
+    })
+    const thumb = resolveThumbnail(data.relativePath, fm.thumbnail, embeds, contentDir) || (target ? PLACEHOLDER_THUMB : "")
+    if (thumb) fm.thumbnail = thumb
+    else delete fm.thumbnail
 
     // 4. links to unpublished notes
     const slugs = new Set(ctx?.allSlugs ?? [])

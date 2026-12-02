@@ -14,6 +14,7 @@ import os from "node:os"
 import { execFileSync } from "node:child_process"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { parse as parseYaml } from "yaml"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 const CONTENT = path.join(ROOT, "content")
@@ -166,4 +167,68 @@ test("sidebar 'Sections' heading is a plain label, not a dead dropdown", () => {
   const scss = fs.readFileSync(path.join(ROOT, "quartz", "styles", "custom.scss"), "utf8")
   assert.match(scss, /button\.desktop-explorer\s*\{[^}]*pointer-events:\s*none/)
   assert.match(scss, /button\.desktop-explorer\s+\.fold\s*\{[^}]*display:\s*none/)
+})
+
+// ---- Home cards + listing pictures (Dec 2026) --------------------------------
+// Non-blocking on purpose (this suite is outside deploy's `needs`): a missing
+// picture already falls back to a placeholder tile and an empty section to
+// "Coming soon", so these flag work to do without stopping a publish.
+type Page = { rel: string; fm: Record<string, any>; body: string }
+const isTrue = (v: unknown) => v === true || v === "true"
+const pages: Page[] = walk(CONTENT)
+  .map((file) => {
+    const src = fs.readFileSync(file, "utf8")
+    const m = src.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/)
+    let fm: Record<string, any> = {}
+    try { fm = (m && parseYaml(m[1])) || {} } catch {}
+    return { rel: path.relative(CONTENT, file).split(path.sep).join("/"), fm, body: m ? src.slice(m[0].length) : src }
+  })
+  .filter((p) => !(p.fm.publish === false || p.fm.publish === "false" || isTrue(p.fm.draft) || isTrue(p.fm.unlisted)))
+
+
+const homeSrc = fs.readFileSync(path.join(CONTENT, "index.md"), "utf8")
+const homeCards = [...homeSrc.matchAll(/<a\s+class="splash-card[^"]*"[^>]*>/g)].map((m) => m[0])
+const sectionOf = (p: Page) => p.rel.split("/")[0]
+const isFolderIndex = (p: Page) => p.rel.endsWith("/index.md") || p.rel === "index.md"
+const isLauncher = (p: Page) => /data-static-redirect="/.test(p.body)
+
+test("every home card is wired to a section that has something in it", () => {
+  assert.ok(homeCards.length > 0, "no .splash-card found in content/index.md")
+  const problems = homeCards.flatMap((tag) => {
+    const sec = tag.match(/data-section="([^"]+)"/)?.[1]
+    if (!sec) return [`card has no data-section (it would stay empty): ${tag}`]
+    if (!/data-nouns?="[^"]+"[\s\S]*data-nouns?="[^"]+"/.test(tag)) return [`${sec}: card needs data-noun and data-nouns`]
+    const n = pages.filter((p) => sectionOf(p) === sec && !isFolderIndex(p)).length
+    return n === 0 ? [`${sec}: no published pages, so the card would say "Coming soon"`] : []
+  })
+  assert.deepEqual(problems, [])
+})
+
+test("every game and tool has a picture for its list row", () => {
+  const missing = pages
+    .filter((p) => ["games", "tools"].includes(sectionOf(p)) && !isFolderIndex(p) && isLauncher(p))
+    .filter((p) => typeof p.fm.thumbnail !== "string" || !p.fm.thumbnail.trim())
+    .map((p) => p.rel)
+  assert.deepEqual(missing, [], "add `thumbnail: thumbs/<name>.webp` to the page's frontmatter (see QUARTZ_GUIDE.md)")
+})
+
+test("every thumbnail path points at a real file", () => {
+  const bad = pages
+    .filter((p) => typeof p.fm.thumbnail === "string" && !/^https?:\/\//i.test(p.fm.thumbnail))
+    .filter((p) => {
+      const t = p.fm.thumbnail.trim()
+      const file = t.startsWith("/static/")
+        ? path.join(STATIC, t.slice("/static/".length))
+        : t.startsWith("/") ? path.join(CONTENT, t) : path.join(CONTENT, path.dirname(p.rel), t)
+      return !fs.existsSync(file)
+    })
+    .map((p) => `${p.rel}: ${p.fm.thumbnail}`)
+  assert.deepEqual(bad, [], "the picture file is missing or the path is misspelled")
+})
+
+test("at most one featured item per section", () => {
+  const bySec = new Map<string, string[]>()
+  for (const p of pages.filter((p) => isTrue(p.fm.featured))) bySec.set(sectionOf(p), [...(bySec.get(sectionOf(p)) ?? []), p.rel])
+  const dupes = [...bySec].filter(([, v]) => v.length > 1)
+  assert.deepEqual(dupes, [], "remove `featured: true` from all but one page in the section")
 })

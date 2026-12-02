@@ -246,32 +246,65 @@ and just paste a normal link to the video.)
 
 ## Adding a new card to the homepage
 
-The homepage has four cards (Games, Tools, Notes, Curated YouTube). To add another:
+The homepage has four cards (Notes, Tools, Curated YouTube, Games). Each card fills
+itself in: it counts what's in its folder ("5 games") and shows one **featured** item
+with its picture. To add another card:
 
 1. Open the **`index`** note (top level of `content`) in Obsidian, in source/edit mode.
-2. Find one of the existing card blocks — it looks like this:
+2. Find one of the existing card blocks. It looks like this:
    ```
-   <a class="splash-card games" href="/games"><span class="splash-bar"></span>
+   <a class="splash-card games no-popover" href="/games" data-section="games" data-noun="game" data-nouns="games" data-feature>
      <div class="splash-ic">🎮</div>
      <div class="splash-h">Games</div>
-     <p>BlockChain &amp; HexChain — 3D multiplayer strategy in your browser.</p>
+     <div class="splash-count"></div>
+     <div class="splash-feature"></div>
      <span class="splash-go">Enter the arcade →</span>
    </a>
    ```
 3. **Copy the whole block** (from `<a` to `</a>`) and paste it just before the closing
-   `</div>` of the card grid. Then change four things in your new copy:
-   - the **emoji** between `splash-ic` tags,
-   - the **title** between `splash-h` tags,
-   - the **description** in the `<p>`,
-   - the **link** in `href="…"` and the **button text** in `splash-go`.
-4. Point the `href` at wherever the card should go (an existing page, a new folder, or a
-   full web link like `href="https://…"`).
+   `</div>` of the card grid. In your copy, change:
+   - `href="/games"` and `data-section="games"` to your folder's name,
+   - `data-noun` / `data-nouns` to the word for one item and for several ("recipe" / "recipes"),
+   - the **emoji**, the **title** (`splash-h`) and the **button text** (`splash-go`).
+4. Leave `splash-count` and `splash-feature` empty. The site fills them in.
 5. Save and **Publish**.
 
-> The four colored accents come from the word after `splash-card` (`games`, `tools`,
-> `notes`, `yt`). For a brand-new color, ask Claude to add one — it's a tiny style tweak.
-> Also: keep card titles as `<div class="splash-h">`, **not** a heading like `##` or
-> `<h3>` — headings break the card layout.
+> The colored accents come from the word after `splash-card` (`games`, `tools`,
+> `notes`, `yt`). For a brand-new color, ask Claude to add one. It's a tiny style tweak.
+> Keep card titles as `<div class="splash-h">`, **not** a heading like `##` or
+> `<h3>`, because headings break the card layout.
+
+### Choosing the featured item on a card
+
+Add `featured: true` to the top (frontmatter) of the one page you want to feature:
+
+```
+---
+title: BlockChain 3D
+featured: true
+---
+```
+
+Only one page per section should have it. If none does, the card shows the newest item.
+To change the featured item, delete the line from the old page and add it to the new one.
+
+### Giving a game or tool a picture
+
+Each game and tool shows a picture on its list page (and on the home card when it's
+featured).
+
+1. Take a screenshot of the game or tool. A wide picture works best (about 800 × 500).
+2. Save it in the `thumbs` folder next to the page, for example
+   `content/games/thumbs/hexchain.webp` (`.png` and `.jpg` work too).
+3. Add one line to the top of the page:
+   ```
+   thumbnail: thumbs/hexchain.webp
+   ```
+4. Preview, then Publish.
+
+Until a game or tool has a picture, it shows a plain placeholder tile, and the
+"Site sections" check on GitHub shows a red ✗ as a reminder. It does **not** stop
+the site from publishing. Video pages get YouTube's own thumbnail automatically.
 
 ---
 

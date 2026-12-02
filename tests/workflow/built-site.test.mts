@@ -131,3 +131,29 @@ test("every site-wide script parses (one syntax error silently kills the sidebar
   }
   assert.deepEqual(bad, [])
 })
+
+// ---- Home cards + listing pictures (Dec 2026) --------------------------------
+test("listing pictures render and every one is deployed", () => {
+  for (const p of pages) {
+    for (const m of p.html.matchAll(/<img class="section-thumb" src="([^"]+)"/g)) {
+      const t = decode(m[1])
+      if (/^https?:/.test(t)) continue
+      assert.ok(fs.existsSync(path.join(PUBLIC, t)), `${p.rel}: listing picture not deployed: ${t}`)
+    }
+  }
+  // Pictures actually render (patch-plugins.mjs patch 7 applied). Which rows need
+  // one is the non-blocking site-sections suite's job.
+  for (const sec of ["games", "tools"]) {
+    const html = fs.readFileSync(path.join(PUBLIC, sec, "index.html"), "utf8")
+    assert.ok(/<img class="section-thumb"/.test(html), `${sec}: list page shows no pictures`)
+  }
+})
+
+test("content index carries what the home cards need", () => {
+  for (const sec of ["games", "tools", "youtube"]) {
+    const items = Object.entries(index).filter(([s]) => s.startsWith(sec + "/") && !s.endsWith("/index"))
+    assert.ok(items.length > 0, `${sec}: nothing in the content index`)
+    assert.ok(items.every(([, e]) => typeof e.ts === "number"), `${sec}: entries missing ts (patch-plugins.mjs patch 6 not applied?)`)
+    if (sec !== "youtube") assert.ok(items.every(([, e]) => typeof e.thumbnail === "string"), `${sec}: entries missing thumbnail`)
+  }
+})

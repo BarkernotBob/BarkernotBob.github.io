@@ -74,6 +74,12 @@ describe("right column content", () => {
       ["notes/theology/fallacies"],
     )
   })
+  test("a note alone in a subfolder falls back to the rest of its section before other sections", () => {
+    const idx = { ...index, "notes/solo/page": { title: "Solo" } }
+    const rails = planRails(idx, "notes/solo/page", false, SECTION_PAIRS)
+    assert.strictEqual(rails[0].title, "More in this section")
+    assert.ok(rails[0].items.every((i) => i.slug.startsWith("notes/")))
+  })
   test("siblings stay inside the page's own folder", () => {
     assert.deepStrictEqual(
       siblingPages(index, "tools/tax").map((x) => x.slug),

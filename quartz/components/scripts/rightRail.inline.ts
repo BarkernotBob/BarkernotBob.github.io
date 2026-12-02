@@ -43,7 +43,7 @@ function makeRail(title: string, bodyClass: string) {
 function outgoingLinks(article: Element): HTMLElement | null {
   const seen = new Set<string>()
   const links: { href: string; text: string }[] = []
-  article.querySelectorAll<HTMLAnchorElement>("a.internal").forEach((a) => {
+  article.querySelectorAll<HTMLAnchorElement>("a.internal:not(.broken)").forEach((a) => {
     if (a.closest(".tags") || a.classList.contains("tag-link")) return
     let key = ""
     try {
@@ -99,7 +99,10 @@ async function buildRails() {
   if (!isListing) {
     const article = document.querySelector(".center article")
     const links = article ? outgoingLinks(article) : null
-    if (links) right.appendChild(links)
+    if (links) {
+      right.appendChild(links)
+      document.dispatchEvent(new CustomEvent("rr:links-added", { detail: links }))
+    }
   }
 
   let index: ContentIndex
@@ -117,10 +120,16 @@ async function buildRails() {
       shown.push(decodeURIComponent(new URL(a.href).pathname).replace(/^\//, "").replace(/\/$/, ""))
     } catch {}
   })
-  planRails(index, slug, isListing, SECTION_PAIRS, shown).forEach((r) =>
-    right.appendChild(renderRail(r)),
-  )
+  planRails(index, slug, isListing, SECTION_PAIRS, shown).forEach((r) => {
+    const el = renderRail(r)
+    right.appendChild(el)
+    document.dispatchEvent(new CustomEvent("rr:links-added", { detail: el }))
+  })
 }
+
+// Start loading the index right away so the boxes appear with the page
+// instead of shifting content in a moment later.
+loadIndex().catch(() => {})
 
 document.addEventListener("nav", () => {
   buildRails()

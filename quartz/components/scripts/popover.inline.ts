@@ -164,10 +164,10 @@ function onPointerDown(e: PointerEvent) {
 document.addEventListener("keydown", onKeyDown)
 document.addEventListener("pointerdown", onPointerDown, true)
 
-function setupPopovers() {
+function bindLinks(root: ParentNode) {
   // Skip links opting out with `.no-popover` (e.g. the home nav cards, whose
   // target pages have no body text and would show an empty preview strip).
-  const links = [...document.querySelectorAll("a.internal:not(.no-popover)")] as HTMLAnchorElement[]
+  const links = [...root.querySelectorAll("a.internal:not(.no-popover)")] as HTMLAnchorElement[]
   for (const link of links) {
     link.addEventListener("mouseenter", onLinkEnter)
     link.addEventListener("mousemove", onLinkMove)
@@ -178,9 +178,20 @@ function setupPopovers() {
       link.removeEventListener("mouseleave", onLinkLeave)
     })
   }
+}
+
+function setupPopovers() {
+  bindLinks(document)
   // page changed: drop any preview or pending open from the old page
   window.addCleanup(() => intent.closeNow())
 }
 
+// Scripts that add links after the page has loaded (the right-column boxes in
+// rightRail.inline.ts) send this with the new element so its links get previews
+// too, without re-running every plugin the way a "render" event would.
+document.addEventListener("rr:links-added", (e) => {
+  const root = (e as CustomEvent<Element>).detail
+  if (root) bindLinks(root)
+})
 document.addEventListener("nav", setupPopovers)
 document.addEventListener("render", setupPopovers)

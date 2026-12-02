@@ -76,14 +76,14 @@ export function relatedPages(
     .map((x) => ({ slug: x.k, title: x.v.title!, sub: x.shared.map((t) => "#" + t).join(" ") }))
 }
 
-/** Other pages in the same folder (and its subfolders). */
+/** Other pages in `folder` (default: the page's own folder) and its subfolders. */
 export function siblingPages(
   index: ContentIndex,
   slug: string,
   limit = SIBLING_LIMIT,
   alreadyShown: string[] = [],
+  folder = folderOf(slug),
 ): RailItem[] {
-  const folder = folderOf(slug)
   if (!folder) return []
   return pages(index, slug)
     .filter(([k]) => k.startsWith(folder + "/") && !alreadyShown.includes(k))
@@ -132,7 +132,10 @@ export function planRails(
   if (isListing) return elsewhere()
   const related = relatedPages(index, slug, RELATED_LIMIT, alreadyShown)
   if (related.length) return [{ title: "Related", items: related }]
-  const siblings = siblingPages(index, slug, SIBLING_LIMIT, alreadyShown)
+  // Same folder first; a note alone in a subfolder falls back to its whole section.
+  let siblings = siblingPages(index, slug, SIBLING_LIMIT, alreadyShown)
+  if (!siblings.length)
+    siblings = siblingPages(index, slug, SIBLING_LIMIT, alreadyShown, sectionOf(slug))
   if (siblings.length) return [{ title: "More in this section", items: siblings }]
   return elsewhere()
 }

@@ -239,13 +239,16 @@ plugins:
   #      pick the Discussion category, then copy the data-repo-id and
   #      data-category-id it shows you into repoId / categoryId below.
   # Comments stay hidden/incomplete until those two IDs are filled in.
+  # DISABLED until setup is done: with Discussions off / app missing, every page
+  # showed "giscus is not installed on this repository". Set enabled: true once
+  # categoryId is filled in.
   - source: github:quartz-community/comments
-    enabled: true
+    enabled: false
     options:
       provider: giscus
       options:
         repo: barkernotbob/barkernotbob.github.io
-        repoId: "" # ← paste data-repo-id from giscus.app
+        repoId: "R_kgDOSnSZEw" # this repo's GitHub node ID
         category: Announcements
         categoryId: "" # ← paste data-category-id from giscus.app
         mapping: pathname

@@ -152,13 +152,13 @@ patchFile(contentIndexFile, (src) => {
     .replace(descAnchor, "${__rssBody(content, base)}")
 }, RSS_MARKER)
 
-// --- 4. content-index: make RSS item bodies actually readable in feed readers ---
-// Layered ON TOP of patch 3 (wraps its __rssBody), so it applies both to a fresh plugin
-// install and to a local copy that patch 3 already touched. Fixes:
+// --- 5. content-index: make RSS item bodies actually readable in feed readers ---
+// Layered ON TOP of patch 4 (wraps its __rssBody), so it applies both to a fresh plugin
+// install and to a local copy that patch 4 already touched. Fixes:
 //   a. Double escaping: the plugin escapeHTML()s the note HTML and then ALSO wraps it in
 //      CDATA, so readers showed literal "<p>…</p>" text. Undo the escape (CDATA is enough).
 //   b. Relative links ("../confounding", "#heading") resolve against the reader, not the
-//      site, so they broke. Rewrite every href/src to an absolute URL.
+//      site, so they broke. Rewrite href/src inside real tags to absolute URLs.
 //   c. YouTube embeds: most readers strip <iframe>, leaving nothing. Add a plain link.
 //   d. A note with no body (e.g. a clipped video) gave an empty item. Fall back to its
 //      description, then to a link to the page.
@@ -167,7 +167,7 @@ patchFile(contentIndexFile, (src) => {
 const RSS_BODY_MARKER = "/* rss-readable-body patch */"
 function __rssBodyV2(content, base) {
   var rc = content.richContent
-  var body = __rssBody(content, base)
+  var body = __rssBody(content, base) || ""
   var isRedirect = !!rc && rc.indexOf("data-static-redirect") !== -1
   var isEscapedHtml = !!rc && !isRedirect
   if (isEscapedHtml) {
@@ -177,29 +177,37 @@ function __rssBodyV2(content, base) {
       .replace(/&quot;/g, '"')
       .replace(/&#039;/g, "'")
       .replace(/&amp;/g, "&")
-  }
-  var pageUrl = "https://" + base + "/" + encodeURI(content.slug)
-  // A launcher stub's body is already HTML (patch 3's "Open … →" link); anything else
-  // that isn't the note's HTML is a plain-text description that needs escaping.
-  if (!isEscapedHtml && !isRedirect) {
+  } else if (!(isRedirect && body.indexOf('<p><a href="https://') === 0)) {
+    // Not note HTML and not patch 4's "Open … →" launcher link: plain-text description.
     body = body ? "<p>" + escapeHTML(body) + "</p>" : ""
   }
-  body = body.replace(/ (href|src)="([^"]*)"/g, function (all, attr, val) {
-    try {
-      var raw = val
-        .replace(/&#x([0-9a-f]+);/gi, function (_, h) { return String.fromCharCode(parseInt(h, 16)) })
-        .replace(/&#(\d+);/g, function (_, d) { return String.fromCharCode(+d) })
-        .replace(/&quot;/g, '"')
-        .replace(/&amp;/g, "&")
-      return " " + attr + '="' + new URL(raw, pageUrl).href.replace(/&/g, "&amp;").replace(/"/g, "%22") + '"'
-    } catch (e) {
-      return all
-    }
+  var pageUrl = "https://" + base + "/" + encodeURI(content.slug)
+  // Only touch attributes inside real tags, never text in <pre>/<code> (where "<" is &#x3C;).
+  body = body.replace(/<[a-zA-Z][^>]*>/g, function (tag) {
+    return tag.replace(/ (href|src)="([^"]*)"/g, function (all, attr, val) {
+      try {
+        var raw = val
+          .replace(/&#x([0-9a-f]+);/gi, function (_, h) { return String.fromCharCode(parseInt(h, 16)) })
+          .replace(/&#(\d+);/g, function (_, d) { return String.fromCharCode(+d) })
+          .replace(/&quot;/g, '"')
+          .replace(/&amp;/g, "&")
+        return " " + attr + '="' + new URL(raw, pageUrl).href.replace(/&/g, "&amp;").replace(/"/g, "%22") + '"'
+      } catch (e) {
+        return all
+      }
+    })
   })
-  body = body.replace(/(<iframe\b[^>]*\bsrc="https:\/\/www\.youtube\.com\/embed\/([\w-]+)[^"]*"[^>]*>\s*<\/iframe>)/g, function (all, frame, id) {
-    return frame + '<a href="https://www.youtube.com/watch?v=' + id + '">Watch on YouTube →</a>'
+  body = body.replace(/(<iframe\b[^>]*\bsrc="https:\/\/www\.youtube(?:-nocookie)?\.com\/embed\/([^"?]*)(?:\?([^"]*))?"[^>]*>\s*<\/iframe>)/g, function (all, frame, id, query) {
+    var q = (query || "").replace(/&amp;/g, "&")
+    var list = (q.match(/(?:^|&)list=([^&]+)/) || [])[1]
+    var start = (q.match(/(?:^|&)(?:start|t)=(\d+)/) || [])[1]
+    var url
+    if (id === "videoseries" && list) url = "https://www.youtube.com/playlist?list=" + list
+    else if (/^[\w-]+$/.test(id)) url = "https://www.youtube.com/watch?v=" + id + (list ? "&amp;list=" + list : "") + (start ? "&amp;t=" + start : "")
+    else return all
+    return frame + '<a href="' + url + '">Watch on YouTube →</a>'
   })
-  if (!body.replace(/<[^>]*>/g, "").trim() && body.indexOf("<iframe") === -1) {
+  if (!body.replace(/<[^>]*>/g, "").trim() && !/<(iframe|img|video|audio|picture|object|embed)\b/.test(body)) {
     body = content.description
       ? "<p>" + escapeHTML(content.description) + "</p>"
       : ""

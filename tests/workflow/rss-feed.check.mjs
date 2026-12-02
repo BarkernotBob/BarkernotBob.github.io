@@ -3,7 +3,7 @@
 // or patch drift can't silently ship a feed that readers show as garbage.
 // Run after `npx quartz build`:  node tests/workflow/rss-feed.check.mjs [path]
 // Runs in deploy.yml right after the build step (gates the deploy).
-// The fixes it guards live in patch-plugins.mjs (patches 3 and 4, content-index).
+// The fixes it guards live in patch-plugins.mjs (patches 4 and 5, content-index).
 
 import { readFileSync } from "node:fs"
 
@@ -35,12 +35,13 @@ for (const item of items) {
   const body = cdata[1]
   if (/&lt;\/?(p|a|h\d|ul|li|iframe|div|span)\b/.test(body))
     fail(`${where}: HTML is double-escaped (readers would show literal tags)`)
-  if (!body.replace(/<[^>]*>/g, "").trim() && !/<iframe/.test(body)) fail(`${where}: empty description`)
+  if (!body.replace(/<[^>]*>/g, "").trim() && !/<(iframe|img|video|audio|picture|object|embed)\b/.test(body)) fail(`${where}: empty description`)
   if (/Loading…|Loading\.\.\./.test(body)) fail(`${where}: placeholder "Loading…" text in description`)
   if (/<svg\b/.test(body)) fail(`${where}: inline <svg> icon clutter in description`)
-  for (const [, attr, val] of body.matchAll(/ (href|src)="([^"]*)"/g))
-    if (!/^(https?:|mailto:)/.test(val)) fail(`${where}: relative ${attr}="${val}" (breaks in readers)`)
-  if (/<iframe[^>]*youtube\.com\/embed/.test(body) && !/youtube\.com\/watch\?v=/.test(body))
+  for (const tag of body.match(/<[a-zA-Z][^>]*>/g) ?? [])
+    for (const [, attr, val] of tag.matchAll(/ (href|src)="([^"]*)"/g))
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(val)) fail(`${where}: relative ${attr}="${val}" (breaks in readers)`)
+  if (/<iframe[^>]*youtube(-nocookie)?\.com\/embed/.test(body) && !/youtube\.com\/(watch\?v=|playlist\?list=)/.test(body))
     fail(`${where}: YouTube embed without a plain "Watch on YouTube" link`)
 }
 

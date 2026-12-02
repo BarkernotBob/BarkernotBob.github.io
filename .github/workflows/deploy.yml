@@ -96,6 +96,26 @@ jobs:
       - name: Run Studio safety suite
         run: npx tsx --test studio/studio.test.mts
 
+  # ---- Site sections (non-blocking) ---------------------------------------------
+  # Catches pages filed in the wrong section (e.g. theology notes in Games) and
+  # double-escaped listing excerpts. Deliberately NOT in deploy's `needs`: a
+  # misfiled page shows a red X here but never stops the site from publishing.
+  site_sections_test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Cache dependencies
+        uses: actions/cache@v5
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+      - run: npm ci
+      - name: Run site-sections suite
+        run: npx tsx --test tests/workflow/site-sections.test.mts
+
   # ---- The gate's own gate -----------------------------------------------------
   # Checks that the change filter below still selects the suites it claims to.
   # Both failure modes it guards are silent: a suite nothing selects is SKIPPED,

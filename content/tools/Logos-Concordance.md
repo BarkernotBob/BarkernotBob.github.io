@@ -1,5 +1,7 @@
 ---
 title: Logos Concordance
+aliases:
+  - games/Logos-Concordance
 publish: true
 ---
 

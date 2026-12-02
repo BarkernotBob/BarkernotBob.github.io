@@ -1,5 +1,7 @@
 ---
 title: Word Study Fallacies
+aliases:
+  - games/Word-Study-Fallacies
 publish: true
 tags:
   - bible

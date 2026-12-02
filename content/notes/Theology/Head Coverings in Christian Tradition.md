@@ -1,5 +1,7 @@
 ---
 title: Head Coverings in Christian Tradition
+aliases:
+  - games/Head-Coverings-in-Christian-Tradition
 publish: true
 tags:
   - bible

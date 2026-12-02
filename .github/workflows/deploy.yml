@@ -137,6 +137,8 @@ jobs:
       - run: npm ci
       - name: Run deploy-gate suite
         run: npx tsx --test tests/workflow/deploy-gate.test.mts
+      - name: Run random-page suite (Random never auto-launches a game/tool)
+        run: npx tsx --test tests/workflow/random-page.test.mts
 
   # ---- App regression gate (GAP-W2b) -------------------------------------------
   # GitHub Actions has no per-job `paths` filter, so a change-detection job decides

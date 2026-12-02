@@ -246,7 +246,14 @@ test("each suite runs in its own directory with its own browser build", () => {
 
 test("deploy is blocked by a red suite and by broken change-detection", () => {
   const job = workflow.jobs.deploy
-  assert.deepEqual(job.needs, ["build", "changes", "test", "studio_test", "gate_test"])
+  assert.deepEqual(job.needs, [
+    "build",
+    "changes",
+    "test",
+    "studio_test",
+    "gate_test",
+    "site_scripts_test",
+  ])
 
   const cond = String(job.if)
   // A skipped `test` (nothing selected) must pass; a failed one must not.
@@ -259,6 +266,8 @@ test("deploy is blocked by a red suite and by broken change-detection", () => {
   // This suite gates the gate: if it goes red the filter can no longer be
   // trusted to select the right suites, so nothing ships.
   assert.match(cond, /needs\.gate_test\.result == 'success'/)
+  // Unit tests for the site's browser scripts (popover, search, card click).
+  assert.match(cond, /needs\.site_scripts_test\.result == 'success'/)
 })
 
 test("this suite runs on every push, so a filter that stops covering an app is caught", () => {

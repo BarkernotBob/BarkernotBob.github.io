@@ -1,15 +1,25 @@
 import { computePosition, flip, inline, shift } from "@floating-ui/dom"
 import { normalizeRelativeURLs } from "../../util/path"
 import { fetchCanonical } from "./util"
+import { PopoverIntent } from "./popover-intent"
 
 const p = new DOMParser()
-let activeAnchor: HTMLAnchorElement | null = null
+// last cursor position over a link, used to place the preview next to it
+let lastPoint = { clientX: 0, clientY: 0 }
 
-async function mouseEnterHandler(
-  this: HTMLAnchorElement,
-  { clientX, clientY }: { clientX: number; clientY: number },
-) {
-  const link = (activeAnchor = this)
+const intent = new PopoverIntent<HTMLAnchorElement>({
+  open: (link) =>
+    void openPopover(link)
+      .catch(console.error)
+      .finally(() => {
+        // fetch failed or the page has nothing to preview: don't treat it as open
+        if (!document.querySelector(".popover.active-popover")) intent.abandon(link)
+      }),
+  close: clearActivePopover,
+})
+
+async function openPopover(link: HTMLAnchorElement) {
+  const { clientX, clientY } = lastPoint
   if (link.dataset.noPopover === "true") {
     return
   }
@@ -68,6 +78,8 @@ async function mouseEnterHandler(
   const popoverElement = document.createElement("div")
   popoverElement.id = popoverId
   popoverElement.classList.add("popover")
+  popoverElement.addEventListener("mouseenter", () => intent.popoverEnter())
+  popoverElement.addEventListener("mouseleave", () => intent.popoverLeave())
   const popoverInner = document.createElement("div")
   popoverInner.classList.add("popover-inner")
   popoverInner.dataset.contentType = contentType ?? undefined
@@ -112,7 +124,7 @@ async function mouseEnterHandler(
   }
 
   document.body.appendChild(popoverElement)
-  if (activeAnchor !== this) {
+  if (!intent.isCurrent(link)) {
     return
   }
 
@@ -120,23 +132,54 @@ async function mouseEnterHandler(
 }
 
 function clearActivePopover() {
-  activeAnchor = null
   const allPopoverElements = document.querySelectorAll(".popover")
   allPopoverElements.forEach((popoverElement) => popoverElement.classList.remove("active-popover"))
 }
+
+function onLinkEnter(this: HTMLAnchorElement, e: MouseEvent) {
+  lastPoint = { clientX: e.clientX, clientY: e.clientY }
+  intent.linkEnter(this)
+}
+
+function onLinkMove(e: MouseEvent) {
+  lastPoint = { clientX: e.clientX, clientY: e.clientY }
+}
+
+function onLinkLeave() {
+  intent.linkLeave()
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === "Escape") intent.closeNow()
+}
+
+function onPointerDown(e: PointerEvent) {
+  // right/middle click (context menu, open in new tab) leaves the preview alone
+  if (e.button !== 0) return
+  const target = e.target as Element | null
+  if (target?.closest?.(".popover")) return
+  intent.closeNow()
+}
+
+document.addEventListener("keydown", onKeyDown)
+document.addEventListener("pointerdown", onPointerDown, true)
 
 function setupPopovers() {
   // Skip links opting out with `.no-popover` (e.g. the home nav cards, whose
   // target pages have no body text and would show an empty preview strip).
   const links = [...document.querySelectorAll("a.internal:not(.no-popover)")] as HTMLAnchorElement[]
   for (const link of links) {
-    link.addEventListener("mouseenter", mouseEnterHandler)
-    link.addEventListener("mouseleave", clearActivePopover)
+    link.addEventListener("mouseenter", onLinkEnter)
+    link.addEventListener("mousemove", onLinkMove)
+    link.addEventListener("mouseleave", onLinkLeave)
     window.addCleanup(() => {
-      link.removeEventListener("mouseenter", mouseEnterHandler)
-      link.removeEventListener("mouseleave", clearActivePopover)
+      link.removeEventListener("mouseenter", onLinkEnter)
+      link.removeEventListener("mousemove", onLinkMove)
+      link.removeEventListener("mouseleave", onLinkLeave)
     })
   }
+  // page changed: drop any preview or pending open from the old page
+  window.addCleanup(() => intent.closeNow())
 }
 
 document.addEventListener("nav", setupPopovers)

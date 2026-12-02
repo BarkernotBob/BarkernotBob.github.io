@@ -41,6 +41,7 @@ publish: true
 
 <div class="splash-sub">
   <a class="splash-rss no-popover" href="/index.xml" target="_blank" rel="noopener noreferrer"><span class="splash-rss-ic" aria-hidden="true">📡</span> Subscribe via RSS</a>
+  <a class="splash-rss splash-kofi no-popover" href="https://ko-fi.com/theprofit" target="_blank" rel="noopener noreferrer"><span class="splash-rss-ic" aria-hidden="true">☕</span> Support me on Ko-fi</a>
 </div>
 
 </div>

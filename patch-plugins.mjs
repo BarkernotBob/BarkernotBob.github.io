@@ -152,4 +152,77 @@ patchFile(contentIndexFile, (src) => {
     .replace(descAnchor, "${__rssBody(content, base)}")
 }, RSS_MARKER)
 
+// --- 5. content-index: make RSS item bodies actually readable in feed readers ---
+// Layered ON TOP of patch 4 (wraps its __rssBody), so it applies both to a fresh plugin
+// install and to a local copy that patch 4 already touched. Fixes:
+//   a. Double escaping: the plugin escapeHTML()s the note HTML and then ALSO wraps it in
+//      CDATA, so readers showed literal "<p>…</p>" text. Undo the escape (CDATA is enough).
+//   b. Relative links ("../confounding", "#heading") resolve against the reader, not the
+//      site, so they broke. Rewrite href/src inside real tags to absolute URLs.
+//   c. YouTube embeds: most readers strip <iframe>, leaving nothing. Add a plain link.
+//   d. A note with no body (e.g. a clipped video) gave an empty item. Fall back to its
+//      description, then to a link to the page.
+//   e. A literal "]]>" in a note would end the CDATA early and break the XML.
+// Regression check: tests/workflow/rss-feed.check.mjs (run on the built feed in deploy.yml).
+const RSS_BODY_MARKER = "/* rss-readable-body patch */"
+function __rssBodyV2(content, base) {
+  var rc = content.richContent
+  var body = __rssBody(content, base) || ""
+  var isRedirect = !!rc && rc.indexOf("data-static-redirect") !== -1
+  var isEscapedHtml = !!rc && !isRedirect
+  if (isEscapedHtml) {
+    body = body
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#039;/g, "'")
+      .replace(/&amp;/g, "&")
+  } else if (!(isRedirect && body.indexOf('<p><a href="https://') === 0)) {
+    // Not note HTML and not patch 4's "Open … →" launcher link: plain-text description.
+    body = body ? "<p>" + escapeHTML(body) + "</p>" : ""
+  }
+  var pageUrl = "https://" + base + "/" + encodeURI(content.slug)
+  // Only touch attributes inside real tags, never text in <pre>/<code> (where "<" is &#x3C;).
+  body = body.replace(/<[a-zA-Z][^>]*>/g, function (tag) {
+    return tag.replace(/ (href|src)="([^"]*)"/g, function (all, attr, val) {
+      try {
+        var raw = val
+          .replace(/&#x([0-9a-f]+);/gi, function (_, h) { return String.fromCharCode(parseInt(h, 16)) })
+          .replace(/&#(\d+);/g, function (_, d) { return String.fromCharCode(+d) })
+          .replace(/&quot;/g, '"')
+          .replace(/&amp;/g, "&")
+        return " " + attr + '="' + new URL(raw, pageUrl).href.replace(/&/g, "&amp;").replace(/"/g, "%22") + '"'
+      } catch (e) {
+        return all
+      }
+    })
+  })
+  body = body.replace(/(<iframe\b[^>]*\bsrc="https:\/\/www\.youtube(?:-nocookie)?\.com\/embed\/([^"?]*)(?:\?([^"]*))?"[^>]*>\s*<\/iframe>)/g, function (all, frame, id, query) {
+    var q = (query || "").replace(/&amp;/g, "&")
+    var list = (q.match(/(?:^|&)list=([^&]+)/) || [])[1]
+    var start = (q.match(/(?:^|&)(?:start|t)=(\d+)/) || [])[1]
+    var url
+    if (id === "videoseries" && list) url = "https://www.youtube.com/playlist?list=" + list
+    else if (/^[\w-]+$/.test(id)) url = "https://www.youtube.com/watch?v=" + id + (list ? "&amp;list=" + list : "") + (start ? "&amp;t=" + start : "")
+    else return all
+    return frame + '<a href="' + url + '">Watch on YouTube →</a>'
+  })
+  if (!body.replace(/<[^>]*>/g, "").trim() && !/<(iframe|img|video|audio|picture|object|embed)\b/.test(body)) {
+    body = content.description
+      ? "<p>" + escapeHTML(content.description) + "</p>"
+      : ""
+    body += '<p><a href="' + pageUrl + '">Read on the site →</a></p>'
+  }
+  return body.split("]]>").join("]]]]><![CDATA[>")
+}
+patchFile(contentIndexFile, (src) => {
+  const descAnchor = "${__rssBody(content, base)}"
+  const helperAnchor = "function __rssBody(content, base) {"
+  if (!src.includes(descAnchor) || !src.includes(helperAnchor)) return null
+  const helper = __rssBodyV2.toString().replace("{", `{ ${RSS_BODY_MARKER}`) + "\n  "
+  return src
+    .replace(helperAnchor, helper + helperAnchor)
+    .replace(descAnchor, "${__rssBodyV2(content, base)}")
+}, RSS_BODY_MARKER)
+
 console.log(`order-frontmatter patch: ${patched} file(s) patched, ${skipped} already current.`)

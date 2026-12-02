@@ -158,3 +158,12 @@ test("every launcher page has a real summary (frontmatter or the app's <meta des
   }
   assert.deepEqual(missing, [], "add a one-sentence `description:` to these pages' frontmatter")
 })
+
+// The sidebar's "Sections" heading is the explorer's collapse toggle, but
+// custom.scss forces the tree always-open on inner pages, so the toggle only
+// flipped its chevron and read as an empty dropdown. Keep it a plain label.
+test("sidebar 'Sections' heading is a plain label, not a dead dropdown", () => {
+  const scss = fs.readFileSync(path.join(ROOT, "quartz", "styles", "custom.scss"), "utf8")
+  assert.match(scss, /button\.desktop-explorer\s*\{[^}]*pointer-events:\s*none/)
+  assert.match(scss, /button\.desktop-explorer\s+\.fold\s*\{[^}]*display:\s*none/)
+})

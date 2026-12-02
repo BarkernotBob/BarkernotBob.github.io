@@ -6,6 +6,8 @@ import { QuartzEmitterPlugin } from "../types"
 import spaRouterScript from "../../components/scripts/spa.inline"
 // @ts-ignore
 import popoverScript from "../../components/scripts/popover.inline"
+// @ts-ignore
+import cardClickScript from "../../components/scripts/cardClick.inline"
 import baseStyles from "../../styles/base.scss"
 import customStyles from "../../styles/custom.scss"
 import popoverStyle from "../../components/styles/popover.scss"
@@ -83,6 +85,9 @@ async function joinScripts(scripts: string[]): Promise<string> {
 
 function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentResources) {
   const cfg = ctx.cfg.configuration
+
+  // whole-card click on folder/tag listing rows
+  componentResources.afterDOMLoaded.push(cardClickScript)
 
   // popovers
   if (cfg.enablePopovers) {
@@ -264,12 +269,32 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
   // games dropped into quartz/static open full-screen directly from the menu,
   // while keeping smooth SPA navigation everywhere else. Pushed before the SPA
   // router so its "nav" listener is registered before the first nav fires.
+  //
+  // Exception: arriving via the "Random page" button (?random in the URL) never
+  // auto-launches. The stub is turned into a landing page with a launch button,
+  // so a random pick can't drop the visitor straight into a game or tool.
   componentResources.afterDOMLoaded.push(`
     function quartzStaticRedirect() {
       const el = document.querySelector("[data-static-redirect]")
       if (!el) return
       const target = el.getAttribute("data-static-redirect")
-      if (target) window.location.replace(target)
+      if (!target) return
+      if (new URLSearchParams(window.location.search).has("random")) {
+        quartzStaticLanding(el)
+        return
+      }
+      window.location.replace(target)
+    }
+    function quartzStaticLanding(el) {
+      const p = el.closest("p")
+      if (!p || p.classList.contains("static-landing")) return
+      const titleEl = document.querySelector(".article-title")
+      const name = (titleEl && titleEl.textContent.trim()) || "it"
+      const isGame = window.location.pathname.startsWith("/games/")
+      el.textContent = "\u25B6 " + (isGame ? "Play " : "Open ") + name
+      el.classList.add("static-launch-btn")
+      p.replaceChildren(el)
+      p.classList.add("static-landing")
     }
     document.addEventListener("nav", quartzStaticRedirect)
     quartzStaticRedirect()
@@ -289,7 +314,7 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
         )
         if (!slugs.length) return
         const slug = slugs[Math.floor(Math.random() * slugs.length)]
-        window.location.href = "/" + slug
+        window.location.href = "/" + slug + "?random"
       } catch (e) {
         console.error("[random-page]", e)
       }

@@ -273,6 +273,21 @@ blockquote {
 }
 .random-page-btn:hover { color: var(--tertiary); }
 
+// Game/tool stub reached via "Random page": shown as a landing page with a
+// launch button instead of auto-redirecting (see componentResources.ts).
+.static-landing { margin: 1.5rem 0; }
+a.static-launch-btn {
+  display: inline-block;
+  padding: 0.6rem 1.2rem;
+  border: 2px solid var(--secondary);
+  border-radius: 8px;
+  font: 600 16px "Space Grotesk", system-ui, sans-serif;
+  color: var(--secondary);
+  background: transparent;
+  text-decoration: none;
+}
+a.static-launch-btn:hover { color: var(--light); background: var(--secondary); }
+
 // Reusable responsive 16:9 video embed (for YouTube notes, etc.)
 .video-embed {
   position: relative;
@@ -367,6 +382,8 @@ blockquote {
     border-bottom: 1px solid var(--lightgray);
     border-left: 3px solid transparent;
     transition: background 0.18s ease, border-color 0.18s ease, padding-left 0.18s ease;
+    // The whole row opens its title link (cardClick.inline.ts).
+    cursor: pointer;
   }
   .section-li > .section:hover {
     background: color-mix(in srgb, var(--secondary) 7%, transparent);
@@ -422,6 +439,14 @@ blockquote {
     letter-spacing: 0.08em; text-transform: uppercase;
     color: var(--secondary); white-space: nowrap;
   }
+  // The badge owns row 1 of the right column, so push the date and tags of a
+  // folder row down one row each. Without this the date sat in the same grid
+  // cell as the badge and the two overlapped.
+  .section-li:has(.desc h3 a[href$="/"]) .desc { grid-row: 1 / 4; }
+  .section-li:has(.desc h3 a[href$="/"]) .meta { grid-row: 2; }
+  .section-li:has(.desc h3 a[href$="/"]) .meta:empty { display: none !important; }
+  .section-li:has(.desc h3 a[href$="/"]) .tags { grid-row: 3; }
+  .section-li:has(.desc h3 a[href$="/"]) .tags:empty { display: none !important; }
 }
 
 @media (max-width: 800px) {
@@ -429,6 +454,12 @@ blockquote {
   .page-listing .meta { grid-column: 1; grid-row: auto; text-align: left; }
   .page-listing .tags { grid-column: 1; grid-row: auto; justify-content: flex-start; }
   .page-listing .desc { grid-row: auto; }
+  // Single column on mobile: order:-1 puts the "Folder" badge first, above the
+  // date (relies on PageList rendering .meta before .desc).
+  .page-listing .section-li:has(.desc h3 a[href$="/"]) > .section::after { grid-column: 1; grid-row: auto; order: -1; }
+  .page-listing .section-li:has(.desc h3 a[href$="/"]) .desc,
+  .page-listing .section-li:has(.desc h3 a[href$="/"]) .meta,
+  .page-listing .section-li:has(.desc h3 a[href$="/"]) .tags { grid-row: auto; }
 }
 
 // Hide the "date · reading time" line under the title on FOLDER/INDEX pages
@@ -451,6 +482,14 @@ body:has(.page-listing) .content-meta { display: none !important; }
     // Show the desktop file tree; hide the mobile hamburger toggle.
     .explorer button.mobile-explorer { display: none !important; }
     .explorer button.desktop-explorer { display: flex !important; }
+    // The tree below is forced always-open, so the "Sections ⌄" collapse
+    // toggle did nothing but flip its chevron (it read as an empty dropdown).
+    // Make it a plain heading: no chevron, not clickable or focusable-looking.
+    .explorer button.desktop-explorer {
+      pointer-events: none !important;
+      cursor: default !important;
+    }
+    .explorer button.desktop-explorer .fold { display: none !important; }
 
     // Undo the collapsed-drawer sizing/position so the tree sits in the
     // sidebar and is always visible.
@@ -713,79 +752,19 @@ body:has(.page-listing) .content-meta { display: none !important; }
   a.tag-link { padding: 6px 13px; }
 }
 
-// ============================================================
-//  Ko-fi "Support me" floating button (all pages)
-//  Rendered by quartz/components/Body.tsx. Hidden automatically
-//  when KOFI_NAME is unset there.
-// ============================================================
-.kofi-fab {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
-  z-index: 100; // above content, below the explorer drawer/backdrop (z 1000)
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  font-family: "Space Grotesk", system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 15px;
-  line-height: 1;
-  color: #ffffff;
-  text-decoration: none;
-  background: #ff5e5b; // Ko-fi brand red
-  border: 2.5px solid var(--ink, #1c1430);
-  border-radius: 999px;
-  box-shadow: 4px 4px 0 var(--ink, #1c1430);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-.kofi-fab:hover {
-  transform: translate(-2px, -2px);
-  box-shadow: 6px 6px 0 var(--ink, #1c1430);
-  color: #ffffff;
-}
-.kofi-fab:active {
-  transform: translate(0, 0);
-  box-shadow: 2px 2px 0 var(--ink, #1c1430);
-}
-.kofi-fab .kofi-fab-cup {
-  font-size: 18px;
-  // Gentle nudge so the cup looks vertically centered next to the text.
-  transform: translateY(-1px);
-}
-:root[saved-theme="dark"] .kofi-fab {
-  border-color: #f3ead9;
-  box-shadow: 4px 4px 0 #000;
-}
-:root[saved-theme="dark"] .kofi-fab:hover {
-  box-shadow: 6px 6px 0 #000;
-}
-// On narrow screens, collapse to just the cup so it never crowds the content.
-@media (max-width: 600px) {
-  .kofi-fab {
-    right: 12px;
-    bottom: 12px;
-    padding: 12px;
-  }
-  .kofi-fab .kofi-fab-text {
-    display: none;
-  }
-  .kofi-fab .kofi-fab-cup {
-    font-size: 20px;
-    transform: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .kofi-fab {
-    transition: none;
-  }
-}
+// Site-wide footer: show only the Ko-fi link, not the plugin's hard-coded
+// "Created with Quartz" credit line.
+footer:has(> ul) > p { display: none; }
 
 // ============================================================
-//  Home splash — "Subscribe via RSS" link (under the nav grid)
+//  Home splash — "Subscribe via RSS" + "Support me on Ko-fi" links (under the nav grid)
+//  Ko-fi also appears site-wide via the footer plugin (quartz.config.default.yaml).
 // ============================================================
 .home-splash .splash-sub {
   margin-top: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 .home-splash .splash-rss {
   display: inline-flex;

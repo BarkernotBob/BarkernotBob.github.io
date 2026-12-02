@@ -72,6 +72,9 @@
 
   visibility: hidden;
   opacity: 0;
+  // a hidden or fading preview must never catch the cursor (that is what made
+  // previews "sticky"); open/close timing is handled in popover-intent.ts
+  pointer-events: none;
   transition:
     opacity 0.3s ease,
     visibility 0.3s ease;
@@ -81,9 +84,13 @@
   }
 }
 
-.active-popover,
-.popover:hover {
-  animation: dropin 0.3s ease;
+// only the visible card takes the cursor, not the transparent padding around
+// it; the close grace window covers the gap between link and card
+.active-popover > .popover-inner {
+  pointer-events: auto;
+}
+
+.active-popover {
+  animation: dropin 0.2s ease;
   animation-fill-mode: forwards;
-  animation-delay: 0.2s;
 }

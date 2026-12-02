@@ -1,0 +1,54 @@
+name: Site checks
+
+# Runs the same content + built-site checks the deploy runs, on pull requests,
+# so a problem shows up on the PR instead of blocking the next publish.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "content/**"
+      - "quartz/**"
+      - "quartz.config.default.yaml"
+      - "quartz.lock.json"
+      - "patch-plugins.mjs"
+      - "tests/workflow/site-content.test.mts"
+      - "tests/workflow/built-site.test.mts"
+      - ".github/workflows/site-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Cache dependencies
+        uses: actions/cache@v5
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+      - run: npm ci
+      - name: Content checks (no build needed)
+        run: npx tsx --test tests/workflow/site-content.test.mts
+      - name: Install Quartz plugins
+        run: npx quartz plugin install
+      # Same patches as deploy.yml, so the checked build matches the live one.
+      - name: Apply plugin patches
+        run: |
+          sed -i 's/tokenize:"forward"/tokenize:"full"/g' \
+            .quartz/plugins/search/dist/index.js \
+            .quartz/plugins/search/dist/components/index.js
+          sed -i 's/max-width: *800px/max-width: 99999px/g' \
+            .quartz/plugins/explorer/dist/index.js \
+            .quartz/plugins/explorer/dist/components/index.js
+          node patch-plugins.mjs
+      - name: Build
+        run: npx quartz build
+      - name: Built-site checks
+        run: npx tsx --test tests/workflow/built-site.test.mts

@@ -1,5 +1,6 @@
 ---
 title: Tax Modeler
+description: "Estimate your 2026 federal and state income tax. Every entry recomputes the return instantly, privately in your browser."
 publish: true
 ---
 

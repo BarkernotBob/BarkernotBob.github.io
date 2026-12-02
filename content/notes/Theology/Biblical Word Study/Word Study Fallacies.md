@@ -1,5 +1,6 @@
 ---
 title: Word Study Fallacies
+description: "An interactive word study: translate one real New Testament verse using only Strong's entries, and see where \"the Greek really means…\" goes wrong."
 aliases:
   - games/Word-Study-Fallacies
 publish: true

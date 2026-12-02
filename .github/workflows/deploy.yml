@@ -70,6 +70,13 @@ jobs:
         run: node patch-plugins.mjs
       - name: Build
         run: npx quartz build
+      # Blocking: a page that would show visitors placeholder text, a dead link,
+      # an empty tag/folder, junk tags or raw plugin markup stops the deploy.
+      # See tests/workflow/site-content.test.mts and built-site.test.mts.
+      - name: Check site content and built pages
+        run: |
+          npx tsx --test tests/workflow/site-content.test.mts
+          npx tsx --test tests/workflow/built-site.test.mts
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public

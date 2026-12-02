@@ -137,3 +137,24 @@ test("listing excerpts decode HTML entities (no 'Ball&amp;Chain')", () => {
   assert.match(fn.slice(0, 2000), /dec\.innerHTML = entry\.content/)
   assert.doesNotMatch(fn.slice(0, 2000), /const text = entry\.content/)
 })
+
+// Non-blocking on purpose (this suite never stops a publish): a brand-new app
+// still gets a tidy "Open <title>." summary from the site-hygiene plugin, so a
+// missing description is a nudge, not an outage.
+test("every launcher page has a real summary (frontmatter or the app's <meta description>)", () => {
+  const missing: string[] = []
+  for (const [fname, pagesFor] of launchers()) {
+    for (const rel of pagesFor) {
+      const src = fs.readFileSync(path.join(CONTENT, rel), "utf8")
+      const fm = src.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? ""
+      if (/^description:\s*\S/m.test(fm)) continue
+      const file = fname.endsWith("/") ? `${fname}index.html` : fname
+      let html = ""
+      try {
+        html = fs.readFileSync(path.join(STATIC, file), "utf8")
+      } catch {}
+      if (!/<meta\s+(name=["']description["']\s+content|content=["'][^"']+["']\s+name=["']description)/i.test(html)) missing.push(rel)
+    }
+  }
+  assert.deepEqual(missing, [], "add a one-sentence `description:` to these pages' frontmatter")
+})

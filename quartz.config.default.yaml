@@ -138,6 +138,12 @@ plugins:
     enabled: true
   - source: ./quartz/plugins/custom/esv-tooltip
     enabled: true
+  # Keeps "Loading… click here" launcher text, empty folders, links to
+  # unpublished notes and raw inline-admonition markup from reaching visitors.
+  # Must run after crawl-links (60) and description (70).
+  - source: ./quartz/plugins/custom/site-hygiene
+    enabled: true
+    order: 75
   - source: github:quartz-community/explorer
     enabled: true
     options:
@@ -326,6 +332,9 @@ layout:
       gap: 0.5rem
   byPageType:
     "404":
+      # Default frame (not "minimal") so a lost visitor still gets the top bar:
+      # wordmark, section links and search.
+      template: default
       exclude:
         - comments
       positions:

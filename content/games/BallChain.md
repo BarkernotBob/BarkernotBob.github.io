@@ -1,5 +1,6 @@
 ---
 title: Ball&Chain 3D
+description: "BlockChain with ball-shaped pieces. Connect 4 in a row in 3D, vertical or diagonal only."
 created: 06/26/26
 order: 3
 publish: true

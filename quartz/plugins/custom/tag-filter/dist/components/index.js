@@ -125,6 +125,16 @@ function quartzBuildTagFilter() {
     });
     descendants.forEach(function (p) { p.tags.forEach(function (t) { tagSet.add(t); }); });
 
+    // On a tag page every item already has that tag, so its own pill filters
+    // nothing. Drop it (and any hierarchical parent, e.g. "a" on tags/a/b).
+    var pageSlug = document.body.getAttribute("data-slug") || "";
+    if (pageSlug.indexOf("tags/") === 0) {
+      var own = decodeURIComponent(pageSlug.slice(5)).replace(/[/]index$/, "");
+      Array.from(tagSet).forEach(function (t) {
+        if (t === own || own.indexOf(t + "/") === 0) tagSet.delete(t);
+      });
+    }
+
     var tags = Array.from(tagSet).sort();
     if (tags.length < 2) return;
 

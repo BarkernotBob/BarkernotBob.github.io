@@ -425,8 +425,11 @@ blockquote {
   // The badge owns row 1 of the right column, so push the date and tags of a
   // folder row down one row each. Without this the date sat in the same grid
   // cell as the badge and the two overlapped.
+  .section-li:has(.desc h3 a[href$="/"]) .desc { grid-row: 1 / 4; }
   .section-li:has(.desc h3 a[href$="/"]) .meta { grid-row: 2; }
+  .section-li:has(.desc h3 a[href$="/"]) .meta:empty { display: none !important; }
   .section-li:has(.desc h3 a[href$="/"]) .tags { grid-row: 3; }
+  .section-li:has(.desc h3 a[href$="/"]) .tags:empty { display: none !important; }
 }
 
 @media (max-width: 800px) {
@@ -434,8 +437,10 @@ blockquote {
   .page-listing .meta { grid-column: 1; grid-row: auto; text-align: left; }
   .page-listing .tags { grid-column: 1; grid-row: auto; justify-content: flex-start; }
   .page-listing .desc { grid-row: auto; }
-  // Single column on mobile: stack the "Folder" badge above the date.
+  // Single column on mobile: order:-1 puts the "Folder" badge first, above the
+  // date (relies on PageList rendering .meta before .desc).
   .page-listing .section-li:has(.desc h3 a[href$="/"]) > .section::after { grid-column: 1; grid-row: auto; order: -1; }
+  .page-listing .section-li:has(.desc h3 a[href$="/"]) .desc,
   .page-listing .section-li:has(.desc h3 a[href$="/"]) .meta,
   .page-listing .section-li:has(.desc h3 a[href$="/"]) .tags { grid-row: auto; }
 }

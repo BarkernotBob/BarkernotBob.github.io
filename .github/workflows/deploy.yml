@@ -68,6 +68,9 @@ jobs:
         # Re-applied after `plugin install` wipes plugin dist edits. See patch-plugins.mjs
         # and QUARTZ_GUIDE.md → "Changing the order pages appear in".
         run: node patch-plugins.mjs
+      - name: Site script unit tests (hover previews, search)
+        # Pure Node, ~1s. A failure fails `build`, which blocks the deploy.
+        run: npx tsx --test quartz/components/scripts/*.test.ts
       - name: Build
         run: npx quartz build
       - uses: actions/upload-pages-artifact@v3

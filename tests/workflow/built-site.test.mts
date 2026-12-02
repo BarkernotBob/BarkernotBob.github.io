@@ -14,6 +14,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { planRails, SECTION_PAIRS } from "../../quartz/components/scripts/rightRail"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 const PUBLIC = path.join(ROOT, "public")
@@ -156,4 +157,20 @@ test("content index carries what the home cards need", () => {
     assert.ok(items.every(([, e]) => typeof e.ts === "number"), `${sec}: entries missing ts (patch-plugins.mjs patch 6 not applied?)`)
     if (sec !== "youtube") assert.ok(items.every(([, e]) => typeof e.thumbnail === "string"), `${sec}: entries missing thumbnail`)
   }
+})
+
+test("every page with a right-hand column gets something in it, and every suggestion opens a real page", () => {
+  const empty: string[] = []
+  const dead: string[] = []
+  for (const p of pages) {
+    if (!/class="right sidebar"/.test(p.html)) continue
+    const slug = p.html.match(/<body[^>]*data-slug="([^"]*)"/)?.[1]
+    if (slug === undefined) continue
+    const rails = planRails(index, decode(slug), p.html.includes("page-listing"), SECTION_PAIRS)
+    if (!rails.some((r) => r.items.length > 0)) empty.push(p.rel)
+    for (const r of rails)
+      for (const it of r.items) if (!resolves(p.f, "/" + it.slug)) dead.push(`${p.rel} → ${r.title}: ${it.slug}`)
+  }
+  assert.deepEqual(empty, [], "pages whose right column would be empty")
+  assert.deepEqual(dead, [], "right-column suggestions that lead to page not found")
 })

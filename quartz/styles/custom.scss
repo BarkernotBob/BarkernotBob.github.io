@@ -681,7 +681,8 @@ body:has(.page-listing) .content-meta { display: none !important; }
 
 // ============================================================
 //  Right-rail panels (table of contents, backlinks, and the
-//  injected "Browse by tag" / "Recently tended" / "Links" boxes).
+//  injected Links / Related / More in this section / Also in… boxes,
+//  built by components/scripts/rightRail.inline.ts).
 // ============================================================
 .right.sidebar {
   font-size: 0.9rem;
@@ -698,16 +699,6 @@ body:has(.page-listing) .content-meta { display: none !important; }
   margin: 0 0 0.6rem;
 }
 .rr-rail { margin-bottom: 1.6rem; }
-.rr-rail .rr-tagcloud { display: flex; flex-wrap: wrap; gap: 7px; }
-.rr-rail .rr-recent { display: flex; flex-direction: column; gap: 0.5rem; }
-.rr-rail .rr-recent a {
-  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
-  text-decoration: none; color: var(--dark); font-size: 0.92rem;
-}
-.rr-rail .rr-recent a:hover { color: var(--secondary); }
-.rr-rail .rr-recent .rr-date {
-  font-family: "IBM Plex Mono", monospace; font-size: 0.7rem; color: var(--gray); white-space: nowrap;
-}
 .rr-rail .rr-links { display: flex; flex-direction: column; gap: 0.35rem; }
 .rr-rail .rr-links a {
   text-decoration: none; color: var(--dark); font-size: 0.9rem;
@@ -715,6 +706,13 @@ body:has(.page-listing) .content-meta { display: none !important; }
   transition: color 0.12s ease, border-color 0.12s ease;
 }
 .rr-rail .rr-links a:hover { color: var(--secondary); border-left-color: var(--secondary); }
+// Plain list look: drop the highlight pill Quartz gives every a.internal (the
+// class stays so hover previews keep working).
+.rr-rail .rr-links a.internal { background-color: transparent; border-radius: 0; padding-top: 0; padding-bottom: 0; }
+// Shared tags under a Related item ("#bible #theology").
+.rr-rail .rr-links .rr-sub {
+  display: block; font-family: "IBM Plex Mono", monospace; font-size: 0.7rem; color: var(--gray);
+}
 
 // ============================================================
 //  Home splash footer — clickable tag pills under the cards.

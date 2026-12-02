@@ -1,13 +1,10 @@
 import { PageFrame, PageFrameProps } from "./types"
+import { SITE_SECTIONS } from "../scripts/rightRail"
 
-// Site sections shown in the top navigation bar. Active state is derived from
+// Site sections shown in the top navigation bar (defined in scripts/rightRail.ts,
+// which also uses them for the right column). Active state is derived from
 // the current page slug.
-const NAV_ITEMS: { label: string; href: string; match: string }[] = [
-  { label: "Notes", href: "/notes", match: "notes" },
-  { label: "Tools", href: "/tools", match: "tools" },
-  { label: "Games", href: "/games", match: "games" },
-  { label: "YouTube", href: "/youtube", match: "youtube" },
-]
+const NAV_ITEMS = SITE_SECTIONS
 
 /**
  * The default page frame — a full-width top navigation bar (wordmark + section

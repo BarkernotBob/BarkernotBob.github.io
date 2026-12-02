@@ -8,6 +8,8 @@ import spaRouterScript from "../../components/scripts/spa.inline"
 import popoverScript from "../../components/scripts/popover.inline"
 // @ts-ignore
 import cardClickScript from "../../components/scripts/cardClick.inline"
+// @ts-ignore
+import rightRailScript from "../../components/scripts/rightRail.inline"
 import baseStyles from "../../styles/base.scss"
 import customStyles from "../../styles/custom.scss"
 import popoverStyle from "../../components/styles/popover.scss"
@@ -434,92 +436,10 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
   // --------------------------------------------------------------------------
 
   // --- Right-rail panels (custom) -------------------------------------------
-  // INDEX/FOLDER/TAG pages: inject "Browse by tag" + "Recently tended" boxes.
-  // NOTE pages: inject an outgoing "Links" box from the article's internal
-  // links (the built-in backlinks plugin already supplies incoming links).
-  componentResources.afterDOMLoaded.push(`
-    function quartzMakeRail(title, bodyClass) {
-      const rail = document.createElement("div")
-      rail.className = "rr-rail"
-      const h = document.createElement("h3")
-      h.textContent = title
-      const body = document.createElement("div")
-      body.className = bodyClass
-      rail.appendChild(h)
-      rail.appendChild(body)
-      return { rail: rail, body: body }
-    }
-    function quartzBuildRails() {
-      const right = document.querySelector(".right.sidebar")
-      if (!right) return
-      // Idempotent: clear anything we injected on a previous page.
-      right.querySelectorAll(".rr-rail").forEach((el) => el.remove())
-
-      const listing = document.querySelector(".page-listing")
-      if (listing) {
-        // (No "Browse by tag" rail: it duplicates the in-page tag-filter pills.
-        // Tags still appear on individual note pages.)
-        // --- Recently tended (listing is date-sorted; take the first few
-        // dated entries, skipping folders / undated rows) ---
-        const rows = Array.from(listing.querySelectorAll(".section-li")).filter((li) => {
-          const m = li.querySelector(".meta")
-          return m && m.textContent.trim()
-        }).slice(0, 5)
-        if (rows.length) {
-          const made = quartzMakeRail("Recently tended", "rr-recent")
-          rows.forEach((li) => {
-            const link = li.querySelector(".desc a, h3 a")
-            if (!link) return
-            const a = document.createElement("a")
-            a.setAttribute("href", link.getAttribute("href"))
-            const name = document.createElement("span")
-            name.textContent = (link.textContent || "").trim()
-            a.appendChild(name)
-            const metaEl = li.querySelector(".meta")
-            if (metaEl && metaEl.textContent.trim()) {
-              const d = document.createElement("span")
-              d.className = "rr-date"
-              d.textContent = metaEl.textContent.trim()
-              a.appendChild(d)
-            }
-            made.body.appendChild(a)
-          })
-          // Place recent after the tag cloud.
-          right.insertBefore(made.rail, right.querySelector(".rr-rail")?.nextSibling || null)
-        }
-        return
-      }
-
-      // --- NOTE pages: outgoing links ---
-      const article = document.querySelector(".center article")
-      if (!article) return
-      const seen = new Set()
-      const links = []
-      article.querySelectorAll("a.internal:not(.broken)").forEach((a) => {
-        if (a.closest(".tags") || a.classList.contains("tag-link")) return
-        let key = ""
-        try { key = new URL(a.href).pathname } catch (e) { return }
-        if (!key || seen.has(key)) return
-        seen.add(key)
-        const text = (a.textContent || "").trim()
-        if (!text) return
-        links.push({ href: a.getAttribute("href"), text: text })
-      })
-      if (links.length) {
-        const made = quartzMakeRail("Links", "rr-links")
-        links.slice(0, 12).forEach((l) => {
-          const a = document.createElement("a")
-          a.className = "internal"
-          a.setAttribute("href", l.href)
-          a.textContent = l.text
-          made.body.appendChild(a)
-        })
-        right.appendChild(made.rail)
-      }
-    }
-    document.addEventListener("nav", quartzBuildRails)
-    quartzBuildRails()
-  `)
+  // Fills the right column on every page; it is never left empty. Rules live in
+  // components/scripts/rightRail.ts (unit-tested, and checked against the built
+  // site by tests/workflow/built-site.test.mts).
+  componentResources.afterDOMLoaded.push(rightRailScript)
   // --------------------------------------------------------------------------
 
   // --- "/" opens search (custom) --------------------------------------------

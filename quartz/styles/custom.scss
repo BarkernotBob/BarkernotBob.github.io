@@ -451,6 +451,14 @@ body:has(.page-listing) .content-meta { display: none !important; }
     // Show the desktop file tree; hide the mobile hamburger toggle.
     .explorer button.mobile-explorer { display: none !important; }
     .explorer button.desktop-explorer { display: flex !important; }
+    // The tree below is forced always-open, so the "Sections ⌄" collapse
+    // toggle did nothing but flip its chevron (it read as an empty dropdown).
+    // Make it a plain heading: no chevron, not clickable or focusable-looking.
+    .explorer button.desktop-explorer {
+      pointer-events: none !important;
+      cursor: default !important;
+    }
+    .explorer button.desktop-explorer .fold { display: none !important; }
 
     // Undo the collapsed-drawer sizing/position so the tree sits in the
     // sidebar and is always visible.

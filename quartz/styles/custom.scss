@@ -273,6 +273,21 @@ blockquote {
 }
 .random-page-btn:hover { color: var(--tertiary); }
 
+// Game/tool stub reached via "Random page": shown as a landing page with a
+// launch button instead of auto-redirecting (see componentResources.ts).
+.static-landing { margin: 1.5rem 0; }
+a.static-launch-btn {
+  display: inline-block;
+  padding: 0.6rem 1.2rem;
+  border: 2px solid var(--secondary);
+  border-radius: 8px;
+  font: 600 16px "Space Grotesk", system-ui, sans-serif;
+  color: var(--secondary);
+  background: transparent;
+  text-decoration: none;
+}
+a.static-launch-btn:hover { color: var(--light); background: var(--secondary); }
+
 // Reusable responsive 16:9 video embed (for YouTube notes, etc.)
 .video-embed {
   position: relative;

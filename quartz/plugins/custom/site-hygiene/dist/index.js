@@ -197,6 +197,15 @@ export function linkResolves(target, slugs) {
 const YT_ID = /(?:youtube(?:-nocookie)?\.com\/(?:embed\/|watch\?(?:[^"'\s]*&)?v=|shorts\/)|youtu\.be\/)([\w-]{11})/
 
 /** Site-absolute thumbnail URL for a page, or "" when it has none. */
+/** The URL Quartz's assets emitter publishes a content file at (same rules as its slugify, which also lower-cases). */
+export function publishedAssetPath(p) {
+  return p
+    .split("/")
+    .map((seg) => seg.replace(/\s/g, "-").replace(/&/g, "-and-").replace(/%/g, "-percent").replace(/\?/g, "").replace(/#/g, ""))
+    .join("/")
+    .toLowerCase()
+}
+
 export const PLACEHOLDER_THUMB = "/static/thumb-placeholder.svg"
 export function resolveThumbnail(relativePath, thumbnail, embedUrls = [], contentDir = null) {
   if (typeof thumbnail === "string" && thumbnail.trim()) {
@@ -204,7 +213,8 @@ export function resolveThumbnail(relativePath, thumbnail, embedUrls = [], conten
     if (/^https?:\/\//i.test(t)) return t
     const dir = path.posix.dirname(String(relativePath || "").split(path.sep).join("/"))
     const abs = t.startsWith("/") ? t : "/" + path.posix.normalize(path.posix.join(dir === "." ? "" : dir, t)).replace(/^\/+/, "")
-    if (!contentDir || abs.startsWith("/static/") || fs.existsSync(path.join(contentDir, abs))) return abs
+    if (abs.startsWith("/static/")) return abs
+    if (!contentDir || fs.existsSync(path.join(contentDir, abs))) return publishedAssetPath(abs)
   }
   for (const u of embedUrls) {
     const m = typeof u === "string" && u.match(YT_ID)

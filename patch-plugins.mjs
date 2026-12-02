@@ -235,11 +235,15 @@ patchFile(contentIndexFile, (src) => {
   const fmMatch = src.match(/const (\w+) = data\.frontmatter \?\? \{\};/)
   if (!fmMatch || !src.includes(MARKER + " order:")) return null
   const fm = fmMatch[1]
+  // Undated pages get `new Date()` (build time) from the plugin, which would make them
+  // win the "newest" fallback every build; only emit ts for a real date.
+  const getDateFn = src.match(/const date = (\w+)\(data\) \?\?/)
+  if (!getDateFn) return null
   return src.replace(
     MARKER + " order:",
     `${CARD_MARKER} thumbnail: typeof ${fm}.thumbnail === "string" ? ${fm}.thumbnail : void 0, ` +
       `featured: ${fm}.featured === true || ${fm}.featured === "true" ? true : void 0, ` +
-      `ts: date instanceof Date && !isNaN(date) ? date.getTime() : void 0, ${MARKER} order:`,
+      `ts: (() => { const d = ${getDateFn[1]}(data); return d instanceof Date && !isNaN(d) ? d.getTime() : void 0; })(), ${MARKER} order:`,
   )
 }, CARD_MARKER)
 

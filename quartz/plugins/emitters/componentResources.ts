@@ -721,6 +721,8 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
       const f = e.target.closest && e.target.closest(".home-splash .splash-feature[data-href]")
       if (!f) return
       if (e.type === "keydown" && e.key !== "Enter") return
+      // Let ctrl/cmd/shift/middle-click fall through to the card (new tab etc.).
+      if (e.type === "click" && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0)) return
       e.preventDefault()
       e.stopPropagation()
       const url = new URL(f.dataset.href, location.origin)

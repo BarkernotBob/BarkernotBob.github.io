@@ -217,7 +217,9 @@ test("every thumbnail path points at a real file", () => {
     .filter((p) => typeof p.fm.thumbnail === "string" && !/^https?:\/\//i.test(p.fm.thumbnail))
     .filter((p) => {
       const t = p.fm.thumbnail.trim()
-      const file = t.startsWith("/") ? path.join(CONTENT, t) : path.join(CONTENT, path.dirname(p.rel), t)
+      const file = t.startsWith("/static/")
+        ? path.join(STATIC, t.slice("/static/".length))
+        : t.startsWith("/") ? path.join(CONTENT, t) : path.join(CONTENT, path.dirname(p.rel), t)
       return !fs.existsSync(file)
     })
     .map((p) => `${p.rel}: ${p.fm.thumbnail}`)

@@ -156,7 +156,9 @@ body:has(.home-splash) {
   & .splash-feature {
     display: grid; grid-template-columns: 128px 1fr; gap: 14px; align-items: center;
     margin-top: 10px; padding-top: 13px; border-top: 1px solid var(--line);
-    min-height: 80px; border-radius: 8px; cursor: pointer;
+    // Tall enough for the filled-in maximum (label + 2-line title + 2-line summary)
+    // so the card doesn't grow when the item loads.
+    min-height: 122px; border-radius: 8px; cursor: pointer;
   }
   & .splash-feature:empty { visibility: hidden; }
   & .splash-feature .sf-img {
@@ -179,11 +181,11 @@ body:has(.home-splash) {
   & .splash-feature:hover .sf-title,
   & .splash-feature:focus-visible .sf-title { color: var(--accent-c); text-decoration: underline; }
   // The wide Games card has room for a bigger picture.
-  & .splash-card.games .splash-feature { grid-template-columns: 220px 1fr; min-height: 138px; }
+  & .splash-card.games .splash-feature { grid-template-columns: 220px 1fr; min-height: 152px; }
   & .splash-card.games .splash-feature .sf-title { font-size: 20px; }
 }
 @media (max-width: 1200px) {
-  .home-splash .splash-card.games .splash-feature { grid-template-columns: 160px 1fr; min-height: 100px; }
+  .home-splash .splash-card.games .splash-feature { grid-template-columns: 160px 1fr; min-height: 132px; }
   // Tablet: the two small cards are too narrow for picture + text side by side.
   .home-splash .splash-card:not(.games) .splash-feature { grid-template-columns: 1fr; }
   .home-splash .splash-card:not(.games) .splash-feature .sf-img { display: none; }

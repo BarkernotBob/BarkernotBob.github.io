@@ -19,6 +19,7 @@ function onCardClick(e: MouseEvent) {
     selectionText: window.getSelection()?.toString() ?? "",
     cardHref: link?.href ?? null,
     newTab: e.ctrlKey || e.metaKey || e.shiftKey,
+    altKey: e.altKey,
   })
   if (!link || action === "none") return
   e.preventDefault()
@@ -35,5 +36,13 @@ if (!(window as any).__cardClickBound) {
   document.addEventListener("click", onCardClick)
   document.addEventListener("auxclick", (e) => {
     if (e.button === 1) onCardClick(e)
+  })
+  // Stop middle-button autoscroll (Windows/Linux) on the row body, so a
+  // middle-click just opens the new tab like it would on a real link.
+  document.addEventListener("mousedown", (e) => {
+    const t = e.target as Element | null
+    if (e.button === 1 && t?.closest?.(CARD_SELECTOR) && !t.closest(INTERACTIVE_SELECTOR)) {
+      e.preventDefault()
+    }
   })
 }

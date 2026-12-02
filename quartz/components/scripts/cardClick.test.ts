@@ -21,7 +21,10 @@ describe("whole-card click on folder listing rows", () => {
   test("click on a link/tag pill inside the card keeps its own behaviour", () => {
     assert.strictEqual(decideCardClick({ ...base, onInteractive: true }), "none")
   })
-  test("selecting text does not navigate", () => {
+  test("alt/option-click does not navigate", () => {
+    assert.strictEqual(decideCardClick({ ...base, altKey: true }), "none")
+  })
+  test("drag-selecting text does not navigate", () => {
     assert.strictEqual(decideCardClick({ ...base, selectionText: "Theology" }), "none")
   })
   test("ctrl/cmd/shift-click opens a new tab", () => {

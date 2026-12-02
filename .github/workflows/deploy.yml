@@ -116,6 +116,24 @@ jobs:
       - name: Run site-sections suite
         run: npx tsx --test tests/workflow/site-sections.test.mts
 
+  # Unit tests for the site's own browser scripts (hover preview, search,
+  # whole-row click on folder listings). Pure Node, ~seconds. Gates deploy.
+  site_scripts_test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Cache dependencies
+        uses: actions/cache@v5
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+      - run: npm ci
+      - name: Run site script suites
+        run: npx tsx --test quartz/components/scripts/*.test.ts
+
   # ---- The gate's own gate -----------------------------------------------------
   # Checks that the change filter below still selects the suites it claims to.
   # Both failure modes it guards are silent: a suite nothing selects is SKIPPED,
@@ -265,10 +283,10 @@ jobs:
     # skipped `needs` would otherwise skip `deploy` too. Requiring `changes` to
     # have succeeded keeps the gate fail-CLOSED: if change-detection itself
     # errors, `test` is skipped but the deploy is blocked rather than shipping
-    # untested. `studio_test` and `gate_test` always run, so both must be a
+    # untested. `studio_test`, `gate_test` and `site_scripts_test` always run, so each must be a
     # plain success.
-    needs: [build, changes, test, studio_test, gate_test]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.changes.result == 'success' && needs.test.result != 'failure' && needs.studio_test.result == 'success' && needs.gate_test.result == 'success' }}
+    needs: [build, changes, test, studio_test, gate_test, site_scripts_test]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.changes.result == 'success' && needs.test.result != 'failure' && needs.studio_test.result == 'success' && needs.gate_test.result == 'success' && needs.site_scripts_test.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

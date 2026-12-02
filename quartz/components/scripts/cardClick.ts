@@ -23,13 +23,15 @@ export interface CardClickInput {
   /** href of the card's title link, if the click was inside a card. */
   cardHref: string | null
   newTab: boolean
+  /** Alt/Option held: links do something browser-specific; don't navigate. */
+  altKey?: boolean
 }
 
 export type CardClickAction = "none" | "follow" | "new-tab"
 
 export function decideCardClick(i: CardClickInput): CardClickAction {
   if (i.defaultPrevented || !i.cardHref || i.onInteractive) return "none"
-  if (i.selectionText.trim().length > 0) return "none"
+  if (i.selectionText.trim().length > 0 || i.altKey) return "none"
   if (i.button === 1 || i.newTab) return "new-tab"
   if (i.button !== 0) return "none"
   return "follow"

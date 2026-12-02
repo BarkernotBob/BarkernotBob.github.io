@@ -137,3 +137,12 @@ test("listing excerpts decode HTML entities (no 'Ball&amp;Chain')", () => {
   assert.match(fn.slice(0, 2000), /dec\.innerHTML = entry\.content/)
   assert.doesNotMatch(fn.slice(0, 2000), /const text = entry\.content/)
 })
+
+// The sidebar's "Sections" heading is the explorer's collapse toggle, but
+// custom.scss forces the tree always-open on inner pages, so the toggle only
+// flipped its chevron and read as an empty dropdown. Keep it a plain label.
+test("sidebar 'Sections' heading is a plain label, not a dead dropdown", () => {
+  const scss = fs.readFileSync(path.join(ROOT, "quartz", "styles", "custom.scss"), "utf8")
+  assert.match(scss, /button\.desktop-explorer\s*\{[^}]*pointer-events:\s*none/)
+  assert.match(scss, /button\.desktop-explorer\s+\.fold\s*\{[^}]*display:\s*none/)
+})

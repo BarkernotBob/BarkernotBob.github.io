@@ -182,13 +182,34 @@ test("reads the plugin's OPML export", () => {
 })
 
 test("the live page round-trips unchanged when every card's channel is still followed", () => {
-  const ids = [...PAGE.matchAll(/data-channel="([^"]+)"/g)].map((m) => m[1])
-  if (!ids.length) return // not linked yet: first Mac publish adds the ids
-  const names = [...PAGE.matchAll(/data-channel="([^"]+)"[^]*?cc-name">([^<]*)</g)].map((m) => ({
-    id: m[1],
-    title: m[2],
-  }))
-  assert.equal(sync.syncPage(PAGE, names).page, PAGE)
+  const visible = PAGE.split(sync.REMOVED_START)[0]
+  const cards = visible.match(/<a class="channel-card"[^>]*>[^]*?<\/a>/g) ?? []
+  const decode = (t: string) =>
+    t
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, "&")
+  const chans: { id: string; title: string }[] = []
+  const avatars = new Map<string, string>()
+  for (const c of cards) {
+    const id = c.match(/data-channel="([^"]+)"/)?.[1]
+    if (!id) continue
+    chans.push({ id, title: decode(c.match(/cc-name">([^<]*)</)?.[1] ?? id) })
+    const img = c.match(/src="avatars\/([^"]+)"/)?.[1]
+    if (img) avatars.set(id, img)
+  }
+  if (!chans.length) return // not linked yet: first Mac publish adds the ids
+  const out = sync.syncPage(PAGE, chans, (c: { id: string }) => avatars.get(c.id) ?? null)
+  assert.equal(out.skipped, null)
+  assert.equal(out.page, PAGE)
+})
+
+test("every avatar the page uses exists", () => {
+  const dir = path.join(ROOT, "content/youtube/subscriptions")
+  for (const m of PAGE.split(sync.REMOVED_START)[0].matchAll(/src="(avatars\/[^"]+)"/g)) {
+    assert.ok(fs.existsSync(path.join(dir, m[1])), `missing ${m[1]}`)
+  }
 })
 
 test("Publish and Preview scripts both run the sync", () => {

@@ -206,6 +206,33 @@ settings block of each page you want to place.
 
 ---
 
+## "Who I subscribe to" updates itself
+
+The **Who I subscribe to** page follows the channels you subscribe to in **YouTube for You**
+(the Obsidian plugin, in your KnoxLox vault). Each time you **Preview** or **Publish**:
+
+- A channel you newly subscribe to gets a card under **More channels I follow**, at the bottom.
+- A channel you unsubscribe from loses its card. Its blurb is saved in a hidden note at the
+  bottom of the file, so it comes back if you subscribe again.
+- Your own cards, blurbs and groups (Theology, Educational, Fun…) are never rewritten.
+
+To **give a new channel a blurb or a group:** in the Website vault open
+`youtube/subscriptions/index`, cut its card (the whole `<a class="channel-card" …>…</a>` line)
+from under *More channels I follow*, paste it under the group you want, and add
+`<span class="cc-note">Your blurb.</span>` right after the `cc-name` part.
+
+To **keep a channel off the site** without unsubscribing, add it to the page's top section:
+
+```
+hide_channels:
+  - Channel Name
+```
+
+If YouTube for You's channel list can't be found, or a run would remove more than half the
+cards at once (which usually means iCloud hasn't finished syncing), the page is left as it is.
+
+---
+
 ## Adding a video to Curated YouTube
 
 ### Option A — Web Clipper (fastest)

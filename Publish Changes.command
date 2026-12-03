@@ -4,6 +4,8 @@
 # site at https://barkernotbob.github.io (this usually takes 1-2 minutes).
 
 cd "$(dirname "$0")" || exit 1
+# Node lives here on this Mac (same line as in "Preview Website.command").
+export PATH="$HOME/.local/node/bin:$PATH"
 
 # When Studio runs this script it has no terminal to wait on, so the
 # "Press Return to close" pauses are skipped. Double-clicking still pauses.

@@ -4,6 +4,8 @@
 # site at https://barkernotbob.github.io (this usually takes 1-2 minutes).
 
 cd "$(dirname "$0")" || exit 1
+# Node lives here on this Mac (same line as in "Preview Website.command").
+export PATH="$HOME/.local/node/bin:$PATH"
 
 # When Studio runs this script it has no terminal to wait on, so the
 # "Press Return to close" pauses are skipped. Double-clicking still pauses.
@@ -71,6 +73,11 @@ EOF
     echo "Created a menu launcher for ${fname} in ${folder}/."
   fi
 done
+
+# 0c. Rebuild "Who I subscribe to" from YouTube for You's channel list (KnoxLox).
+#     Keeps your hand-written cards; adds new channels, drops unfollowed ones.
+#     Never blocks: if the list can't be read, the page is left as it is.
+node ./sync-subscriptions.mjs
 echo ""
 
 # 1. Save (commit) everything you've changed locally FIRST. Git won't let us

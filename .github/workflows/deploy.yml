@@ -171,6 +171,8 @@ jobs:
         run: npx tsx --test tests/workflow/random-page.test.mts
       - name: Run Ko-fi link suite (home + footer Ko-fi links stay present)
         run: npx tsx --test tests/workflow/kofi-link.test.mts
+      - name: Run subscriptions-sync suite (YouTube for You channel list → Subscriptions page)
+        run: npx tsx --test tests/workflow/subscriptions-sync.test.mts
 
   # ---- App regression gate (GAP-W2b) -------------------------------------------
   # GitHub Actions has no per-job `paths` filter, so a change-detection job decides

@@ -431,6 +431,14 @@ a.static-launch-btn:hover { color: var(--light); background: var(--secondary); }
   font-size: 0.9rem;
   color: var(--secondary);
 }
+// letter placeholder when a newly synced channel has no avatar file yet
+.channel-card .cc-initial {
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 1.5rem;
+  color: var(--darkgray);
+}
 // suppress Quartz's external-link arrow icon inside the card
 .channel-card .external-icon { display: none; }
 

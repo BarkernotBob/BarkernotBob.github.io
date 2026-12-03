@@ -101,6 +101,12 @@ sed -i '' 's/max-width: *800px/max-width: 99999px/g' \
 #    Idempotent; mirrors the same step in .github/workflows/deploy.yml. See QUARTZ_GUIDE.md.
 node patch-plugins.mjs 2>/dev/null
 
+# 0c. Rebuild "Who I subscribe to" from YouTube for You's channel list (KnoxLox).
+#     Keeps your hand-written cards; adds new channels, drops unfollowed ones.
+#     Never blocks: if the list can't be read, the page is left as it is.
+node ./sync-subscriptions.mjs
+echo ""
+
 echo "Building your website and starting the preview..."
 echo "When you see a web address (http://localhost:8080), it's ready."
 echo ""

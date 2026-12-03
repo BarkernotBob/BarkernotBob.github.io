@@ -71,6 +71,11 @@ EOF
     echo "Created a menu launcher for ${fname} in ${folder}/."
   fi
 done
+
+# 0c. Rebuild "Who I subscribe to" from YouTube for You's channel list (KnoxLox).
+#     Keeps your hand-written cards; adds new channels, drops unfollowed ones.
+#     Never blocks: if the list can't be read, the page is left as it is.
+node ./sync-subscriptions.mjs
 echo ""
 
 # 1. Save (commit) everything you've changed locally FIRST. Git won't let us

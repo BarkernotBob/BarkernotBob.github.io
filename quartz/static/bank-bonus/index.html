@@ -2055,7 +2055,8 @@ function stepsCardHTML(a){
   steps.forEach(st => {
     const late = !st.done && st.due && st.due < today && st.due >= STEPS_FROM;
     let act = '';
-    if(st.done) act = st.id === 'open' || st.id === 'bonus' || st.id === 'close' ? '' : `<button class="sec step-btn" data-action="undoStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}">Undo</button>`;
+    if(st.done && st.id === 'purchases') act = `<button class="sec step-btn" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="-1">−1 (${st.made} of ${st.count})</button>`;
+    else if(st.done) act = st.id === 'open' || st.id === 'bonus' || st.id === 'close' ? '' : `<button class="sec step-btn" data-action="undoStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}">Undo</button>`;
     else if(st.id === 'purchases') act = `<button class="sec step-btn" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="1">+1 (${st.made} of ${st.count})</button>`;
     else if(st.id === 'open') act = a.status === 'planned' ? `<button class="sec step-btn" data-action="markStep" data-a1="${esc(a.id)}" data-a2="open">Opened</button>` : '';
     else act = `<button class="sec step-btn" data-action="markStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}">Done</button>`;

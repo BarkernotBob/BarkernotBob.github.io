@@ -100,3 +100,22 @@ test('an offer past its end date drops to the bottom and out of the plan', async
   await expect(page.locator('#section-offers .plan-card')).not.toContainText('Testbank & Trust')
   expect(errors, errors.join('\n')).toEqual([])
 })
+
+test('each offer card says when the offer ends, and Edit can set it', async ({ page }) => {
+  const offers = JSON.parse(fixture('offers.json'))
+  offers.find((o) => o.institution === 'Testbank & Trust').expires = '2026-12-05'
+  const { errors } = await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
+  await goTab(page, 'offers')
+  const tb = page.locator('#section-offers .card', { hasText: 'Testbank & Trust' })
+  await expect(tb.locator('.rank-ends')).toContainText('(in 9 days)')
+  await expect(tb.locator('.rank-ends')).toHaveClass(/rank-ends-soon/)
+  const fcu = page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
+  await expect(fcu.locator('.rank-ends')).toHaveText('No end date on file')
+  await fcu.getByRole('button', { name: 'Edit' }).click()
+  await page.locator('.modal-ov #eo_expires').fill('2027-03-31')
+  await page.locator('.modal-ov').getByRole('button', { name: 'Save' }).click()
+  const after = page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
+  await expect(after.locator('.rank-ends')).toContainText('(in 125 days)')
+  await expect(after.locator('.rank-ends')).not.toHaveClass(/rank-ends-soon/)
+  expect(errors, errors.join('\n')).toEqual([])
+})

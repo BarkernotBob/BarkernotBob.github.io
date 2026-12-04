@@ -160,6 +160,8 @@
     .rank-rate { font-size: 18px; font-weight: 700; }
     .rank-uses, .rank-how { font-size: 12px; color: var(--muted); }
     .rank-warn { font-size: 12px; color: var(--warn); margin-top: 2px; }
+    .rank-ends { font-size: 12px; color: var(--muted); }
+    .rank-ends.rank-ends-soon { color: var(--warn); }
     .plan-card { background: var(--surface); border-radius: var(--radius); padding: 18px; margin-bottom: 16px; box-shadow: var(--shadow-sm); border: 1px solid var(--border); }
     .plan-text { font-size: 13px; color: var(--muted); margin: 0 0 10px !important; }
     .plan-item { border-top: 1px solid var(--border); padding: 10px 0 2px; }
@@ -1551,6 +1553,14 @@ function outOfState(o){
 function personalPeople(){ return (config.people || []).filter(p => !/business/i.test(p)); }
 // An offer whose end date (offer.expires) has passed can't be opened any more.
 function offerEnded(o, today = todayISO()){ return !!(o && o.expires) && o.expires < today; }
+// When the offer ends, on its card (Isaiah, Dec 4). Two weeks or less is a warning.
+function endsLine(o, today = todayISO()){
+  if(!o || !o.expires) return `<div class="rank-ends">No end date on file</div>`;
+  const left = isoDiff(today, o.expires);
+  if(left < 0) return `<div class="rank-ends rank-ends-soon">Ended ${esc(fmtDate(o.expires))}</div>`;
+  const when = left === 0 ? 'today' : left === 1 ? 'tomorrow' : `in ${left} days`;
+  return `<div class="rank-ends${left <= 14 ? ' rank-ends-soon' : ''}">Ends ${esc(fmtDate(o.expires))} (${when})</div>`;
+}
 // 0 can open now · 1 terms missing · 2 waiting to reopen · 3 already have one
 // · 4 everyone has had one and no reopen date is known · 5 not in your state
 // · 6 the offer has ended.
@@ -2232,6 +2242,7 @@ function render_offers(){
       const rankBlock = `<div class="rank-line">${rankTag} <span class="rank-rate">${r.missingTerms ? '—' : dollars(r.perHour) + '/hr'}</span></div>
         <div class="rank-uses">${esc(uses)}</div>
         <div class="rank-how">${esc(how)}</div>
+        ${endsLine(o)}
         ${(o.states || []).length ? `<div class="rank-how">${esc(o.states.length > 6 ? o.states.length + ' states' : o.states.join(', ') + ' only')}</div>` : ''}
         ${g === 0 && !fits ? `<div class="rank-warn">Float full: needs ${dollars(r.float)}, ${dollars(Math.max(0, free))} free</div>` : ''}`;
       html += `<div class="card${g ? ' rank-dim' : ''}">
@@ -2424,6 +2435,8 @@ async function editOffer(offerId){
     <div class="row">${num('eo_nbdep', '# Deposits', o.nbDeposits)}${num('eo_days', 'Days to finish', o.daysToCompleteReq)}</div>
     <div class="row">${mon('eo_minbal', 'Min balance', o.minBalance)}${num('eo_minbaldays', 'Min balance days', o.minBalDays)}</div>
     <div class="row">${num('eo_keepopen', 'Keep open days', o.keepOpenDays)}${num('eo_reopen', 'Months till reopen', o.monthsTillReopen)}</div>
+    <div class="label">Offer ends</div>
+    <input type="date" id="eo_expires" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(o.expires || '') ? o.expires : '')}" style="width:100%;margin-bottom:12px">
     <div class="label">Bank's offer page</div>
     <input type="url" id="eo_bank" value="${esc(bankPage(o))}" placeholder="https://" style="width:100%;margin-bottom:12px">
     <div class="label">Open in states</div>
@@ -2488,6 +2501,8 @@ async function editOffer(offerId){
       earlyCloseFee: gn('eo_ecfee'), earlyCloseDays: int('eo_ecdays'), minutes: gn('eo_feemin')},
   });
   cur.requiresMultipleDeposits = (cur.nbDeposits || 0) > 1;
+  const ends = gs('eo_expires');
+  if(/^\d{4}-\d{2}-\d{2}$/.test(ends)) cur.expires = ends; else if(!ends) delete cur.expires;
   const bank = gs('eo_bank');
   if(bank && !/^https:\/\/[^\s"'<>]+$/.test(bank)){ toast('The bank page must start with https://'); }
   else if(bank !== bankPage(cur)){

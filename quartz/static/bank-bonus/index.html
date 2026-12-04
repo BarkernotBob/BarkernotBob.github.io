@@ -282,6 +282,20 @@
     .list-item.clickable { cursor: pointer; border-radius: var(--radius-sm); margin: 0 -8px; padding: 11px 8px; transition: background .12s; }
     .list-item.clickable:hover { background: var(--accent-soft); }
     /* Sticky back bar in the detail view — floats below the appbar+nav so it's always visible. */
+    .detail-bank-link { margin-left: 12px; font-size: 14px; }
+    .rank-checked { font-size: 12px; color: var(--muted); }
+    .rank-checked.rank-ends-soon { color: var(--warn); }
+    .step-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+    .step-row:last-child { border-bottom: 0; }
+    .step-done .step-label { color: var(--muted); text-decoration: line-through; }
+    .step-when { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .step-when.late { color: var(--warn); }
+    .step-btn { font-size: 12px; padding: 4px 10px; flex-shrink: 0; }
+    .step-sub { padding: 0 0 8px; font-size: 13px; }
+    .step-hint { color: var(--muted); font-size: 12px; }
+    .step-soon-head { font-size: 12px; color: var(--muted); margin: 8px 0 2px; }
+    .step-soon { opacity: 0.75; }
+    .decline-reasons { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
     .detail-back-bar { position: sticky; top: calc(var(--bar-h) + var(--safe-top) + var(--tab-h)); z-index: 99; padding: 8px 0 4px; background: var(--bg); }
     .checkbox { margin: 0; width: 18px; height: 18px; accent-color: var(--accent); flex: 0 0 auto; }
     .reminder-list { margin-top: 12px; }
@@ -502,7 +516,7 @@ function toggleTheme(){
 // --------- Status pills & person tokens ---------
 function statusPill(status){
   const s = (status||'').toLowerCase();
-  const cls = s==='open'?'pill-open':s==='closed'?'pill-closed':'pill-planned';
+  const cls = s==='open'?'pill-open':s==='closed'||s==='declined'?'pill-closed':'pill-planned';
   return `<span class="pill ${cls}">${esc(s||'—')}</span>`;
 }
 // Stable color per person name, so each person reads as the same chip everywhere.
@@ -1248,7 +1262,7 @@ function reopenHandled(a){
   const d = a.dates || {};
   const reopen = reopenDate(a);
   if(a.reopenDismissedOn && a.reopenDismissedOn >= reopen) return true;
-  const since = d.closed || d.opened || reopen || '';
+  const since = d.closed || d.declined || d.opened || reopen || '';
   return accounts.some(b => b !== a && b.person === a.person && sameBank(a, b) &&
     (b.status === 'planned' || ((b.dates && b.dates.opened) || '') > since));
 }
@@ -1353,11 +1367,11 @@ function eligibility(offer, person, today = todayISO()){
   if(!mine.length) return {state: 'ok', label: 'eligible'};
   // The most recent past account decides: an older account's reopen date says
   // nothing about the lockout from a newer one. Without a date, it's unknown.
-  const ended = a => { const d = a.dates || {}; return d.closed || d.bonusPaidOut || d.opened || ''; };
+  const ended = a => { const d = a.dates || {}; return d.closed || d.declined || d.bonusPaidOut || d.opened || ''; };
   const last = [...mine].sort((x, y) => ended(x).localeCompare(ended(y))).at(-1);
   const from = reopenDate(last);
-  if(from) return from > today ? {state: 'wait', label: 'from ' + fmtDate(from)} : {state: 'ok', label: 'eligible again'};
-  return {state: 'check', label: 'had one, check terms'};
+  if(from) return from > today ? {state: 'wait', label: (last.status === 'declined' ? 'declined, try again from ' : 'from ') + fmtDate(from)} : {state: 'ok', label: 'eligible again'};
+  return {state: 'check', label: last.status === 'declined' ? 'declined before' : 'had one, check terms'};
 }
 // One line of an account's deadlines, for its card and its detail page.
 function deadlineLine(a){
@@ -1554,6 +1568,28 @@ function personalPeople(){ return (config.people || []).filter(p => !/business/i
 // An offer whose end date (offer.expires) has passed can't be opened any more.
 function offerEnded(o, today = todayISO()){ return !!(o && o.expires) && o.expires < today; }
 // When the offer ends, on its card (Isaiah, Dec 4). Two weeks or less is a warning.
+// When an offer's terms were last checked on the bank's own page (his ask,
+// Dec 4): the checked date, else the date the scrape read the page, else the
+// date it was added (in a scraped offer's id, or an app-made offer's id). Two months on, it's due for the weekly recheck.
+const RECHECK_DAYS = 60;
+function offerChecked(o){
+  if(!o) return null;
+  if(o.checked) return o.checked;
+  if(o.source && /^\d{4}-\d{2}-\d{2}$/.test(o.source.read || '')) return o.source.read;
+  const m = /_(\d{4})(\d{2})(\d{2})$/.exec(o.id || '');
+  if(m) return `${m[1]}-${m[2]}-${m[3]}`;
+  // An offer added in the app: its id carries the time it was made.
+  const t = /^offer_(\d{10})_/.exec(o.id || '');
+  return t ? new Date(Number(t[1]) * 1000).toISOString().slice(0, 10) : null;
+}
+function recheckDue(o, today = todayISO()){
+  const c = offerChecked(o);
+  return !c || isoDiff(c, today) > RECHECK_DAYS;
+}
+function checkedLine(o){
+  const c = offerChecked(o);
+  return `<div class="rank-checked${recheckDue(o) ? ' rank-ends-soon' : ''}">${c ? `Terms checked ${esc(fmtDate(c))}` : 'Terms not checked yet'}${recheckDue(o) ? ' · due for a recheck' : ''}</div>`;
+}
 function endsLine(o, today = todayISO()){
   if(!o || !o.expires) return `<div class="rank-ends">No end date on file</div>`;
   const left = isoDiff(today, o.expires);
@@ -1603,7 +1639,7 @@ function floatSchedule(today, days){
     if(end < today) end = shiftISO(today, interval);
     let deps = (a.ddPlan || []).filter(x => x.payrollDate).map(x => ({day: x.payrollDate, amt: x.amount || 0}));
     if(!deps.length && (a.directDepositTotal || 0) > 0)
-      deps = [{day: d.firstDD || paycheckDates(shiftISO(start, typeof clear === 'number' ? clear : 21) > today ? shiftISO(start, typeof clear === 'number' ? clear : 21) : today, 1)[0], amt: a.directDepositTotal}];
+      deps = [{day: d.firstDD || paycheckDates(shiftISO(start, clearDaysFor(a)) > today ? shiftISO(start, clearDaysFor(a)) : today, 1)[0], amt: a.directDepositTotal}];
     const from = Math.max(0, isoDiff(today, start)), to = Math.min(days - 1, isoDiff(today, end));
     for(let t = from; t <= to; t++){
       const iso = shiftISO(today, t);
@@ -1643,38 +1679,25 @@ function offerFloat(r, deps, open){
   const len = r.closeDay + 1;
   const f = new Float64Array(len);
   const held = r.transferIn ? r.need : 0;
+  const days = deps.map(x => ({t: isoDiff(open, x.payrollDate), amt: x.amount})).sort((a, b) => a.t - b.t);
+  let arrived = 0, k = 0;
   for(let t = 0; t < len; t++){
-    const iso = shiftISO(open, t);
-    const arrived = deps.reduce((s, x) => s + (x.payrollDate <= iso ? x.amount : 0), 0);
+    while(k < days.length && days[k].t <= t) arrived += days[k++].amt;
     const kept = r.mode === 'sweep' ? Math.min(arrived, t <= r.balDays ? r.need : r.feeBal) : arrived;
     f[t] = Math.max(kept, held);
   }
   return f;
 }
 function planKey(o, p){ return o.id + '|' + p; }
-function buildPlan(today = todayISO()){
-  const S = rankSettings(), PS = planSettings();
-  const H = PS.horizonDays;
-  const span = H + 800;   // room for the longest account to close
-  const F = floatSchedule(today, span);
-  const alloc = new Map();
-  accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc.set(x.payrollDate, (alloc.get(x.payrollDate) || 0) + (x.amount || 0)); }));
-  const skipped = new Set(PS.skipped || []);
-  const people = planPeople();
-  const taken = [];   // {person, institution} planned in this run
-  const items = [], notFit = [], notEligible = [];
-  const cands = [];
-  offers.filter(o => o.status === 'backlog').forEach(o => {
-    const r = rankOffer(o);
-    if(r.missingTerms || r.perHour <= 0 || outOfState(o) || offerEnded(o, today)) return;
-    (o.person ? [o.person] : people).forEach(p => {
-      if(!people.includes(p) || skipped.has(planKey(o, p))) return;
-      cands.push({o, r, p});
-    });
-  });
-  cands.sort((x, y) => y.r.perHour - x.r.perHour);
-  const interval = (config.paycheck || {}).intervalDays || 14;
-  for(const c of cands){
+// Places candidates in the order given, each at the earliest payday that fits
+// its eligibility, the per-period limit, the paychecks left and the float limit,
+// and before its offer ends. Starts from copies of the float and paycheck use
+// that existing accounts already claim, so it can be run again in another order.
+function placeInOrder(order, ctx){
+  const {today, H, span, interval, PS, S} = ctx;
+  const F = ctx.F0.slice(), alloc = new Map(ctx.alloc0);
+  const taken = [], items = [], notFit = [], notEligible = [];
+  for(const c of order){
     const {o, r, p} = c;
     if(taken.some(t => t.person === p && bankMatch(t.institution, o.institution))) continue;
     let placed = null, everEligible = false;
@@ -1702,6 +1725,74 @@ function buildPlan(today = todayISO()){
     items.push({key: planKey(o, p), offer: o, person: p, r, open: placed.open, deps: placed.deps,
       peak: placed.f.reduce((m, v) => Math.max(m, v), 0)});
   }
+  return {items, notFit, notEligible, F, net: items.reduce((s, x) => s + x.r.net, 0)};
+}
+// The plan is the same until the data or the day changes, and it takes a moment
+// to work out, so the last one is kept.
+let planMemo = null;
+function buildPlan(today = todayISO()){
+  const sig = today + '|' + JSON.stringify([config, accounts, offers]);
+  if(planMemo && planMemo.sig === sig) return planMemo.plan;
+  const plan = buildPlanNow(today);
+  planMemo = {sig, plan};
+  return plan;
+}
+function buildPlanNow(today){
+  const S = rankSettings(), PS = planSettings();
+  const H = PS.horizonDays;
+  const span = H + 800;   // room for the longest account to close
+  const alloc0 = new Map();
+  accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
+  const ctx = {today, H, span, PS, S, F0: floatSchedule(today, span), alloc0,
+    interval: (config.paycheck || {}).intervalDays || 14};
+  const skipped = new Set(PS.skipped || []);
+  const people = planPeople();
+  const cands = [];
+  offers.filter(o => o.status === 'backlog').forEach(o => {
+    const r = rankOffer(o);
+    if(r.missingTerms || r.perHour <= 0 || outOfState(o) || offerEnded(o, today)) return;
+    (o.person ? [o.person] : people).forEach(p => {
+      if(!people.includes(p) || skipped.has(planKey(o, p))) return;
+      cands.push({o, r, p});
+    });
+  });
+  // Best $/hr first. An offer that would end before its turn then gets a chance
+  // to move ahead (his rule, Dec 4): it goes in the latest spot that still lets
+  // every offer in the plan that has an end date open before it. Offers with no
+  // end date can wait, even past this plan's horizon. When no spot keeps them
+  // all, the plan with more total dollars wins.
+  cands.sort((x, y) => y.r.perHour - x.r.perHour);
+  let order = cands.slice();
+  let best = placeInOrder(order, ctx);
+  const moved = new Set();
+  const keyOf = c => planKey(c.o, c.p);
+  const lastDay = shiftISO(today, H);
+  for(const c of best.notFit.filter(c => c.o.expires && c.o.expires >= today)){
+    if(best.items.some(x => x.key === keyOf(c))) continue;
+    if(!placeInOrder([c], ctx).items.length) continue;   // can't fit even alone
+    const pos = new Map(order.map((x, i) => [keyOf(x), i]));
+    const mine = pos.get(keyOf(c));
+    // Offers that must stay in the plan: those with an end date inside its horizon.
+    const mustKeep = best.items.filter(x => x.offer.expires && x.offer.expires <= lastDay).map(x => x.key);
+    // Spots to try: just ahead of each planned offer ranked above it that opens
+    // before it ends (those hold the paydays it needs), latest spot first.
+    const rest = order.filter(x => x !== c);
+    const spots = [];
+    best.items.forEach(x => { const i = pos.get(x.key); if(i < mine && x.open <= c.o.expires) spots.push(i); });
+    spots.sort((a, b) => b - a);
+    let keep = null, richer = null;
+    for(const i of spots.slice(0, 8)){
+      const tryOrder = rest.slice(0, i).concat([c], rest.slice(i));
+      const res = placeInOrder(tryOrder, ctx);
+      if(!res.items.some(x => x.key === keyOf(c))) continue;
+      if(mustKeep.every(k => res.items.some(x => x.key === k))){ keep = {order: tryOrder, res}; break; }
+      if(res.net > best.net + 0.005 && (!richer || res.net > richer.res.net)) richer = {order: tryOrder, res};
+    }
+    const pick = keep || richer;
+    if(pick){ order = pick.order; best = pick.res; moved.add(keyOf(c)); }
+  }
+  const {items, notFit, notEligible, F} = best;
+  items.forEach(x => { if(moved.has(x.key)) x.movedUp = true; });
   items.sort((x, y) => x.open.localeCompare(y.open) || y.r.perHour - x.r.perHour);
   let peak = 0, peakDay = 0;
   for(let t = 0; t <= H; t++) if(F[t] > peak){ peak = F[t]; peakDay = t; }
@@ -1727,6 +1818,7 @@ function planItemHTML(x){
     <div class="plan-when">${esc(fmtDate(x.open))} · ${esc(x.offer.institution)} (${esc(x.person)})</div>
     <div class="plan-sub">${dollars(x.r.perHour)}/hr · ${dollars(x.r.net)} after tax${x.offer.needsVerification ? ' · verify terms first' : ''}</div>
     <div class="plan-sub">Paycheck deposits: ${esc(deps)}</div>
+    ${x.movedUp ? `<div class="plan-sub rank-ends">Moved up because it ends ${esc(fmtDate(x.offer.expires))}</div>` : ''}
     <div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="skip:${esc(x.key)}">Skip</button></div>
   </div>`;
 }
@@ -1773,6 +1865,7 @@ async function acceptPlanItem(x){
     daysToCompleteReq: o.daysToCompleteReq, bonusTiming: o.bonusTiming, avoidFees: o.avoidFees,
     fee: o.fee ? JSON.parse(JSON.stringify(o.fee)) : undefined, keepOpenDays: o.keepOpenDays ?? null,
     churnable: o.churnable, monthsTillReopen: o.monthsTillReopen, notes: o.notes,
+    source: o.source ? JSON.parse(JSON.stringify(o.source)) : undefined,
     dates: {plannedOpen: x.open, opened: null, firstDD: null, bonusPaidOut: null, closed: null, reopenAfter: null},
     tasks: {estatements: false, alerts: false, ddSetup: false, documented: false, reminders: false, referrals: false},
     reminders: [],
@@ -1818,6 +1911,209 @@ function showHowItWorks(){
     <div class="row" style="justify-content:flex-end"><button class="sec" data-mcancel>Close</button></div>`);
 }
 
+// ---- Steps for each account (his ask, Dec 4) ----
+// Every account gets a list of steps worked out from its own terms and dates:
+// setup right after opening, each direct deposit to check, purchases, moving
+// money in and out, the bonus and closing. Only when each was done is stored
+// (stepsDone, a deposit's received date, or the account's own dates), so a step
+// moves when a term or a date changes.
+// Steps that came due before the list existed are left off Today: those
+// accounts were run from the old sheet, and a wall of overdue steps would bury
+// what's actually due. They still show on the account, marked as older.
+const STEPS_FROM = '2026-12-04';
+const DD_METHODS = {switch: 'Instant switch (the bank connects to payroll)', manual: 'Account and routing number at payroll'};
+// Days from opening until a deposit can land: the next payday for an instant
+// switch, ddClearDays (21 by default) when payroll needs the numbers typed in.
+function clearDaysFor(a){
+  const pc = config.paycheck || {};
+  if(a && a.ddMethod === 'switch') return typeof pc.switchClearDays === 'number' ? pc.switchClearDays : 1;
+  return typeof pc.ddClearDays === 'number' ? pc.ddClearDays : 21;
+}
+function accountSteps(a){
+  if(!a || !a.dates || a.status === 'declined') return [];
+  const d = a.dates, done = a.stepsDone || {}, t = a.tasks || {};
+  const steps = [];
+  const add = (id, label, due, doneOn, extra) => steps.push({id, label, due: due || null, done: doneOn || null, ...(extra || {})});
+  add('open', 'Open the account', d.plannedOpen, d.opened);
+  const opened = d.opened;
+  if(!opened) return steps;
+  const soon = shiftISO(opened, 3);
+  add('hub', 'Link your hub account for transfers in and out', soon, done.hub);
+  add('alerts', 'Turn on alerts for deposits, transfers and sign-ins', soon, done.alerts || (t.alerts ? opened : null));
+  add('estatements', 'Turn on e-statements', soon, done.estatements || (t.estatements ? opened : null));
+  if((a.directDepositTotal || 0) > 0){
+    const label = a.ddMethod === 'switch' ? 'Switch your direct deposit to this account'
+      : a.ddMethod === 'manual' ? 'Give payroll this account and routing number'
+      : 'Set up direct deposit with payroll';
+    add('ddSetup', label, shiftISO(opened, 1), done.ddSetup || (t.ddSetup ? opened : null), {pickMethod: true});
+    const plan = (a.ddPlan || []).filter(x => x.payrollDate).sort((x, y) => x.payrollDate.localeCompare(y.payrollDate));
+    if(plan.length) plan.forEach(x => add('dd:' + x.payrollDate, `Check the ${dollars(x.amount)} deposit landed`, x.payrollDate, x.received, {dd: x.payrollDate}));
+    else { const w = ddWindow(a); add('dd', 'Check the direct deposit landed', d.firstDD || (w && w.first), done.dd); }
+  }
+  if((a.minBalance || 0) > 0) add('fund', `Move in ${dollars(a.minBalance)} for the minimum balance`, shiftISO(opened, 7), done.fund);
+  const dl = deadlinesFor(a);
+  const purch = bonusPurchases(a);
+  if(purch.count) add('purchases', `Make ${purch.count} debit card purchases${purch.min ? ' (check the minimum each)' : ''}`,
+    dl.reqDue ? shiftISO(dl.reqDue, -7) : null, done.purchases, {count: purch.count, made: a.purchasesMade || 0});
+  if(dl.reqDue) add('req', `Confirm every requirement is met by ${fmtDate(dl.reqDue)}`, shiftISO(dl.reqDue, -7), done.req);
+  const S = rankSettings(), r = rankOffer(a);
+  const bonusDue = shiftISO(opened, (a.daysToCompleteReq > 0 ? a.daysToCompleteReq : 90) + (S.bonusPostDays || 0));
+  add('bonus', 'Check the bonus posted', bonusDue, d.bonusPaidOut);
+  const closeOn = d.closed || shiftISO(opened, r.closeDay);
+  let outOn = d.bonusPaidOut || bonusDue;
+  if(dl.minBalUntil && dl.minBalUntil > outOn) outOn = dl.minBalUntil;
+  if(outOn > closeOn) outOn = closeOn;
+  const keep = r.mode === 'sweep' && r.feeBal > 0 ? `, leaving ${dollars(r.feeBal)} so there's no fee` : '';
+  add('moveOut', `Move the money out to your hub account${keep}`, outOn, done.moveOut);
+  add('close', 'Close the account', closeOn, a.status === 'closed' ? (d.closed || opened) : null);
+  if((a.referralValue || 0) > 0) add('referrals', 'Send your referral link', null, done.referrals || (t.referrals ? opened : null));
+  return steps;
+}
+// Steps still to do across open and planned accounts. Opening and a typed close
+// date have their own cards on Today, so they're left out here.
+function openSteps(){
+  const out = [];
+  accounts.forEach(a => {
+    if(!a || (a.status !== 'open' && a.status !== 'planned')) return;
+    accountSteps(a).forEach(st => {
+      if(st.done || !st.due || st.id === 'open' || st.due < STEPS_FROM) return;
+      if(st.id === 'close' && a.dates.closed) return;
+      out.push({...st, account: a});
+    });
+  });
+  return out.sort((x, y) => x.due.localeCompare(y.due));
+}
+async function markStep(el, accountId, stepId){
+  const a = accounts.find(x => x.id === accountId);
+  if(!a) return;
+  const today = todayISO();
+  if(stepId === 'open'){ if(a.status !== 'planned') return; a.status = 'open'; a.dates.opened = today; }
+  else if(stepId === 'bonus'){ a.dates.bonusPaidOut = today; fillReopenAfter(a); }
+  else if(stepId === 'close'){
+    if(!await confirmModal(`Close ${esc(a.institution)}? Status will be set to closed.`, 'Close Account', true)) return;
+    a.status = 'closed'; if(!a.dates.closed) a.dates.closed = today; fillReopenAfter(a);
+  }
+  else if(stepId.startsWith('dd:')){
+    const x = (a.ddPlan || []).find(y => y.payrollDate === stepId.slice(3));
+    if(!x) return;
+    x.received = today;
+    if(!a.dates.firstDD || x.payrollDate < a.dates.firstDD) a.dates.firstDD = x.payrollDate;
+  }
+  else {
+    a.stepsDone = {...(a.stepsDone || {}), [stepId]: today};
+    if(stepId === 'dd' && !a.dates.firstDD) a.dates.firstDD = today;
+  }
+  await saveAccounts('Step done: ' + a.institution);
+  if(editingId === accountId) render_detail();
+  else settleRow(el, 'Done');
+  render_today_badge();
+}
+async function undoStep(el, accountId, stepId){
+  const a = accounts.find(x => x.id === accountId);
+  if(!a) return;
+  if(stepId.startsWith('dd:')){
+    const x = (a.ddPlan || []).find(y => y.payrollDate === stepId.slice(3));
+    if(x) delete x.received;
+  } else {
+    if(a.stepsDone) delete a.stepsDone[stepId];
+    if(a.tasks && a.tasks[stepId]) a.tasks[stepId] = false;
+  }
+  await saveAccounts('Step undone: ' + a.institution);
+  render_detail();
+}
+async function addPurchase(el, accountId, delta){
+  const a = accounts.find(x => x.id === accountId);
+  if(!a) return;
+  const need = bonusPurchases(a).count;
+  a.purchasesMade = Math.max(0, (a.purchasesMade || 0) + (Number(delta) || 1));
+  const stepsDone = {...(a.stepsDone || {})};
+  if(need && a.purchasesMade >= need){ if(!stepsDone.purchases) stepsDone.purchases = todayISO(); }
+  else delete stepsDone.purchases;
+  a.stepsDone = stepsDone;
+  await saveAccounts('Purchases: ' + a.institution);
+  if(editingId === accountId) render_detail(); else render_today();
+}
+function setDDMethod(el, accountId){
+  const a = accounts.find(x => x.id === accountId);
+  if(!a) return;
+  const v = el.value;
+  if(v === 'switch' || v === 'manual') a.ddMethod = v; else delete a.ddMethod;
+  saveAccounts('DD method: ' + a.institution).then(() => render_detail()).catch(reportSaveError);
+}
+function stepWhen(st, today){
+  if(st.done) return `done ${fmtDate(st.done)}`;
+  if(!st.due) return 'any time';
+  if(st.due < STEPS_FROM) return `was due ${fmtDate(st.due)}`;
+  const n = isoDiff(today, st.due);
+  return n < 0 ? `${-n === 1 ? '1 day' : -n + ' days'} overdue` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `by ${fmtDate(st.due)}`;
+}
+function stepsCardHTML(a){
+  const today = todayISO();
+  const steps = accountSteps(a);
+  if(!steps.length) return '';
+  let html = `<div class="card steps-card"><div class="card-header">Steps</div>`;
+  steps.forEach(st => {
+    const late = !st.done && st.due && st.due < today && st.due >= STEPS_FROM;
+    let act = '';
+    if(st.done && st.id === 'purchases') act = `<button class="sec step-btn" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="-1">−1 (${st.made} of ${st.count})</button>`;
+    else if(st.done) act = st.id === 'open' || st.id === 'bonus' || st.id === 'close' ? '' : `<button class="sec step-btn" data-action="undoStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}">Undo</button>`;
+    else if(st.id === 'purchases') act = `<button class="sec step-btn" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="1">+1 (${st.made} of ${st.count})</button>`;
+    else if(st.id === 'open') act = a.status === 'planned' ? `<button class="sec step-btn" data-action="markStep" data-a1="${esc(a.id)}" data-a2="open">Opened</button>` : '';
+    else act = `<button class="sec step-btn" data-action="markStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}">Done</button>`;
+    html += `<div class="step-row${st.done ? ' step-done' : ''}" data-step="${esc(st.id)}">
+      <div class="step-text"><span class="step-label">${esc(st.label)}</span> <span class="step-when${late ? ' late' : ''}">${esc(stepWhen(st, today))}</span></div>${act}</div>`;
+    if(st.pickMethod && !st.done){
+      html += `<div class="step-sub"><select data-change="setDDMethod" data-a1="${esc(a.id)}" aria-label="How direct deposit is set up">
+        <option value="">How is it set up?</option>
+        ${Object.entries(DD_METHODS).map(([k, v]) => `<option value="${k}" ${a.ddMethod === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+      </select> <span class="step-hint">${a.ddMethod === 'switch' ? 'Deposits can start the next payday.' : `Payroll needs about ${clearDaysFor(a)} days to switch over.`}</span></div>`;
+    }
+  });
+  return html + '</div>';
+}
+
+// ---- Declines (his ask, Dec 4) ----
+// A declined application is kept as an account with status "declined", the
+// date and the reason. Its retry date goes in dates.reopenAfter, so Today, the
+// eligibility check and the daily email treat it like a reopen date.
+// The months are suggestions to start from; the date can be changed.
+const DECLINE_REASONS = {
+  chex: ['ChexSystems report, or too many recent accounts', 6],
+  ews: ['Identity check or Early Warning', 3],
+  credit: ['Credit check (too many inquiries)', 6],
+  eligible: ['Not eligible (where you live, or membership)', null],
+  other: ['Other or not told', 3],
+};
+async function markDeclined(){
+  captureFields();
+  const a = accounts.find(x => x.id === editingId);
+  if(!a) return;
+  const opts = Object.entries(DECLINE_REASONS).map(([k, [label, m]]) =>
+    `<button class="sec" data-mval="${k}">${esc(label)}${m ? ` <span style="font-size:11px">(try again in ${m} months)</span>` : ''}</button>`).join('');
+  const why = await modal(`<p><strong>Why was ${esc(a.institution)} declined?</strong></p>
+    <p class="plan-text">The retry date is only a suggestion; you can change it after.</p>
+    <div class="decline-reasons">${opts}</div>
+    <div class="row" style="justify-content:flex-end"><button class="sec" data-mcancel>Cancel</button></div>`);
+  if(!why || !DECLINE_REASONS[why]) return;
+  const today = todayISO();
+  const months = DECLINE_REASONS[why][1];
+  a.status = 'declined';
+  a.declineReason = why;
+  a.dates.declined = today;
+  a.dates.reopenAfter = months ? addMonthsISO(today, months) : null;
+  delete a.reopenAutoFrom;
+  a.reopenAutoOff = true;   // the retry date is set by hand, never from the terms
+  await saveAccounts('Declined: ' + a.institution);
+  toast(a.institution + (months ? ' declined; try again from ' + fmtDate(a.dates.reopenAfter) : ' declined'));
+  render_detail();
+}
+function declineCardHTML(a){
+  if(a.status !== 'declined') return '';
+  const r = DECLINE_REASONS[a.declineReason] || DECLINE_REASONS.other;
+  return `<div class="card decline-card"><div class="card-header">Declined ${esc(fmtDate(a.dates.declined) || '')}</div>
+    <p class="plan-text">${esc(r[0])}. ${a.dates.reopenAfter ? `Try again from ${esc(fmtDate(a.dates.reopenAfter))} (Reopen After below).` : 'No retry date set.'}</p></div>`;
+}
+
 function computeDueToday(){
   const today = todayISO();
   const due = (iso) => !!iso && iso <= today;
@@ -1842,10 +2138,15 @@ function computeDueToday(){
   // Only a deadline falling today counts toward the badge: one still ahead is a
   // heads-up, and one already past may well be met and just awaiting the payout.
   const dueDeadlines = deadlines.filter(x => x.late === 0).length;
-  return { toOpen, reopen, toClose, reminders, ddCleared, deadlines,
-    count: toOpen.length + reopen.length + toClose.length + reminders.length + ddCleared.length + dueDeadlines };
+  // Steps due today or overdue count; the next week's show as a heads-up.
+  const allSteps = openSteps();
+  const steps = allSteps.filter(x => x.due <= today).map(x => ({...x, late: daysLate(x.due, today)}));
+  const stepsSoon = allSteps.filter(x => x.due > today && x.due <= shiftISO(today, 7));
+  return { toOpen, reopen, toClose, reminders, ddCleared, deadlines, steps, stepsSoon,
+    count: toOpen.length + reopen.length + toClose.length + reminders.length + ddCleared.length + dueDeadlines + steps.length };
 }
 
+function render_today_badge(){ setNavBadge(computeDueToday().count); }
 function lateNote(late){
   if(!late) return '';
   return ` <span class="late">${late === 1 ? '1 day overdue' : late + ' days overdue'}</span>`;
@@ -1919,9 +2220,9 @@ function render_today(){
   const section = $('#section-today');
   let html = '';
 
-  const { toOpen, reopen, toClose, reminders, ddCleared, deadlines, count } = computeDueToday();
+  const { toOpen, reopen, toClose, reminders, ddCleared, deadlines, steps, stepsSoon, count } = computeDueToday();
 
-  if(count === 0 && !deadlines.length) {
+  if(count === 0 && !deadlines.length && !stepsSoon.length) {
     if(accounts.length === 0){
       // No accounts yet: walk a new user through setting it up.
       html = getStartedHTML();
@@ -1955,11 +2256,30 @@ function render_today(){
       html += '</div>';
     }
 
+    if(steps.length || stepsSoon.length) {
+      html += '<div class="card"><div class="card-header">✅ Steps</div>';
+      const row = (x, soon) => {
+        const a = x.account;
+        const when = soon ? ` <span style="color:var(--muted)">${esc(stepWhen(x, todayISO()))}</span>` : (x.late ? lateNote(x.late) : ' <span style="color:var(--muted)">today</span>');
+        const btn = x.id === 'purchases'
+          ? `<button class="sec" data-stop="1" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="1">+1 (${x.made} of ${x.count})</button>`
+          : `<button class="sec" data-stop="1" data-action="markStep" data-a1="${esc(a.id)}" data-a2="${esc(x.id)}">Done</button>`;
+        return `<div class="list-item clickable${soon ? ' step-soon' : ''}" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})${when}<br><span style="font-size:13px">${esc(x.label)}</span></div><div style="display:flex;align-items:center;gap:8px">${btn}<span style="color:var(--faint);font-size:18px">›</span></div></div>`;
+      };
+      steps.forEach(x => { html += row(x, false); });
+      if(stepsSoon.length){
+        html += '<div class="step-soon-head">Next 7 days</div>';
+        stepsSoon.forEach(x => { html += row(x, true); });
+      }
+      html += '</div>';
+    }
+
     if(reopen.length) {
       html += '<div class="card"><div class="card-header">🔁 Eligible to Reopen</div>';
       reopen.forEach(a => {
         const since = a.late ? `since ${fmtDate(a.reopenOn)}` : 'from today';
-        const note = a.status === 'open' ? `Eligible ${since}; this account is still open` : `Eligible ${since}`;
+        const note = a.status === 'open' ? `Eligible ${since}; this account is still open`
+          : a.status === 'declined' ? `Declined before; you can apply again ${since}` : `Eligible ${since}`;
         html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})<br><span style="font-size:12px;color:var(--muted)">${note}</span></div><div style="display:flex;align-items:center;gap:8px"><button class="sec" data-stop="1" data-action="dismissReopen" data-a1="${esc(a.id)}">Dismiss</button><span style="color:var(--faint);font-size:18px">›</span></div></div>`;
       });
       html += '</div>';
@@ -2052,6 +2372,7 @@ function filterBarHTML(tab){
   const statusChips = tab === 'active' ? `<div class="chips">
       <button class="chip ${(f.status||'open')==='open'?'active':''}" data-action="setStatusFilter" data-a1="open">Open</button>
       <button class="chip ${(f.status||'open')==='closed'?'active':''}" data-action="setStatusFilter" data-a1="closed">Closed</button>
+      <button class="chip ${(f.status||'open')==='declined'?'active':''}" data-action="setStatusFilter" data-a1="declined">Declined</button>
     </div>` : '';
   return `<div class="filter-bar">
       ${statusChips}
@@ -2078,15 +2399,27 @@ function render_active(){
   const visible = accounts.filter(a => a.status === sf && matchPerson('active', a));
 
   if(accounts.filter(a => a.status === sf).length === 0){
-    const emptyMsg = sf === 'closed' ? 'No closed accounts yet.' : 'No active accounts yet.';
-    const cta = sf === 'closed' ? '' : `<div class="empty-cta"><button data-action="addAccount" data-a1="open">+ Add Account</button></div>`;
+    const emptyMsg = sf === 'closed' ? 'No closed accounts yet.' : sf === 'declined' ? 'No declined applications.' : 'No active accounts yet.';
+    const cta = sf !== 'open' ? '' : `<div class="empty-cta"><button data-action="addAccount" data-a1="open">+ Add Account</button></div>`;
     section.innerHTML = `<div class="empty">${emptyMsg}${cta}</div>`;
     return;
   }
 
   let html = filterBarHTML('active');
 
-  if(sf === 'closed'){
+  if(sf === 'declined'){
+    visible.forEach(a => {
+      const why = (DECLINE_REASONS[a.declineReason] || DECLINE_REASONS.other)[0];
+      html += `<div class="card clickable st-closed" data-inst="${esc((a.institution||'').toLowerCase())}" data-action="editAccount" data-a1="${esc(a.id)}">
+        <div class="card-header"><span class="card-title">${esc(a.institution)} ${personChip(a.person)}</span>${statusPill('declined')}</div>
+        <div class="row">
+          <div class="row-item"><div class="label">Declined</div><div class="value">${fmtDate(a.dates.declined)||'—'}</div></div>
+          <div class="row-item"><div class="label">Try again from</div><div class="value">${fmtDate(a.dates.reopenAfter)||'—'}</div></div>
+        </div>
+        <div class="offer-notes">${esc(why)}</div>
+      </div>`;
+    });
+  } else if(sf === 'closed'){
     visible.forEach(a => {
       html += `<div class="card clickable st-closed" data-inst="${esc((a.institution||'').toLowerCase())}" data-action="editAccount" data-a1="${esc(a.id)}">
         <div class="card-header"><span class="card-title">${esc(a.institution)} ${personChip(a.person)}</span>${statusPill('closed')}</div>
@@ -2243,6 +2576,7 @@ function render_offers(){
         <div class="rank-uses">${esc(uses)}</div>
         <div class="rank-how">${esc(how)}</div>
         ${endsLine(o)}
+        ${checkedLine(o)}
         ${(o.states || []).length ? `<div class="rank-how">${esc(o.states.length > 6 ? o.states.length + ' states' : o.states.join(', ') + ' only')}</div>` : ''}
         ${g === 0 && !fits ? `<div class="rank-warn">Float full: needs ${dollars(r.float)}, ${dollars(Math.max(0, free))} free</div>` : ''}`;
       html += `<div class="card${g ? ' rank-dim' : ''}">
@@ -2256,7 +2590,7 @@ function render_offers(){
         ${o.notes ? `<div class="offer-notes">${esc(o.notes)}</div>` : ''}
         ${bankPage(o) ? `<div class="offer-notes"><a href="${esc(bankPage(o))}" target="_blank" rel="noopener noreferrer">Bank's offer page</a></div>` : ''}
         <div class="action-bar">
-          ${o.needsVerification ? `<button class="sec" data-action="markOfferVerified" data-a1="${esc(o.id)}">Mark verified</button>` : ''}
+          ${o.needsVerification ? `<button class="sec" data-action="markOfferVerified" data-a1="${esc(o.id)}">Mark verified</button>` : recheckDue(o) ? `<button class="sec" data-action="markOfferVerified" data-a1="${esc(o.id)}">Mark checked</button>` : ''}
           <button data-action="promoteOffer" data-a1="${esc(o.id)}" data-a2="planned">Move to Planned</button>
           <button class="sec" data-action="promoteOffer" data-a1="${esc(o.id)}" data-a2="open">Open now</button>
           <button class="sec" data-action="editOffer" data-a1="${esc(o.id)}">Edit</button>
@@ -2406,12 +2740,16 @@ function bankPage(o){
 async function markOfferVerified(el, offerId){
   const offer = offers.find(o => o.id === offerId);
   if(!offer) return;
+  const was = !!offer.needsVerification;
   delete offer.needsVerification;
+  offer.checked = todayISO();
   await saveOffers('Verify offer: ' + offer.institution);
   const pill = document.querySelector(`[data-verify-pill="${CSS.escape(offerId)}"]`);
   if(pill) pill.style.visibility = 'hidden';
-  if(el){ el.disabled = true; el.textContent = 'Verified'; }
-  toast(offer.institution + ' marked verified');
+  if(el){ el.disabled = true; el.textContent = was ? 'Verified' : 'Checked'; }
+  const line = el && el.closest('.card') && el.closest('.card').querySelector('.rank-checked');
+  if(line){ line.textContent = 'Terms checked ' + fmtDate(offer.checked); line.classList.remove('rank-ends-soon'); }
+  toast(offer.institution + (was ? ' marked verified' : ' marked checked'));
 }
 
 // Edit an offer's terms and its structured fee (the fields the ranking reads).
@@ -2534,7 +2872,9 @@ function paycheckDates(fromISO, count){
   let d = pc.firstDate || '2024-12-27';
   const out = [];
   let guard = 0;
-  while(d < fromISO && guard < 2000){ d = shiftISO(d, interval); guard++; }
+  // Jump straight to the first payday on or after fromISO (the plan asks often).
+  const gap = isoDiff(d, fromISO);
+  if(gap > 0){ guard = Math.min(2000, Math.ceil(gap / interval)); d = shiftISO(d, guard * interval); }
   while(out.length < count && guard < 4000){ out.push(d); d = shiftISO(d, interval); guard++; }
   return out;
 }
@@ -2598,8 +2938,7 @@ function ddWindow(a){
   const d = a.dates || {};
   const open = d.opened || d.plannedOpen;
   if(!open) return null;
-  const clear = (config.paycheck || {}).ddClearDays;
-  const first = paycheckDates(shiftISO(open, typeof clear === 'number' ? clear : 21), 1)[0];
+  const first = paycheckDates(shiftISO(open, clearDaysFor(a)), 1)[0];
   const end = a.daysToCompleteReq > 0 ? shiftISO(open, a.daysToCompleteReq) : null;
   return {first, end};
 }
@@ -3400,7 +3739,7 @@ function render_detail(){
 
   const peopleOpts = (config.people || []).map(p =>
     `<option value="${esc(p)}" ${p === a.person ? 'selected' : ''}>${esc(p)}</option>`).join('');
-  const statusOpts = ['planned','open','closed'].map(s =>
+  const statusOpts = ['planned','open','closed','declined'].map(s =>
     `<option value="${s}" ${s === a.status ? 'selected' : ''}>${s}</option>`).join('')
     + `<option value="move_offers">→ Move to Offers backlog</option>`;
 
@@ -3421,9 +3760,13 @@ function render_detail(){
   else if(lastTab === 'planned') backLabel = '← Planned';
   const backFn = calReturnMonth ? 'backToCalendar' : 'backFromDetail';
 
+  // The account keeps its own copy of the offer's terms; the bank page falls
+  // back to the offer's for accounts made before the link was copied over.
+  const page = bankPage(a) || bankPage(offers.find(o => o.id === a.offerId));
   let html = `
     <div class="detail-back-bar">
       <button class="sec" data-action="${backFn}">${backLabel}</button>
+      ${page ? `<a class="detail-bank-link" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Open the bank's page ↗</a>` : ''}
     </div>
     <div class="card">
       <div class="row">${txt('d_institution','Institution', a.institution)}
@@ -3445,14 +3788,8 @@ function render_detail(){
       ${deadlineLine(a)}
     </div>
 
-    <div class="card">
-      <div class="card-header">Tasks</div>`;
-
-  const taskDefs = [['estatements','E-Statements'],['alerts','Account alerts'],['ddSetup','DD setup'],['documented','Notes/fees documented'],['reminders','Reminders added'],['referrals','Referrals sent']];
-  taskDefs.forEach(([key,label]) => {
-    html += `<label style="display:block;margin-bottom:6px"><input type="checkbox" class="checkbox" ${a.tasks[key] ? 'checked' : ''} data-change="toggleTask" data-a1="${esc(key)}"> ${label}</label>`;
-  });
-  html += `</div>`;
+  `;
+  html += declineCardHTML(a) + stepsCardHTML(a);
 
   // Reminders
   html += `<div class="card"><div class="card-header">Reminders</div><div class="reminder-list">`;
@@ -3501,6 +3838,7 @@ function render_detail(){
     <div class="action-bar">
       <button data-action="saveAccountDetail">Save Changes</button>
       <button class="sec" data-action="closeAccountDetail">Close Account</button>
+      ${a.status === 'planned' ? '<button class="sec" data-action="markDeclined">Declined</button>' : ''}
       <button class="sec" data-action="moveToOffers">Move to Offers</button>
       <button class="danger" data-action="deleteAccountDetail">Delete</button>
     </div>
@@ -3750,6 +4088,11 @@ const ACTIONS = {
   removePerson: (el, person) => removePerson(person),
   calDay: (el, iso) => calDay(iso),
   toggleTask: (el, key) => toggleTask(key),
+  markStep: (el, id, step) => markStep(el, id, step),
+  undoStep: (el, id, step) => undoStep(el, id, step),
+  addPurchase: (el, id, n) => addPurchase(el, id, n),
+  setDDMethod: (el, id) => setDDMethod(el, id),
+  markDeclined: () => markDeclined(),
   toggleReminderDetail: (el, id) => toggleReminderDetail(id),
   deleteReminder: (el, id) => deleteReminder(id),
 

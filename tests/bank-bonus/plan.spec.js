@@ -78,3 +78,28 @@ test('plan settings are saved with the ranking settings', async ({ page }) => {
   expect(plan.perPeriod).toBe(1)
   expect(plan.horizonDays).toBe(91)
 })
+
+// His rule (Dec 4, 2026): an offer that would end before its turn moves ahead
+// when the better offers it pushes back can still open later; offers with no
+// end date can wait. One account a period: Fixture FCU ends Nov 30, so it takes
+// Nov 26 and Testbank (no end date) shifts to Dec 10 and Dec 24.
+test('an ending offer moves ahead when better ones can shift later', async ({ page }) => {
+  const config = JSON.parse(fs.readFileSync(path.join(FIX, 'config.json'), 'utf8'))
+  config.plan = { ...(config.plan || {}), perPeriod: 1 }
+  const offers = JSON.parse(fs.readFileSync(path.join(FIX, 'offers.json'), 'utf8'))
+  offers.find((o) => o.id === 'seed_test_01').expires = '2026-11-30'
+  const { errors } = await boot(page, {
+    'bb_local_db/config.json': JSON.stringify(config),
+    'bb_local_db/offers.json': JSON.stringify(offers),
+  })
+  await goTab(page, 'offers')
+  await page.locator('#section-offers .plan-card').getByRole('button', { name: 'See the plan' }).click()
+  const items = page.locator('.modal-card .plan-item')
+  await expect(items).toHaveCount(3)
+  await expect(items.nth(0)).toContainText('11/26/26 · Fixture Federal Credit Union (Me)')
+  await expect(items.nth(0)).toContainText('Moved up because it ends 11/30/26')
+  await expect(items.nth(1)).toContainText('12/10/26 · Testbank & Trust (Me)')
+  await expect(items.nth(2)).toContainText('12/24/26 · Testbank & Trust (Sam)')
+  await expect(items.nth(1)).not.toContainText('Moved up')
+  expect(errors).toEqual([])
+})

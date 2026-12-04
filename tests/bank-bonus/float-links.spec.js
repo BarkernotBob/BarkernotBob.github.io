@@ -87,3 +87,16 @@ test('Business shows only on business offers', async ({ page }) => {
   await expect(chooser.getByRole('button', { name: /Business/ })).toHaveCount(0)
   expect(errors, errors.join('\n')).toEqual([])
 })
+
+test('an offer past its end date drops to the bottom and out of the plan', async ({ page }) => {
+  const offers = JSON.parse(fixture('offers.json'))
+  const top = offers.find((o) => o.institution === 'Testbank & Trust')
+  top.expires = '2026-11-01'
+  const { errors } = await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
+  await goTab(page, 'offers')
+  const cards = page.locator('#section-offers .card')
+  await expect(cards.last()).toContainText('Testbank & Trust')
+  await expect(cards.last().locator('.rank-group')).toHaveText('⌛ Offer ended')
+  await expect(page.locator('#section-offers .plan-card')).not.toContainText('Testbank & Trust')
+  expect(errors, errors.join('\n')).toEqual([])
+})

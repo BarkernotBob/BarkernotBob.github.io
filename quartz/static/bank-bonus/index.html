@@ -1549,9 +1549,13 @@ function outOfState(o){
   return !!config.state && st.length > 0 && !st.includes(config.state);
 }
 function personalPeople(){ return (config.people || []).filter(p => !/business/i.test(p)); }
+// An offer whose end date (offer.expires) has passed can't be opened any more.
+function offerEnded(o, today = todayISO()){ return !!(o && o.expires) && o.expires < today; }
 // 0 can open now · 1 terms missing · 2 waiting to reopen · 3 already have one
-// · 4 everyone has had one and no reopen date is known · 5 not in your state.
+// · 4 everyone has had one and no reopen date is known · 5 not in your state
+// · 6 the offer has ended.
 function offerGroup(o, r){
+  if(offerEnded(o)) return 6;
   if(outOfState(o)) return 5;
   const st = offerPeople(o).map(p => eligibility(o, p).state);
   if(!st.length || st.includes('ok')) return r.missingTerms ? 1 : 0;
@@ -1652,7 +1656,7 @@ function buildPlan(today = todayISO()){
   const cands = [];
   offers.filter(o => o.status === 'backlog').forEach(o => {
     const r = rankOffer(o);
-    if(r.missingTerms || r.perHour <= 0 || outOfState(o)) return;
+    if(r.missingTerms || r.perHour <= 0 || outOfState(o) || offerEnded(o, today)) return;
     (o.person ? [o.person] : people).forEach(p => {
       if(!people.includes(p) || skipped.has(planKey(o, p))) return;
       cands.push({o, r, p});
@@ -1666,6 +1670,7 @@ function buildPlan(today = todayISO()){
     let placed = null, everEligible = false;
     for(let t0 = 0; t0 <= H && !placed; t0 += interval){
       const open = shiftISO(today, t0);
+      if(o.expires && open > o.expires) break;   // must open before the offer ends
       const e = eligibility(o, p, open);
       if(e.state !== 'ok') continue;
       everEligible = true;
@@ -2209,7 +2214,7 @@ function render_offers(){
   } else {
     const S = rankSettings();
     const free = S.floatLimit - floatInUse();
-    const GROUP_LABEL = ['', '? Terms missing', '◷ Waiting to reopen', '● Already have one', '✕ Had one, no reopen date', '⌂ Not in your state'];
+    const GROUP_LABEL = ['', '? Terms missing', '◷ Waiting to reopen', '● Already have one', '✕ Had one, no reopen date', '⌂ Not in your state', '⌛ Offer ended'];
     const ranked = backlog.map(o => { const r = rankOffer(o); return {o, r, g: offerGroup(o, r)}; })
       .sort((x, y) => x.g - y.g || y.r.perHour - x.r.perHour);
     html += planSummaryHTML();

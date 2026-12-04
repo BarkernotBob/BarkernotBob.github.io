@@ -1570,14 +1570,17 @@ function offerEnded(o, today = todayISO()){ return !!(o && o.expires) && o.expir
 // When the offer ends, on its card (Isaiah, Dec 4). Two weeks or less is a warning.
 // When an offer's terms were last checked on the bank's own page (his ask,
 // Dec 4): the checked date, else the date the scrape read the page, else the
-// date in a scraped offer's id. Two months on, it's due for the weekly recheck.
+// date it was added (in a scraped offer's id, or an app-made offer's id). Two months on, it's due for the weekly recheck.
 const RECHECK_DAYS = 60;
 function offerChecked(o){
   if(!o) return null;
   if(o.checked) return o.checked;
   if(o.source && /^\d{4}-\d{2}-\d{2}$/.test(o.source.read || '')) return o.source.read;
   const m = /_(\d{4})(\d{2})(\d{2})$/.exec(o.id || '');
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  if(m) return `${m[1]}-${m[2]}-${m[3]}`;
+  // An offer added in the app: its id carries the time it was made.
+  const t = /^offer_(\d{10})_/.exec(o.id || '');
+  return t ? new Date(Number(t[1]) * 1000).toISOString().slice(0, 10) : null;
 }
 function recheckDue(o, today = todayISO()){
   const c = offerChecked(o);

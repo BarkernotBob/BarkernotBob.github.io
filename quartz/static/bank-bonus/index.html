@@ -169,6 +169,18 @@
     .plan-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
     .plan-btns { margin: 8px 0 6px !important; flex-direction: row !important; gap: 10px !important; }
     .plan-btns button { flex: 1; }
+    .plan-total { font-size: 13px; color: var(--muted); margin: 0 0 8px !important; }
+    .plan-total-amt { font-size: 20px; font-weight: 700; color: var(--text); margin-right: 4px; }
+    .plan-rows { margin: 0 0 10px; }
+    .plan-row, .plan-acct { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 3px 0; }
+    .plan-acct { border-top: 1px solid var(--border); padding: 6px 0; }
+    .plan-sec { font-weight: 600; font-size: 13px; margin: 12px 0 4px; }
+    .plan-range { margin: 0 0 12px; }
+    .plan-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .plan-chips .chip { border: 1px solid var(--border); }
+    .plan-chips .chip.active { background: var(--surface-2); border-color: var(--border-strong); box-shadow: none; }
+    .plan-dates { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; font-size: 12.5px; color: var(--muted); }
+    .plan-dates label { display: flex; flex-direction: column; gap: 2px; }
     .gs-step { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
     .gs-n { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; }
     .gs-body { flex: 1; min-width: 0; }
@@ -476,10 +488,18 @@ function todayISO(){
   }
 }
 // Shift an ISO date by N days (anchored at noon UTC to dodge DST edges).
+const shiftMemo = new Map();
 function shiftISO(iso, days){
-  const d = new Date(iso + 'T12:00:00Z');
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().split('T')[0];
+  const k = iso + '|' + days;
+  let v = shiftMemo.get(k);
+  if(v === undefined){
+    const d = new Date(iso + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + days);
+    v = d.toISOString().split('T')[0];
+    if(shiftMemo.size > 50000) shiftMemo.clear();
+    shiftMemo.set(k, v);
+  }
+  return v;
 }
 // Format a stored ISO date (YYYY-MM-DD) for DISPLAY as MM/DD/YY. Storage and
 // all date math stay ISO; this only affects what the user sees. Returns ''
@@ -1339,7 +1359,16 @@ function upcomingDeadlines(today){
 // and an account made from an offer always matches it. A bare name matches the
 // bank or the credit union of that name, but a name that says which it is keeps
 // "Citizens Bank" and "Citizens FCU" apart.
+// The plan compares bank names and shifts dates many thousands of times, so
+// both keep what they've worked out (the results never change for an input).
+const bankKeyMemo = new Map();
 function bankKey(name){
+  const k = String(name || '');
+  let v = bankKeyMemo.get(k);
+  if(!v){ v = bankKeyNow(k); if(bankKeyMemo.size > 5000) bankKeyMemo.clear(); bankKeyMemo.set(k, v); }
+  return {base: v.base, kind: v.kind};
+}
+function bankKeyNow(name){
   let s = String(name || '').toLowerCase()
     .replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   let kind = '';
@@ -1496,7 +1525,7 @@ function rankOffer(o){
       const minutes = base + md.extra;
       const net = atBonus - c.cost - lost;
       const r = {perHour: net / (Math.max(minutes, 1) / 60), net, minutes, lost, paycheck: totalDD, float: md.peak + transferIn,
-        transferIn, mode: md.mode, feeHow: c.how, feeUnknown: !!c.unknown, closeDay, need, feeBal, balDays: d1, extraDeps: deps.slice(bonusDeps.length)};
+        transferIn, mode: md.mode, feeHow: c.how, feeCost: c.cost || 0, feeUnknown: !!c.unknown, closeDay, need, feeBal, balDays: d1, extraDeps: deps.slice(bonusDeps.length)};
       if(!best || r.perHour > best.perHour) best = r;
     }
   }
@@ -1730,16 +1759,15 @@ function placeInOrder(order, ctx){
 // The plan is the same until the data or the day changes, and it takes a moment
 // to work out, so the last one is kept.
 let planMemo = null;
-function buildPlan(today = todayISO()){
-  const sig = today + '|' + JSON.stringify([config, accounts, offers]);
+function buildPlan(today = todayISO(), H = planSettings().horizonDays){
+  const sig = today + '|' + H + '|' + JSON.stringify([config, accounts, offers]);
   if(planMemo && planMemo.sig === sig) return planMemo.plan;
-  const plan = buildPlanNow(today);
+  const plan = buildPlanNow(today, H);
   planMemo = {sig, plan};
   return plan;
 }
-function buildPlanNow(today){
+function buildPlanNow(today, H){
   const S = rankSettings(), PS = planSettings();
-  const H = PS.horizonDays;
   const span = H + 800;   // room for the longest account to close
   const alloc0 = new Map();
   accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
@@ -1800,48 +1828,139 @@ function buildPlanNow(today){
     net: items.reduce((s, x) => s + x.r.net, 0), minutes: items.reduce((s, x) => s + x.r.minutes, 0)};
 }
 
+// The dates the plan covers (his ask, Dec 4): a few presets or any from/to,
+// kept in this browser. A preset moves with the calendar; the default is today
+// through the plan's months ahead (Settings).
+const PLAN_RANGE_KEY = 'bb_plan_range';
+function planRangePick(){
+  try { return JSON.parse(localStorage.getItem(PLAN_RANGE_KEY) || 'null'); } catch(_){ return null; }
+}
+function planRange(today = todayISO()){
+  const p = planRangePick() || {}, y = +today.slice(0, 4);
+  const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+  if(p.kind === 'months' && p.n > 0) return {from: today, to: shiftISO(today, Math.round(p.n * 30.4)), kind: 'm' + p.n};
+  if(p.kind === 'year' && (p.y === 0 || p.y === 1)) return {from: (y + p.y) + '-01-01', to: (y + p.y) + '-12-31', kind: 'y' + p.y};
+  if(p.kind === 'custom' && isDate(p.from) && isDate(p.to) && p.from <= p.to) return {from: p.from, to: p.to, kind: 'custom'};
+  return {from: today, to: shiftISO(today, planSettings().horizonDays), kind: ''};
+}
+// What the accounts opened in those dates pay before tax, whether or not the
+// bonus has posted yet: ones already opened, planned ones and the plan's
+// suggestions. A fee the cheapest way of doing an offer pays comes off.
+function bonusBeforeTax(x){
+  const r = rankOffer(x) || {};
+  return Math.max(0, (x.bonus || 0) - (r.feeCost || 0));
+}
+function planWindow(today = todayISO()){
+  const R = planRange(today);
+  const inR = d => !!d && d >= R.from && d <= R.to;
+  const P = R.to > today ? buildPlan(today, Math.max(14, isoDiff(today, R.to))) : null;
+  const opened = accounts.filter(a => a && (a.status === 'open' || a.status === 'closed') && inR((a.dates || {}).opened))
+    .sort((a, b) => a.dates.opened.localeCompare(b.dates.opened));
+  const planned = accounts.filter(a => a && a.status === 'planned' && inR((a.dates || {}).plannedOpen))
+    .sort((a, b) => a.dates.plannedOpen.localeCompare(b.dates.plannedOpen));
+  const suggested = P ? P.items.filter(x => inR(x.open)) : [];
+  const sum = list => list.reduce((s, x) => s + x.earn, 0);
+  const wrap = (list, open) => list.map(a => ({a, earn: bonusBeforeTax(a), open: open(a)}));
+  const O = wrap(opened, a => a.dates.opened), L = wrap(planned, a => a.dates.plannedOpen);
+  const G = suggested.map(x => ({x, earn: bonusBeforeTax(x.offer), open: x.open}));
+  const paid = O.filter(o => o.a.dates.bonusPaidOut);
+  return {R, P, opened: O, planned: L, suggested: G, paid,
+    before: P ? P.items.filter(x => x.open < R.from).length : 0,
+    total: sum(O) + sum(L) + sum(G), sums: {opened: sum(O), paid: sum(paid), planned: sum(L), suggested: sum(G)},
+    minutes: suggested.reduce((s, x) => s + x.r.minutes, 0)};
+}
+function planRangeLabel(R){
+  return `${fmtDate(R.from)} to ${fmtDate(R.to)}`;
+}
+function planTotalsHTML(W){
+  const n = k => `${k} account${k === 1 ? '' : 's'}`;
+  const rows = [];
+  if(W.opened.length) rows.push(['Opened', `${dollars(W.sums.opened)} · ${n(W.opened.length)}, ${W.paid.length} paid`]);
+  if(W.planned.length) rows.push(['Planned', `${dollars(W.sums.planned)} · ${n(W.planned.length)}`]);
+  if(W.suggested.length) rows.push(['Suggested', `${dollars(W.sums.suggested)} · ${n(W.suggested.length)}`]);
+  return `<p class="plan-total"><span class="plan-total-amt">${dollars(W.total)}</span> before tax from accounts opened ${esc(planRangeLabel(W.R))}, paid or not</p>` +
+    (rows.length ? `<div class="plan-rows">${rows.map(([k, v]) => `<div class="plan-row"><span>${k}</span><span>${esc(v)}</span></div>`).join('')}</div>` : '');
+}
 // The plan's summary on the Offers tab; the list itself opens in a dialog so
 // accepting or skipping never moves anything on the page.
 function planSummaryHTML(){
-  const P = buildPlan();
-  const months = Math.round(P.horizon / 30.4);
-  if(!P.items.length) return `<div class="plan-card"><div class="card-header">Opening plan</div>
-    <p class="plan-text">Nothing fits your paychecks and float in the next ${months} months.</p></div>`;
-  return `<div class="plan-card"><div class="card-header">Opening plan</div>
-    <p class="plan-text">Open ${P.items.length} account${P.items.length > 1 ? 's' : ''} over the next ${months} months for about ${dollars(P.net)} after tax, in about ${Math.round(P.minutes / 60)} hours. Float peaks at ${dollars(P.peak)} on ${esc(fmtDate(P.peakOn))}${P.peak > rankSettings().floatLimit + 0.005 ? `, over your ${dollars(rankSettings().floatLimit)} limit from accounts you already have` : ''}.</p>
-    <p class="plan-text">Next: ${esc(P.items[0].offer.institution)} (${esc(P.items[0].person)}), open by ${esc(fmtDate(P.items[0].open))}.</p>
-    <button data-action="openPlan">See the plan</button></div>`;
+  const W = planWindow(), P = W.P;
+  const S = rankSettings();
+  let html = `<div class="plan-card"><div class="card-header">Opening plan</div>${planTotalsHTML(W)}`;
+  if(!P) html += `<p class="plan-text">These dates are past, so there's nothing new to plan.</p>`;
+  else if(!W.suggested.length) html += `<p class="plan-text">No new account fits your paychecks and float in these dates.</p>`;
+  else {
+    const x = W.suggested[0];
+    html += `<p class="plan-text">The plan suggests ${W.suggested.length} new account${W.suggested.length === 1 ? '' : 's'} in these dates, in about ${Math.round(W.minutes / 60)} hours. Float peaks at ${dollars(P.peak)} on ${esc(fmtDate(P.peakOn))}${P.peak > S.floatLimit + 0.005 ? `, over your ${dollars(S.floatLimit)} limit from accounts you already have` : ''}.</p>
+    <p class="plan-text">Next: ${esc(x.x.offer.institution)} (${esc(x.x.person)}), open by ${esc(fmtDate(x.open))}.</p>`;
+  }
+  return html + `<button data-action="openPlan">See the plan</button></div>`;
 }
 function planItemHTML(x){
   const deps = x.deps.length ? x.deps.map(d => `${fmtDate(d.payrollDate)} ${dollars(d.amount)}`).join(', ') : 'none';
+  const fee = x.r.feeCost || 0;
   return `<div class="plan-item">
     <div class="plan-when">${esc(fmtDate(x.open))} · ${esc(x.offer.institution)} (${esc(x.person)})</div>
-    <div class="plan-sub">${dollars(x.r.perHour)}/hr · ${dollars(x.r.net)} after tax${x.offer.needsVerification ? ' · verify terms first' : ''}</div>
+    <div class="plan-sub">${dollars(bonusBeforeTax(x.offer))} before tax${fee > 0.005 ? ` (after ${dollars(fee)} in fees)` : ''} · ${dollars(x.r.perHour)}/hr${x.offer.needsVerification ? ' · verify terms first' : ''}</div>
     <div class="plan-sub">Paycheck deposits: ${esc(deps)}</div>
     ${x.movedUp ? `<div class="plan-sub rank-ends">Moved up because it ends ${esc(fmtDate(x.offer.expires))}</div>` : ''}
     <div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="skip:${esc(x.key)}">Skip</button></div>
   </div>`;
 }
+// Accounts already opened or planned in the dates, one line each.
+function planAcctHTML(o, paidLabel){
+  const a = o.a;
+  return `<div class="plan-acct"><span>${esc(fmtDate(o.open))} · ${esc(a.institution)} (${esc(a.person)})</span><span>${dollars(o.earn)}${paidLabel ? ` · ${paidLabel(a)}` : ''}</span></div>`;
+}
+function planRangeHTML(R){
+  const chip = (k, label) => `<button class="chip${R.kind === k ? ' active' : ''}" data-mval="range:${k}">${label}</button>`;
+  const y = +todayISO().slice(0, 4);
+  return `<div class="plan-range">
+    <div class="plan-chips">${chip('m3', '3 months')}${chip('m6', '6 months')}${chip('m12', '12 months')}${chip('y0', String(y))}${chip('y1', String(y + 1))}</div>
+    <div class="plan-dates"><label>From <input type="date" id="pl_from" value="${esc(R.from)}"></label><label>To <input type="date" id="pl_to" value="${esc(R.to)}"></label><button class="sec" data-mval="range:custom">Show</button></div>
+  </div>`;
+}
 async function openPlan(){
   for(;;){
-    const P = buildPlan();
+    const W = planWindow(), P = W.P;
     const skippedN = (planSettings().skipped || []).length;
     const more = [];
-    if(P.notFit.length) more.push(`${P.notFit.length} more don't fit your paychecks or float in this time.`);
-    if(P.notEligible.length) more.push(`${P.notEligible.length} aren't open to you in this time.`);
+    if(W.before) more.push(`${W.before} more open before ${fmtDate(W.R.from)}.`);
+    if(P && P.notFit.length) more.push(`${P.notFit.length} more don't fit your paychecks or float in this time.`);
+    if(P && P.notEligible.length) more.push(`${P.notEligible.length} aren't open to you in this time.`);
+    const paidLabel = a => a.dates.bonusPaidOut ? 'paid' : 'not paid yet';
+    const sec = (title, body) => body ? `<div class="plan-sec">${title}</div>${body}` : '';
     const v = await modal(`<p><strong>Opening plan</strong></p>
+      ${planRangeHTML(W.R)}
+      ${planTotalsHTML(W)}
+      ${sec('Opened', W.opened.map(o => planAcctHTML(o, paidLabel)).join(''))}
+      ${sec('Planned', W.planned.map(o => planAcctHTML(o)).join(''))}
+      ${P ? `<div class="plan-sec">Suggested</div>
       <p class="plan-text">Earliest dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds it to Planned with its deposits.</p>
-      ${P.items.map(planItemHTML).join('') || '<p class="plan-text">Nothing fits right now.</p>'}
+      ${W.suggested.map(o => planItemHTML(o.x)).join('') || '<p class="plan-text">Nothing new fits in these dates.</p>'}` : ''}
       ${more.length ? `<p class="plan-text">${esc(more.join(' '))}</p>` : ''}
       <div class="row" style="justify-content:flex-end">
         ${skippedN ? `<button class="sec" data-mval="unskip">Bring back ${skippedN} skipped</button>` : ''}
         <button class="sec" data-mcancel>Close</button>
       </div>`);
     if(!v) return;
+    if(v.startsWith('range:')){
+      const k = v.slice(6);
+      let pick = null;
+      if(/^m\d+$/.test(k)) pick = {kind: 'months', n: +k.slice(1)};
+      else if(k === 'y0' || k === 'y1') pick = {kind: 'year', y: +k.slice(1)};
+      else if(k === 'custom'){
+        const f = ($('#pl_from') || {}).value || '', t = ($('#pl_to') || {}).value || '';
+        if(!f || !t || f > t){ toast('Pick a From date on or before the To date'); continue; }
+        pick = {kind: 'custom', from: f, to: t};
+      }
+      if(pick){ localStorage.setItem(PLAN_RANGE_KEY, JSON.stringify(pick)); render_offers(); }
+      continue;
+    }
     if(v === 'unskip'){ config.plan = {...planSettings(), skipped: []}; await saveConfig('Plan: bring back skipped offers'); render_offers(); continue; }
     const [act, ...rest] = v.split(':');
     const key = rest.join(':');
-    const x = P.items.find(i => i.key === key);
+    const x = P && P.items.find(i => i.key === key);
     if(!x) continue;
     if(act === 'skip'){
       const ps = planSettings();

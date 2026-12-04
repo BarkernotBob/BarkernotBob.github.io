@@ -283,6 +283,8 @@
     .list-item.clickable:hover { background: var(--accent-soft); }
     /* Sticky back bar in the detail view — floats below the appbar+nav so it's always visible. */
     .detail-bank-link { margin-left: 12px; font-size: 14px; }
+    .rank-checked { font-size: 12px; color: var(--muted); }
+    .rank-checked.rank-ends-soon { color: var(--warn); }
     .step-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
     .step-row:last-child { border-bottom: 0; }
     .step-done .step-label { color: var(--muted); text-decoration: line-through; }
@@ -1566,6 +1568,25 @@ function personalPeople(){ return (config.people || []).filter(p => !/business/i
 // An offer whose end date (offer.expires) has passed can't be opened any more.
 function offerEnded(o, today = todayISO()){ return !!(o && o.expires) && o.expires < today; }
 // When the offer ends, on its card (Isaiah, Dec 4). Two weeks or less is a warning.
+// When an offer's terms were last checked on the bank's own page (his ask,
+// Dec 4): the checked date, else the date the scrape read the page, else the
+// date in a scraped offer's id. Two months on, it's due for the weekly recheck.
+const RECHECK_DAYS = 60;
+function offerChecked(o){
+  if(!o) return null;
+  if(o.checked) return o.checked;
+  if(o.source && /^\d{4}-\d{2}-\d{2}$/.test(o.source.read || '')) return o.source.read;
+  const m = /_(\d{4})(\d{2})(\d{2})$/.exec(o.id || '');
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+}
+function recheckDue(o, today = todayISO()){
+  const c = offerChecked(o);
+  return !c || isoDiff(c, today) > RECHECK_DAYS;
+}
+function checkedLine(o){
+  const c = offerChecked(o);
+  return `<div class="rank-checked${recheckDue(o) ? ' rank-ends-soon' : ''}">${c ? `Terms checked ${esc(fmtDate(c))}` : 'Terms not checked yet'}${recheckDue(o) ? ' · due for a recheck' : ''}</div>`;
+}
 function endsLine(o, today = todayISO()){
   if(!o || !o.expires) return `<div class="rank-ends">No end date on file</div>`;
   const left = isoDiff(today, o.expires);
@@ -2551,6 +2572,7 @@ function render_offers(){
         <div class="rank-uses">${esc(uses)}</div>
         <div class="rank-how">${esc(how)}</div>
         ${endsLine(o)}
+        ${checkedLine(o)}
         ${(o.states || []).length ? `<div class="rank-how">${esc(o.states.length > 6 ? o.states.length + ' states' : o.states.join(', ') + ' only')}</div>` : ''}
         ${g === 0 && !fits ? `<div class="rank-warn">Float full: needs ${dollars(r.float)}, ${dollars(Math.max(0, free))} free</div>` : ''}`;
       html += `<div class="card${g ? ' rank-dim' : ''}">
@@ -2564,7 +2586,7 @@ function render_offers(){
         ${o.notes ? `<div class="offer-notes">${esc(o.notes)}</div>` : ''}
         ${bankPage(o) ? `<div class="offer-notes"><a href="${esc(bankPage(o))}" target="_blank" rel="noopener noreferrer">Bank's offer page</a></div>` : ''}
         <div class="action-bar">
-          ${o.needsVerification ? `<button class="sec" data-action="markOfferVerified" data-a1="${esc(o.id)}">Mark verified</button>` : ''}
+          ${o.needsVerification ? `<button class="sec" data-action="markOfferVerified" data-a1="${esc(o.id)}">Mark verified</button>` : recheckDue(o) ? `<button class="sec" data-action="markOfferVerified" data-a1="${esc(o.id)}">Mark checked</button>` : ''}
           <button data-action="promoteOffer" data-a1="${esc(o.id)}" data-a2="planned">Move to Planned</button>
           <button class="sec" data-action="promoteOffer" data-a1="${esc(o.id)}" data-a2="open">Open now</button>
           <button class="sec" data-action="editOffer" data-a1="${esc(o.id)}">Edit</button>
@@ -2714,12 +2736,16 @@ function bankPage(o){
 async function markOfferVerified(el, offerId){
   const offer = offers.find(o => o.id === offerId);
   if(!offer) return;
+  const was = !!offer.needsVerification;
   delete offer.needsVerification;
+  offer.checked = todayISO();
   await saveOffers('Verify offer: ' + offer.institution);
   const pill = document.querySelector(`[data-verify-pill="${CSS.escape(offerId)}"]`);
   if(pill) pill.style.visibility = 'hidden';
-  if(el){ el.disabled = true; el.textContent = 'Verified'; }
-  toast(offer.institution + ' marked verified');
+  if(el){ el.disabled = true; el.textContent = was ? 'Verified' : 'Checked'; }
+  const line = el && el.closest('.card') && el.closest('.card').querySelector('.rank-checked');
+  if(line){ line.textContent = 'Terms checked ' + fmtDate(offer.checked); line.classList.remove('rank-ends-soon'); }
+  toast(offer.institution + (was ? ' marked verified' : ' marked checked'));
 }
 
 // Edit an offer's terms and its structured fee (the fields the ranking reads).

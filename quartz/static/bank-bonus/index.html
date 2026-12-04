@@ -1643,38 +1643,25 @@ function offerFloat(r, deps, open){
   const len = r.closeDay + 1;
   const f = new Float64Array(len);
   const held = r.transferIn ? r.need : 0;
+  const days = deps.map(x => ({t: isoDiff(open, x.payrollDate), amt: x.amount})).sort((a, b) => a.t - b.t);
+  let arrived = 0, k = 0;
   for(let t = 0; t < len; t++){
-    const iso = shiftISO(open, t);
-    const arrived = deps.reduce((s, x) => s + (x.payrollDate <= iso ? x.amount : 0), 0);
+    while(k < days.length && days[k].t <= t) arrived += days[k++].amt;
     const kept = r.mode === 'sweep' ? Math.min(arrived, t <= r.balDays ? r.need : r.feeBal) : arrived;
     f[t] = Math.max(kept, held);
   }
   return f;
 }
 function planKey(o, p){ return o.id + '|' + p; }
-function buildPlan(today = todayISO()){
-  const S = rankSettings(), PS = planSettings();
-  const H = PS.horizonDays;
-  const span = H + 800;   // room for the longest account to close
-  const F = floatSchedule(today, span);
-  const alloc = new Map();
-  accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc.set(x.payrollDate, (alloc.get(x.payrollDate) || 0) + (x.amount || 0)); }));
-  const skipped = new Set(PS.skipped || []);
-  const people = planPeople();
-  const taken = [];   // {person, institution} planned in this run
-  const items = [], notFit = [], notEligible = [];
-  const cands = [];
-  offers.filter(o => o.status === 'backlog').forEach(o => {
-    const r = rankOffer(o);
-    if(r.missingTerms || r.perHour <= 0 || outOfState(o) || offerEnded(o, today)) return;
-    (o.person ? [o.person] : people).forEach(p => {
-      if(!people.includes(p) || skipped.has(planKey(o, p))) return;
-      cands.push({o, r, p});
-    });
-  });
-  cands.sort((x, y) => y.r.perHour - x.r.perHour);
-  const interval = (config.paycheck || {}).intervalDays || 14;
-  for(const c of cands){
+// Places candidates in the order given, each at the earliest payday that fits
+// its eligibility, the per-period limit, the paychecks left and the float limit,
+// and before its offer ends. Starts from copies of the float and paycheck use
+// that existing accounts already claim, so it can be run again in another order.
+function placeInOrder(order, ctx){
+  const {today, H, span, interval, PS, S} = ctx;
+  const F = ctx.F0.slice(), alloc = new Map(ctx.alloc0);
+  const taken = [], items = [], notFit = [], notEligible = [];
+  for(const c of order){
     const {o, r, p} = c;
     if(taken.some(t => t.person === p && bankMatch(t.institution, o.institution))) continue;
     let placed = null, everEligible = false;
@@ -1702,6 +1689,74 @@ function buildPlan(today = todayISO()){
     items.push({key: planKey(o, p), offer: o, person: p, r, open: placed.open, deps: placed.deps,
       peak: placed.f.reduce((m, v) => Math.max(m, v), 0)});
   }
+  return {items, notFit, notEligible, F, net: items.reduce((s, x) => s + x.r.net, 0)};
+}
+// The plan is the same until the data or the day changes, and it takes a moment
+// to work out, so the last one is kept.
+let planMemo = null;
+function buildPlan(today = todayISO()){
+  const sig = today + '|' + JSON.stringify([config, accounts, offers]);
+  if(planMemo && planMemo.sig === sig) return planMemo.plan;
+  const plan = buildPlanNow(today);
+  planMemo = {sig, plan};
+  return plan;
+}
+function buildPlanNow(today){
+  const S = rankSettings(), PS = planSettings();
+  const H = PS.horizonDays;
+  const span = H + 800;   // room for the longest account to close
+  const alloc0 = new Map();
+  accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
+  const ctx = {today, H, span, PS, S, F0: floatSchedule(today, span), alloc0,
+    interval: (config.paycheck || {}).intervalDays || 14};
+  const skipped = new Set(PS.skipped || []);
+  const people = planPeople();
+  const cands = [];
+  offers.filter(o => o.status === 'backlog').forEach(o => {
+    const r = rankOffer(o);
+    if(r.missingTerms || r.perHour <= 0 || outOfState(o) || offerEnded(o, today)) return;
+    (o.person ? [o.person] : people).forEach(p => {
+      if(!people.includes(p) || skipped.has(planKey(o, p))) return;
+      cands.push({o, r, p});
+    });
+  });
+  // Best $/hr first. An offer that would end before its turn then gets a chance
+  // to move ahead (his rule, Dec 4): it goes in the latest spot that still lets
+  // every offer in the plan that has an end date open before it. Offers with no
+  // end date can wait, even past this plan's horizon. When no spot keeps them
+  // all, the plan with more total dollars wins.
+  cands.sort((x, y) => y.r.perHour - x.r.perHour);
+  let order = cands.slice();
+  let best = placeInOrder(order, ctx);
+  const moved = new Set();
+  const keyOf = c => planKey(c.o, c.p);
+  const lastDay = shiftISO(today, H);
+  for(const c of best.notFit.filter(c => c.o.expires && c.o.expires >= today)){
+    if(best.items.some(x => x.key === keyOf(c))) continue;
+    if(!placeInOrder([c], ctx).items.length) continue;   // can't fit even alone
+    const pos = new Map(order.map((x, i) => [keyOf(x), i]));
+    const mine = pos.get(keyOf(c));
+    // Offers that must stay in the plan: those with an end date inside its horizon.
+    const mustKeep = best.items.filter(x => x.offer.expires && x.offer.expires <= lastDay).map(x => x.key);
+    // Spots to try: just ahead of each planned offer ranked above it that opens
+    // before it ends (those hold the paydays it needs), latest spot first.
+    const rest = order.filter(x => x !== c);
+    const spots = [];
+    best.items.forEach(x => { const i = pos.get(x.key); if(i < mine && x.open <= c.o.expires) spots.push(i); });
+    spots.sort((a, b) => b - a);
+    let keep = null, richer = null;
+    for(const i of spots.slice(0, 8)){
+      const tryOrder = rest.slice(0, i).concat([c], rest.slice(i));
+      const res = placeInOrder(tryOrder, ctx);
+      if(!res.items.some(x => x.key === keyOf(c))) continue;
+      if(mustKeep.every(k => res.items.some(x => x.key === k))){ keep = {order: tryOrder, res}; break; }
+      if(res.net > best.net + 0.005 && (!richer || res.net > richer.res.net)) richer = {order: tryOrder, res};
+    }
+    const pick = keep || richer;
+    if(pick){ order = pick.order; best = pick.res; moved.add(keyOf(c)); }
+  }
+  const {items, notFit, notEligible, F} = best;
+  items.forEach(x => { if(moved.has(x.key)) x.movedUp = true; });
   items.sort((x, y) => x.open.localeCompare(y.open) || y.r.perHour - x.r.perHour);
   let peak = 0, peakDay = 0;
   for(let t = 0; t <= H; t++) if(F[t] > peak){ peak = F[t]; peakDay = t; }
@@ -1727,6 +1782,7 @@ function planItemHTML(x){
     <div class="plan-when">${esc(fmtDate(x.open))} · ${esc(x.offer.institution)} (${esc(x.person)})</div>
     <div class="plan-sub">${dollars(x.r.perHour)}/hr · ${dollars(x.r.net)} after tax${x.offer.needsVerification ? ' · verify terms first' : ''}</div>
     <div class="plan-sub">Paycheck deposits: ${esc(deps)}</div>
+    ${x.movedUp ? `<div class="plan-sub rank-ends">Moved up because it ends ${esc(fmtDate(x.offer.expires))}</div>` : ''}
     <div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="skip:${esc(x.key)}">Skip</button></div>
   </div>`;
 }
@@ -2534,7 +2590,9 @@ function paycheckDates(fromISO, count){
   let d = pc.firstDate || '2024-12-27';
   const out = [];
   let guard = 0;
-  while(d < fromISO && guard < 2000){ d = shiftISO(d, interval); guard++; }
+  // Jump straight to the first payday on or after fromISO (the plan asks often).
+  const gap = isoDiff(d, fromISO);
+  if(gap > 0){ guard = Math.min(2000, Math.ceil(gap / interval)); d = shiftISO(d, guard * interval); }
   while(out.length < count && guard < 4000){ out.push(d); d = shiftISO(d, interval); guard++; }
   return out;
 }

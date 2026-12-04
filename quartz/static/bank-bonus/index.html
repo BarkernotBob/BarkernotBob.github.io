@@ -151,6 +151,10 @@
     .deadline-line { font-size: 12px; color: var(--muted); margin-top: 6px; }
     .pill-verify { color: var(--warn); background: var(--warn-soft); text-transform: none; }
     .rank-summary { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
+    .float-bar { height: 8px; border-radius: var(--pill); background: var(--border, rgba(127,127,127,.25)); overflow: hidden; margin: 4px 0 8px; }
+    .float-bar > div { height: 100%; background: var(--accent); }
+    .float-bar.float-over > div { background: var(--danger); }
+    .float-sum { font-size: 12px; color: var(--muted); margin: 0 0 8px; }
     .rank-line { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 2px; }
     .rank-no { font-weight: 700; }
     .rank-rate { font-size: 18px; font-weight: 700; }
@@ -1364,8 +1368,11 @@ function deadlineLine(a){
   return parts.length ? `<div class="deadline-line">${esc(parts.join(' · '))}</div>` : '';
 }
 
+// Who an offer is for: a business offer only for its business, a personal offer
+// for everyone but a business (Isaiah, Dec 4).
+function offerPeople(o){ return o && o.person ? [o.person] : personalPeople(); }
 function eligibilityLine(offer){
-  const people = config.people || [];
+  const people = offerPeople(offer);
   if(!people.length) return '';
   const icon = {ok: '✓', has: '•', wait: '⏳', check: '?'};
   return `<div class="elig">${people.map(p => {
@@ -1482,13 +1489,50 @@ function rankOffer(o){
 }
 // Cash sitting in open accounts today: deposits in so far (they stay until
 // closing), or the required balance if that's more.
+function floatHeld(a, today = todayISO()){
+  const plan = a.ddPlan || [], d = a.dates || {};
+  const ddIn = plan.length ? plan.filter(x => x.payrollDate && x.payrollDate <= today).reduce((t, x) => t + (x.amount || 0), 0)
+    : (d.firstDD && d.firstDD <= today ? (a.directDepositTotal || 0) : 0);
+  return Math.max(ddIn, a.minBalance || 0);
+}
 function floatInUse(today = todayISO()){
-  return accounts.filter(a => a && a.status === 'open').reduce((s, a) => {
-    const plan = a.ddPlan || [], d = a.dates || {};
-    const ddIn = plan.length ? plan.filter(x => x.payrollDate && x.payrollDate <= today).reduce((t, x) => t + (x.amount || 0), 0)
-      : (d.firstDD && d.firstDD <= today ? (a.directDepositTotal || 0) : 0);
-    return s + Math.max(ddIn, a.minBalance || 0);
-  }, 0);
+  return accounts.filter(a => a && a.status === 'open').reduce((s, a) => s + floatHeld(a, today), 0);
+}
+// When an open or planned account is expected to close and free its cash: its
+// close date if set, otherwise when the ranking expects it to close.
+function floatEnd(a){
+  const d = a.dates || {};
+  const start = d.opened || d.plannedOpen;
+  return d.closed || (start ? shiftISO(start, rankOffer(a).closeDay) : null);
+}
+// Where the float stands (Isaiah, Dec 4): what each open account holds now,
+// when it frees up, and the peak ahead with planned accounts counted.
+function floatCardHTML(){
+  const today = todayISO(), S = rankSettings();
+  const used = floatInUse(today), limit = S.floatLimit;
+  const rows = accounts.filter(a => a && a.status === 'open')
+    .map(a => ({a, held: floatHeld(a, today), end: floatEnd(a)}))
+    .filter(x => x.held > 0)
+    .sort((x, y) => String(x.end || '9999').localeCompare(String(y.end || '9999')));
+  const pct = limit > 0 ? Math.min(100, Math.round(used / limit * 100)) : 0;
+  const days = (planSettings().horizonDays || 182);
+  const F = floatSchedule(today, days);
+  let peak = 0, peakAt = 0;
+  for(let t = 0; t < F.length; t++) if(F[t] > peak + 0.005){ peak = F[t]; peakAt = t; }
+  const over = used > limit + 0.005;
+  let html = `<div class="card float-card">
+    <div class="card-header">💵 Float: ${dollars(used)} of ${dollars(limit)}</div>
+    <div class="float-bar${over ? ' float-over' : ''}"><div style="width:${pct}%"></div></div>
+    <p class="float-sum">${over ? `${dollars(used - limit)} over your limit` : `${dollars(limit - used)} free`} · ${rows.length} account${rows.length === 1 ? '' : 's'} holding cash${peak > 0.5 ? ` · with planned accounts it peaks at ${dollars(peak)} on ${esc(fmtDate(shiftISO(today, peakAt)))}` : ''}</p>`;
+  if(!rows.length) html += `<p class="float-sum">No open account is holding cash right now.</p>`;
+  rows.forEach(({a, held, end}) => {
+    const when = !end ? 'no close date' : end < today ? `was due to close ${fmtDate(end)}` : `frees up ${fmtDate(end)}`;
+    html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})<br><span style="font-size:12px;color:var(--muted)">${esc(when)}</span></div><div style="display:flex;align-items:center;gap:8px"><span class="money">${dollars(held)}</span><span style="color:var(--faint);font-size:18px">›</span></div></div>`;
+  });
+  return html + '</div>';
+}
+function showFloat(){
+  modal(`${floatCardHTML()}<div class="row" style="justify-content:flex-end"><button class="sec" data-mcancel>Close</button></div>`);
 }
 // People who open personal accounts: everyone but a business. An offer with no
 // person is a personal one, so a business being "eligible" doesn't count.
@@ -1509,8 +1553,7 @@ function personalPeople(){ return (config.people || []).filter(p => !/business/i
 // · 4 everyone has had one and no reopen date is known · 5 not in your state.
 function offerGroup(o, r){
   if(outOfState(o)) return 5;
-  const people = o.person ? [o.person] : personalPeople();
-  const st = people.map(p => eligibility(o, p).state);
+  const st = offerPeople(o).map(p => eligibility(o, p).state);
   if(!st.length || st.includes('ok')) return r.missingTerms ? 1 : 0;
   if(st.includes('wait')) return 2;
   return st.includes('has') ? 3 : 4;
@@ -1944,6 +1987,7 @@ function render_today(){
   }
 
   setNavBadge(count);
+  if(accounts.some(a => a && a.status === 'open')) html = floatCardHTML() + html;
   section.innerHTML = html;
 }
 
@@ -2169,7 +2213,7 @@ function render_offers(){
     const ranked = backlog.map(o => { const r = rankOffer(o); return {o, r, g: offerGroup(o, r)}; })
       .sort((x, y) => x.g - y.g || y.r.perHour - x.r.perHour);
     html += planSummaryHTML();
-    html += `<div class="rank-summary">Ranked by after-tax dollars per hour of your time. Float in use: ${dollars(S.floatLimit - free)} of ${dollars(S.floatLimit)}. <button class="rank-how-btn" data-action="showHowItWorks">How it works</button></div>`;
+    html += `<div class="rank-summary">Ranked by after-tax dollars per hour of your time. <button class="rank-how-btn" data-action="showFloat">Float in use: ${dollars(S.floatLimit - free)} of ${dollars(S.floatLimit)}</button>. <button class="rank-how-btn" data-action="showHowItWorks">How it works</button></div>`;
     let n = 0;
     ranked.forEach(({o, r, g}) => {
       const fits = r.float <= free;
@@ -2186,7 +2230,7 @@ function render_offers(){
         ${(o.states || []).length ? `<div class="rank-how">${esc(o.states.length > 6 ? o.states.length + ' states' : o.states.join(', ') + ' only')}</div>` : ''}
         ${g === 0 && !fits ? `<div class="rank-warn">Float full: needs ${dollars(r.float)}, ${dollars(Math.max(0, free))} free</div>` : ''}`;
       html += `<div class="card${g ? ' rank-dim' : ''}">
-        <div class="card-header"><span class="card-title">${esc(o.institution)}${o.person ? ' ' + personChip(o.person) : ''}</span>${o.needsVerification ? `<span class="pill pill-verify" data-verify-pill="${esc(o.id)}">Verify terms</span>` : ''}</div>
+        <div class="card-header"><span class="card-title">${bankPage(o) ? `<a href="${esc(bankPage(o))}" target="_blank" rel="noopener noreferrer">${esc(o.institution)}</a>` : esc(o.institution)}${o.person ? ' ' + personChip(o.person) : ''}</span>${o.needsVerification ? `<span class="pill pill-verify" data-verify-pill="${esc(o.id)}">Verify terms</span>` : ''}</div>
         <div class="row">
           <div class="row-item"><div class="label">Bonus</div><div class="value money">${money(o.bonus)}</div></div>
           <div class="row-item"><div class="label">DD Required</div><div class="value money">${money(o.directDepositTotal)}</div></div>
@@ -2265,7 +2309,7 @@ async function promoteOffer(offerId, toStatus){
   // esc() on both: the attribute (which a hostile name would otherwise close)
   // and the label (which would otherwise inject markup). The rewrite above took
   // names out of executable positions; this keeps them out of markup too.
-  const personList = config.people
+  const personList = offerPeople(offer)
     .map(p => { const e = eligibility(offer, p);
       return `<button ${e.state === 'ok' ? '' : 'class="sec" '}data-mval="${esc(p)}">${esc(p)}${e.state === 'ok' ? '' : ` <span style="font-size:11px">(${esc(e.label)})</span>`}</button>`; })
     .join('');
@@ -2300,6 +2344,7 @@ async function promoteOffer(offerId, toStatus){
     churnable: offer.churnable,
     monthsTillReopen: offer.monthsTillReopen,
     notes: offer.notes,
+    source: offer.source ? JSON.parse(JSON.stringify(offer.source)) : undefined,
     dates: {
       plannedOpen: null,
       opened: toStatus === 'open' ? todayISO() : null,
@@ -2374,6 +2419,8 @@ async function editOffer(offerId){
     <div class="row">${num('eo_nbdep', '# Deposits', o.nbDeposits)}${num('eo_days', 'Days to finish', o.daysToCompleteReq)}</div>
     <div class="row">${mon('eo_minbal', 'Min balance', o.minBalance)}${num('eo_minbaldays', 'Min balance days', o.minBalDays)}</div>
     <div class="row">${num('eo_keepopen', 'Keep open days', o.keepOpenDays)}${num('eo_reopen', 'Months till reopen', o.monthsTillReopen)}</div>
+    <div class="label">Bank's offer page</div>
+    <input type="url" id="eo_bank" value="${esc(bankPage(o))}" placeholder="https://" style="width:100%;margin-bottom:12px">
     <div class="label">Open in states</div>
     <input type="text" id="eo_states" value="${esc((o.states || []).join(', '))}" placeholder="e.g. IN, OH (blank = anywhere)" autocapitalize="characters" style="width:100%;margin-bottom:12px">
     <div class="label">Other requirements</div>
@@ -2436,6 +2483,13 @@ async function editOffer(offerId){
       earlyCloseFee: gn('eo_ecfee'), earlyCloseDays: int('eo_ecdays'), minutes: gn('eo_feemin')},
   });
   cur.requiresMultipleDeposits = (cur.nbDeposits || 0) > 1;
+  const bank = gs('eo_bank');
+  if(bank && !/^https:\/\/[^\s"'<>]+$/.test(bank)){ toast('The bank page must start with https://'); }
+  else if(bank !== bankPage(cur)){
+    cur.source = {...(cur.source || {})};
+    if(bank) cur.source.bank = bank; else delete cur.source.bank;
+    if(!Object.keys(cur.source).length) delete cur.source;
+  }
   await saveOffers('Edit offer: ' + inst);
   render_offers();
   // Its rank may have changed: bring the edited card back into view.
@@ -3666,6 +3720,7 @@ const ACTIONS = {
   editOffer: (el, id) => editOffer(id),
   openPlan: () => openPlan(),
   showHowItWorks: () => showHowItWorks(),
+  showFloat: () => showFloat(),
   markOfferVerified: (el, id) => markOfferVerified(el, id),
   markReminderDone: (el, accountId, id) => markReminderDone(el, accountId, id),
   dismissReopen: (el, id) => dismissReopen(el, id),

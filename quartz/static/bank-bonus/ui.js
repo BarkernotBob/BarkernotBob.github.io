@@ -43,19 +43,28 @@ export function todayISO(){
   }
 }
 // Shift an ISO date by N days (anchored at noon UTC to dodge DST edges).
-export const shiftMemo = new Map();
-export function shiftISO(iso, days){
-  const k = iso + '|' + days;
-  let v = shiftMemo.get(k);
+// Dates go through a day number, each kept once worked out: the plan shifts and
+// compares dates millions of times.
+export const shiftMemo = new Map(), dayMemo = new Map();
+export function dayNum(iso){
+  let v = dayMemo.get(iso);
   if(v === undefined){
-    const d = new Date(iso + 'T12:00:00Z');
-    d.setUTCDate(d.getUTCDate() + days);
-    v = d.toISOString().split('T')[0];
-    if(shiftMemo.size > 50000) shiftMemo.clear();
-    shiftMemo.set(k, v);
+    v = Math.floor(Date.parse(iso + 'T12:00:00Z') / 86400000);
+    if(dayMemo.size > 20000) dayMemo.clear();
+    dayMemo.set(iso, v);
   }
   return v;
 }
+export function isoOfDay(n){
+  let v = shiftMemo.get(n);
+  if(v === undefined){
+    v = new Date(n * 86400000 + 43200000).toISOString().split('T')[0];
+    if(shiftMemo.size > 20000) shiftMemo.clear();
+    shiftMemo.set(n, v);
+  }
+  return v;
+}
+export function shiftISO(iso, days){ return isoOfDay(dayNum(iso) + Math.trunc(days)); }
 // Format a stored ISO date (YYYY-MM-DD) for DISPLAY as MM/DD/YY. Storage and
 // all date math stay ISO; this only affects what the user sees. Returns ''
 // for empty/invalid input so callers can fall back to a placeholder.

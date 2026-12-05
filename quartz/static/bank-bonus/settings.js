@@ -266,6 +266,10 @@ export function render_settings(){
     </div>
     <div class="row">${rnum('rk_tax', 'Tax rate on bonuses (%)', +((config.taxRate || 0) * 100).toFixed(2), '0.01')}</div>
     <div class="label">Opening plan</div>
+    <div class="row"><div class="row-item"><div class="label">Plan for</div><select id="pl_opt">
+      <option value="now"${planSettings().optimize === 'long' ? '' : ' selected'}>Most cash now</option>
+      <option value="long"${planSettings().optimize === 'long' ? ' selected' : ''}>Most over 36 months, reopens included</option>
+    </select></div></div>
     <div class="row">${rnum('pl_months', 'Months ahead', Math.round(planSettings().horizonDays / 30.4))}${rnum('pl_per', 'Most new accounts per pay period (blank for no limit)', planSettings().perPeriod || '')}</div>
     <button data-action="saveRankingSettings">Save</button>
   </div>`;
@@ -381,7 +385,8 @@ export async function saveRankingSettings(){
   const tax = n('rk_tax', (config.taxRate || 0) * 100);
   config.taxRate = Math.min(tax, 100) / 100;
   const ps = planSettings();
-  config.plan = {...ps, horizonDays: Math.max(14, Math.round(n('pl_months', ps.horizonDays / 30.4) * 30.4)), perPeriod: (v => isNaN(v) || v < 1 ? 0 : Math.round(v))(parseFloat($('#pl_per').value))};
+  config.plan = {...ps, horizonDays: Math.max(14, Math.round(n('pl_months', ps.horizonDays / 30.4) * 30.4)), perPeriod: (v => isNaN(v) || v < 1 ? 0 : Math.round(v))(parseFloat($('#pl_per').value)),
+    optimize: ($('#pl_opt') || {}).value === 'long' ? 'long' : 'now'};
   try {
     await saveConfig('Update offer ranking settings');
     toast('Ranking settings saved');

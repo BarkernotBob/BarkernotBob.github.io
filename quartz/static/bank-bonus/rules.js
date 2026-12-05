@@ -1,7 +1,7 @@
 // Bank Bonus Tracker: rules.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, config, offers } from './store.js';
-import { $, fmtDate, modal, money, shiftISO, toast, todayISO } from './ui.js';
+import { $, dayNum, fmtDate, modal, money, shiftISO, toast, todayISO } from './ui.js';
 import { saveConfig } from './load.js';
 import { openPlan, pct } from './hood.js';
 import { clearDaysFor } from './steps.js';
@@ -519,9 +519,9 @@ export async function unignoreOffer(offerId, person){
 // its deposit is new money moved in on the opening day.
 // No cap on new accounts a pay period unless one is set (Isaiah, Dec 5: "3 at
 // most shouldn't be an assumption. As many as can fit is fine."). 0 = no cap.
-export const PLAN_DEFAULTS = {horizonDays: 182, perPeriod: 0};
+export const PLAN_DEFAULTS = {horizonDays: 182, perPeriod: 0, optimize: 'now'};
 export function planSettings(){ return {...PLAN_DEFAULTS, ...(config.plan || {})}; }
-export const isoDiff = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000);
+export const isoDiff = (a, b) => dayNum(b) - dayNum(a);
 export const isBusinessOffer = o => !!(o && o.person && /business/i.test(o.person));
 export function inPlanByHand(o){ return !!o && (config.planInclude || []).includes(o.id); }
 export async function togglePlanInclude(offerId){
@@ -579,7 +579,8 @@ export function planDepositsFor(o, open, alloc){
   const per = cents(need / n);
   const out = [];
   let remaining = need;
-  for(const d of paycheckDates(first, 40)){
+  // Only the paydays up to the deadline (the plan asks this many thousands of times).
+  for(const d of paycheckDates(first, Math.min(40, Math.max(1, Math.floor(isoDiff(first, end) / ((config.paycheck || {}).intervalDays || 14)) + 1)))){
     if(remaining <= 0 || d > end) break;
     const free = cents(paycheckAmountOn(d) - (alloc.get(d) || 0));
     const amt = cents(Math.min(remaining, free, out.length < n - 1 ? per : remaining));
@@ -608,8 +609,24 @@ export function planKey(o, p){ return o.id + '|' + p; }
 // its eligibility, the per-period limit, the paychecks left and the float limit,
 // and before its offer ends. Starts from copies of the float and paycheck use
 // that existing accounts already claim, so it can be run again in another order.
+// Whether a candidate fits on the payday t0 days from today: the per-period
+// limit, the paychecks left and the float limit on every day it's open.
+export function fitAt(c, t0, F, alloc, items, ctx){
+  const {o, r} = c, {today, span, PS, S} = ctx;
+  const open = shiftISO(today, t0);
+  // No more than perPeriod new accounts in one pay period, when a cap is set.
+  if(PS.perPeriod > 0 && items.filter(x => x.open === open).length >= PS.perPeriod) return null;
+  const biz = isBusinessOffer(o);
+  const deps = biz ? [] : planDepositsFor(o, open, alloc);
+  if(!deps) return null;
+  const extra = (r.extraDeps || []).map(x => ({payrollDate: shiftISO(open, x.day), amount: x.amt}));
+  const moved = biz && o.directDepositTotal ? [{payrollDate: open, amount: o.directDepositTotal}] : [];
+  const f = offerFloat(r, deps.concat(extra, moved), open);
+  for(let t = 0; t < f.length && t0 + t < span; t++) if(F[t0 + t] + f[t] > S.floatLimit + 0.005) return null;
+  return {open, deps, f, t0};
+}
 export function placeInOrder(order, ctx){
-  const {today, H, span, interval, PS, S} = ctx;
+  const {today, H, span, interval} = ctx;
   const F = ctx.F0.slice(), alloc = new Map(ctx.alloc0);
   const taken = [], items = [], notFit = [], notEligible = [];
   for(const c of order){
@@ -622,18 +639,7 @@ export function placeInOrder(order, ctx){
       const e = eligibility(o, p, open);
       if(e.state !== 'ok') continue;
       everEligible = true;
-      // No more than perPeriod new accounts in one pay period, when a cap is set.
-      if(PS.perPeriod > 0 && items.filter(x => x.open === open).length >= PS.perPeriod) continue;
-      const biz = isBusinessOffer(o);
-      const deps = biz ? [] : planDepositsFor(o, open, alloc);
-      if(!deps) continue;
-      const extra = (r.extraDeps || []).map(x => ({payrollDate: shiftISO(open, x.day), amount: x.amt}));
-      const moved = biz && o.directDepositTotal ? [{payrollDate: open, amount: o.directDepositTotal}] : [];
-      const f = offerFloat(r, deps.concat(extra, moved), open);
-      let fits = true;
-      for(let t = 0; t < f.length && t0 + t < span; t++) if(F[t0 + t] + f[t] > S.floatLimit + 0.005){ fits = false; break; }
-      if(!fits) continue;
-      placed = {open, deps, f, t0};
+      placed = fitAt(c, t0, F, alloc, items, ctx);
     }
     if(!placed){ (everEligible ? notFit : notEligible).push(c); continue; }
     placed.deps.forEach(x => alloc.set(x.payrollDate, (alloc.get(x.payrollDate) || 0) + x.amount));
@@ -650,17 +656,12 @@ export let planMemo = null;
 export function buildPlan(today = todayISO(), H = planSettings().horizonDays){
   const sig = today + '|' + H + '|' + JSON.stringify([config, accounts, offers]);
   if(planMemo && planMemo.sig === sig) return planMemo.plan;
-  const plan = buildPlanNow(today, H);
+  const plan = isLongTerm() ? buildLongPlan(today, LONG_TRIES, sig) : buildPlanNow(today, H);
   planMemo = {sig, plan};
   return plan;
 }
-export function buildPlanNow(today, H){
-  const S = rankSettings(), PS = planSettings();
-  const span = H + 800;   // room for the longest account to close
-  const alloc0 = new Map();
-  accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
-  const ctx = {today, H, span, PS, S, F0: floatSchedule(today, span), alloc0,
-    interval: (config.paycheck || {}).intervalDays || 14};
+// The offers the plan may place, one per offer and person.
+export function planCandidates(today){
   const people = planPeople();
   const cands = [];
   offers.filter(o => o.status === 'backlog').forEach(o => {
@@ -673,6 +674,20 @@ export function buildPlanNow(today, H){
       cands.push({o, r, p});
     });
   });
+  return cands;
+}
+// What both plans start from: the float and paychecks your accounts already take.
+export function planContext(today, H){
+  const S = rankSettings(), PS = planSettings();
+  const span = H + 800;   // room for the longest account to close
+  const alloc0 = new Map();
+  accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
+  return {today, H, span, PS, S, F0: floatSchedule(today, span), alloc0,
+    interval: (config.paycheck || {}).intervalDays || 14};
+}
+export function buildPlanNow(today, H){
+  const ctx = planContext(today, H);
+  const cands = planCandidates(today);
   // Best $/hr first. An offer that would end before its turn then gets a chance
   // to move ahead (his rule, Dec 4): it goes in the latest spot that still lets
   // every offer in the plan that has an end date open before it. Offers with no
@@ -717,6 +732,164 @@ export function buildPlanNow(today, H){
     net: items.reduce((s, x) => s + x.r.net, 0), minutes: items.reduce((s, x) => s + x.r.minutes, 0)};
 }
 
+// --------- Long-term plan (Isaiah, Dec 5) ---------
+// A second way to plan, beside "most cash now": the most total bonus over the
+// next 36 months for the whole group, sharing one float and one set of
+// paychecks. Each offer is a loop: open, meet the requirements, keep it until
+// it can close, wait what the terms say, open again. The wait is counted from
+// what the terms count it from (closing, opening or the bonus payout), so a
+// 12-months-after-closing offer fits about twice in 36 months, not three times.
+// An offer with no reopen rule on file is counted once. A reopen after the
+// offer's current end date assumes the bank brings it back; the plan says so.
+// The order is searched across the whole 36 months, not sorted once, so a
+// smaller offer can go first when that lets both it and a bigger one fit.
+// It's worked out again every time the app opens; only the next 3 months are
+// firm (his rule: "Replan every month is right").
+export const LONG_DAYS = 1096;   // 36 months
+export const FIRM_DAYS = 91;     // the next 3 months
+export const LONG_TRIES = 400;   // orders tried, so the same data always gives the same plan
+export const isLongTerm = () => planSettings().optimize === 'long';
+// When the same person may open this offer again after an opening on `open`,
+// or null when they can't (once only, or no rule on file). Never before it closes.
+export function planReopenAfter(o, r, open){
+  if(reopenRule(o) !== 'wait') return null;
+  const m = typeof o.monthsTillReopen === 'number' ? o.monthsTillReopen : 0;
+  const close = shiftISO(open, r.closeDay);
+  const paid = shiftISO(open, (o.daysToCompleteReq || 90) + (rankSettings().bonusPostDays || 0));
+  const from = o.reopenFrom === 'closed' ? close : o.reopenFrom === 'opened' ? open : paid;
+  const at = addMonthsISO(from, m);
+  return at > close ? at : shiftISO(close, 1);
+}
+// Months from one opening to the next, for the first order the search tries.
+export function loopMonths(o, r){
+  const today = '2027-01-01', next = planReopenAfter(o, r, today);
+  return next ? Math.max(1, isoDiff(today, next) / 30.44) : 36;
+}
+// Where a candidate starts: the first day it could open, whether it has to
+// pass the eligibility check from today's accounts, and how many times more
+// the terms allow it. Null when it can't be opened again in the 36 months.
+export function longStart(c, today){
+  const {o, r, p} = c;
+  const mine = accounts.filter(a => a && a.person === p && (a.offerId === o.id || bankMatch(a.institution, o.institution)));
+  const limit = typeof o.reopenLimit === 'number' ? o.reopenLimit - mine.length : Infinity;
+  if(limit <= 0) return null;
+  const e = eligibility(o, p, today);
+  if(e.state === 'never' || e.state === 'check') return null;
+  if(e.state === 'has'){
+    // Open or planned now: again once it closes and the wait has passed.
+    const live = mine.find(a => a.status === 'open' || a.status === 'planned');
+    const d = live.dates || {}, opened = d.opened || d.plannedOpen;
+    if(!opened) return null;
+    const next = planReopenAfter(o, {closeDay: d.closed ? isoDiff(opened, d.closed) : rankOffer(live).closeDay}, opened);
+    return next ? {start: next < today ? today : next, check: false, limit} : null;
+  }
+  return {start: today, check: e.state === 'wait', limit};
+}
+// Places the order from position `from` on, starting from the state another
+// run saved there (`base`), so a swap late in the order doesn't redo the start.
+// With `keep`, saves the state before each position for the next runs.
+export function placeLong(order, ctx, from = 0, base = null, keep = false){
+  const {today, H, span, interval} = ctx;
+  const cp = base && from > 0 ? base.saved[from] : null;
+  const F = cp ? cp.F.slice() : ctx.F0.slice(), alloc = new Map(cp ? cp.alloc : ctx.alloc0);
+  const items = cp ? base.items.slice(0, cp.items) : [], notFit = cp ? base.notFit.slice(0, cp.notFit) : [];
+  const notEligible = cp ? base.notEligible.slice(0, cp.notEligible) : [];
+  const saved = keep ? (cp ? base.saved.slice(0, from) : []) : null;
+  const end = shiftISO(today, H);
+  for(let i = cp ? from : 0; i < order.length; i++){
+    const c = order[i];
+    if(keep) saved[i] = {F: F.slice(), alloc: new Map(alloc), items: items.length, notFit: notFit.length, notEligible: notEligible.length};
+    let start = c.start.start, k = 0, first = true;
+    while(start && start <= end && k < c.start.limit){
+      let placed = null;
+      for(let t0 = Math.ceil(Math.max(0, isoDiff(today, start)) / interval) * interval; t0 <= H && !placed; t0 += interval){
+        const open = shiftISO(today, t0);
+        if(first && c.o.expires && open > c.o.expires) break;   // the first one must open before the offer ends
+        if(first && c.start.check && eligibility(c.o, c.p, open).state !== 'ok') continue;
+        placed = fitAt(c, t0, F, alloc, items, ctx);
+      }
+      if(!placed) break;
+      placed.deps.forEach(x => alloc.set(x.payrollDate, (alloc.get(x.payrollDate) || 0) + x.amount));
+      for(let t = 0; t < placed.f.length && placed.t0 + t < span; t++) F[placed.t0 + t] += placed.f[t];
+      k++;
+      items.push({key: planKey(c.o, c.p) + (k > 1 ? '|' + k : ''), offer: c.o, person: c.p, r: c.r, open: placed.open, deps: placed.deps,
+        peak: placed.f.reduce((m, v) => Math.max(m, v), 0), cycle: k,
+        comesBack: !!(c.o.expires && placed.open > c.o.expires), firm: isoDiff(today, placed.open) < FIRM_DAYS});
+      first = false;
+      start = planReopenAfter(c.o, c.r, placed.open);
+    }
+    if(!k) (first && c.start.check ? notEligible : notFit).push(c);
+  }
+  return {items, notFit, notEligible, F, saved, net: items.reduce((s, x) => s + x.r.net, 0)};
+}
+// Tries orders and keeps the one with the most total after-tax bonus (fewer
+// hours breaks a tie): by bonus per month of the loop, by $/hr, by bonus, then
+// swapping neighbours and moving each to the front while that adds dollars.
+// The order found last time is kept in this browser with a fingerprint of the
+// data, so opening the app again doesn't search again until something changes.
+export const LONG_CACHE_KEY = 'bb_long_order';
+export function fingerprint(str){
+  let h = 0x811c9dc5;
+  for(let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36) + ':' + str.length;
+}
+export function buildLongPlan(today, tries = LONG_TRIES, sig = null){
+  const H = LONG_DAYS, ctx = planContext(today, H);
+  const cands = [], noRule = [], cannot = [];
+  planCandidates(today).forEach(c => {
+    const st = longStart(c, today);
+    if(!reopenRule(c.o)) noRule.push(c);
+    if(!st){ cannot.push(c); return; }
+    cands.push({...c, start: st, perMonth: c.r.net / loopMonths(c.o, c.r)});
+  });
+  const score = res => res.net - res.items.reduce((s, x) => s + x.r.minutes, 0) / 1e6;
+  let n = 0;
+  // A try re-places only from the first position it changed; the best order's
+  // saved states are kept for that.
+  const run = (order, from = 0, base = null) => { n++; const res = placeLong(order, ctx, from, base); res.order = order; res.score = score(res); return res; };
+  const keepBest = res => res.saved ? res : Object.assign(placeLong(res.order, ctx, 0, null, true), {order: res.order, score: res.score});
+  const sorts = [(x, y) => y.perMonth - x.perMonth, (x, y) => y.r.perHour - x.r.perHour, (x, y) => y.r.net - x.r.net];
+  const firsts = sorts.map(f => run(cands.slice().sort(f)));
+  const byHour = firsts[1];
+  let best = keepBest(firsts.reduce((a, b) => b.score > a.score + 0.005 ? b : a));
+  const fp = sig ? fingerprint(sig) : null;
+  let cached = null;
+  try { cached = fp && JSON.parse(localStorage.getItem(LONG_CACHE_KEY) || 'null'); } catch(_){ cached = null; }
+  let better = true, fromCache = false;
+  if(cached && cached.fp === fp && Array.isArray(cached.order)){
+    const byKey = new Map(cands.map(c => [planKey(c.o, c.p), c]));
+    const order = cached.order.map(k => byKey.get(k)).filter(Boolean);
+    if(order.length === cands.length){
+      const res = run(order);
+      if(res.score >= best.score - 0.005){ best = res; better = false; fromCache = true; }
+    }
+  }
+  while(better && n < tries){
+    better = false;
+    for(let i = 1; i < best.order.length && n < tries; i++){
+      const o2 = best.order.slice(); [o2[i - 1], o2[i]] = [o2[i], o2[i - 1]];
+      const res = run(o2, i - 1, best);
+      if(res.score > best.score + 0.005){ best = keepBest(res); better = true; }
+    }
+    for(let i = 1; i < best.order.length && n < tries; i++){
+      const o2 = best.order.slice(); o2.unshift(o2.splice(i, 1)[0]);
+      const res = run(o2);
+      if(res.score > best.score + 0.005){ best = keepBest(res); better = true; }
+    }
+  }
+  if(fp && !fromCache) try { localStorage.setItem(LONG_CACHE_KEY, JSON.stringify({fp, order: best.order.map(c => planKey(c.o, c.p))})); } catch(_){}
+  const {items, notFit, notEligible, F} = best;
+  items.sort((x, y) => x.open.localeCompare(y.open) || y.r.perHour - x.r.perHour);
+  let peak = 0, peakDay = 0;
+  for(let t = 0; t <= H; t++) if(F[t] > peak){ peak = F[t]; peakDay = t; }
+  const inPlan = new Set(items.map(x => planKey(x.offer, x.person)));
+  return {items, notFit, notEligible: notEligible.concat(cannot), peak, peakOn: shiftISO(today, peakDay), horizon: H, long: true,
+    net: items.reduce((s, x) => s + x.r.net, 0), minutes: items.reduce((s, x) => s + x.r.minutes, 0),
+    byHourNet: byHour.net, tries: n,
+    noRule: noRule.filter(c => inPlan.has(planKey(c.o, c.p))).map(c => ({offer: c.o, person: c.p})),
+    reopens: items.filter(x => x.cycle > 1).length, comesBack: items.filter(x => x.comesBack)};
+}
+
 // The dates the plan covers (his ask, Dec 4): a few presets or any from/to,
 // kept in this browser. A preset moves with the calendar; the default is today
 // through the plan's months ahead (Settings).
@@ -730,7 +903,7 @@ export function planRange(today = todayISO()){
   if(p.kind === 'months' && p.n > 0) return {from: today, to: shiftISO(today, Math.round(p.n * 30.4)), kind: 'm' + p.n};
   if(p.kind === 'year' && (p.y === 0 || p.y === 1)) return {from: (y + p.y) + '-01-01', to: (y + p.y) + '-12-31', kind: 'y' + p.y};
   if(p.kind === 'custom' && isDate(p.from) && isDate(p.to) && p.from <= p.to) return {from: p.from, to: p.to, kind: 'custom'};
-  return {from: today, to: shiftISO(today, planSettings().horizonDays), kind: ''};
+  return {from: today, to: shiftISO(today, isLongTerm() ? LONG_DAYS : planSettings().horizonDays), kind: ''};
 }
 // What the accounts opened in those dates pay before tax, whether or not the
 // bonus has posted yet: ones already opened, planned ones and the plan's
@@ -770,12 +943,23 @@ export function planTotalsHTML(W){
   return `<p class="plan-total"><span class="plan-total-amt">${dollars(W.total)}</span> before tax from accounts opened ${esc(planRangeLabel(W.R))}, paid or not</p>` +
     (rows.length ? `<div class="plan-rows">${rows.map(([k, v]) => `<div class="plan-row"><span>${k}</span><span>${esc(v)}</span></div>`).join('')}</div>` : '');
 }
+// What the long-term plan comes to over its 36 months, next to the same
+// offers opened in $/hr order, and what it leans on.
+export function longSummaryHTML(P){
+  const back = P.comesBack.reduce((s, x) => s + x.r.net, 0);
+  const lines = [`Over 36 months: ${dollars(P.net)} after tax from ${P.items.length} openings, ${P.reopens} of them reopens, in about ${Math.round(P.minutes / 60)} hours. Opening the same offers in $/hr order would make ${dollars(P.byHourNet)}.`];
+  if(P.comesBack.length) lines.push(`${P.comesBack.length} reopens (${dollars(back)}) open after the offer's current end date, so they count on the bank bringing it back.`);
+  if(P.noRule.length) lines.push(`${P.noRule.length} have no reopen rule on file and count once.`);
+  lines.push('Only the next 3 months are firm; the rest is worked out again each time you open the app.');
+  return lines.map(t => `<p class="plan-text">${esc(t)}</p>`).join('');
+}
 // The plan's summary on the Offers tab; the list itself opens in a dialog so
 // accepting or skipping never moves anything on the page.
 export function planSummaryHTML(){
   const W = planWindow(), P = W.P;
   const S = rankSettings();
-  let html = `<div class="plan-card"><div class="card-header">Opening plan</div>${planTotalsHTML(W)}`;
+  let html = `<div class="plan-card"><div class="card-header">Opening plan${P && P.long ? ': most over 36 months' : ''}</div>${planTotalsHTML(W)}`;
+  if(P && P.long) html += longSummaryHTML(P);
   if(!P) html += `<p class="plan-text">These dates are past, so there's nothing new to plan.</p>`;
   else if(!W.suggested.length) html += `<p class="plan-text">No new account fits your paychecks and float in these dates.</p>`;
   else {

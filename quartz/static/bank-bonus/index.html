@@ -284,6 +284,29 @@
     .quote-pop { max-width: min(360px, 90vw); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--surface); color: var(--text); box-shadow: 0 6px 24px rgba(0,0,0,.18); font-size: 14px; }
     .quote-pop p { margin: 0 0 6px; }
     .quote-src { font-size: 12px; color: var(--muted); margin: 0 !important; }
+    /* Opening Checklist and Future Reminders (Isaiah, Dec 5). */
+    .oc-title { font-size: 22px; font-weight: 700; margin: 0 0 2px; }
+    .oc-sub { color: var(--muted); margin: 0 0 12px !important; }
+    .oc-wait { background: var(--warn-soft); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 14px; }
+    .oc-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
+    .oc-dd { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; margin: 10px 0; }
+    .oc-dd legend { font-weight: 600; padding: 0 4px; }
+    .oc-dd label { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+    .oc-warn { display: none; font-size: 13px; color: var(--warn); margin: 6px 0 0 !important; }
+    .oc-dd:has(#oc_dd_manual:checked) .oc-warn { display: block; }
+    .oc a.btn { margin: 4px 0 8px; }
+    .oc-outcome { margin-top: 14px; }
+    .oc-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .oc-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+    .oc-item { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .oc-item:last-child { border-bottom: 0; }
+    .modal-card:has(.oc-item input:not(:checked)) .oc-save { background: #d9730d; color: #fff; }
+    .fr-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .fr-text { display: flex; flex-direction: column; font-size: 14px; }
+    .fr-min, .step-min { font-size: 12px; color: var(--muted); }
+    .fr-row input[type=date] { flex: 0 0 auto; width: 160px; }
+    .steps-head { display: flex; align-items: center; justify-content: space-between; }
+    .applied-btns { display: flex; gap: 8px; }
     .edit-banner { background: var(--warn-soft); color: var(--text); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13.5px; }
     .edit-btns { align-items: center; }
     .edit-gap { flex: 1; }

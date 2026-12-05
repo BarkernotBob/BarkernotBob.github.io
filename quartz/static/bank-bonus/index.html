@@ -248,6 +248,14 @@
     .empty { text-align: center; color: var(--muted); padding: 48px 20px; }
     .empty .empty-cta { margin-top: 18px; }
     .action-bar { margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap; }
+    a.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 16px; border-radius: var(--radius-sm); font-size: 14px; font-weight: 600; text-decoration: none; }
+    a.btn.sec { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    a.btn.sec:hover { background: var(--surface-3); border-color: var(--border-strong); }
+    .offers-sec { font-size: 13px; font-weight: 600; color: var(--muted); margin: 22px 2px 10px; }
+    .offer-ignored { opacity: .8; }
+    .edit-banner { background: var(--warn-soft); color: var(--text); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13.5px; }
+    .edit-btns { align-items: center; }
+    .edit-gap { flex: 1; }
 
     /* ---- Tables ---- */
     .table-wrap { overflow-x: auto; }
@@ -343,7 +351,11 @@
       .row-item { min-width: 0; width: 100%; }
       /* Full-width, comfortably spaced action buttons — never squished or overlapping. */
       .action-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-      .action-bar > button { width: 100%; }
+      .action-bar > button, .action-bar > a.btn { width: 100%; }
+      .offer-actions { grid-template-columns: repeat(3, 1fr); }
+      .offer-actions > button:first-child:nth-last-child(odd of button) { grid-column: auto; }
+      .edit-btns { flex-direction: row; flex-wrap: wrap; }
+      .edit-btns .edit-gap { display: none; }
       /* An odd count: the first button takes the whole first row. */
       .action-bar > button:first-child:nth-last-child(odd of button) { grid-column: 1 / -1; }
       .filter-bar .search-input { min-width: 120px; }

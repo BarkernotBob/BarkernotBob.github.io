@@ -121,4 +121,11 @@ async function goTab(page, tab) {
   await page.locator(`#section-${tab}.active`).waitFor({ state: 'visible' })
 }
 
-module.exports = { bootApp, bootSynced, goTab, fixture, localSeed, APP_URL, VIEWPORTS, FIXTURES }
+// Each offer shows one card per person (Isaiah, Dec 5). With a person, the
+// card for that person; without, every card for the offer.
+function offerCard(page, institution, person) {
+  const c = page.locator('#section-offers .offer-card', { hasText: institution })
+  return person ? c.filter({ has: page.locator('.person-chip', { hasText: person }) }) : c
+}
+
+module.exports = { bootApp, bootSynced, goTab, offerCard, fixture, localSeed, APP_URL, VIEWPORTS, FIXTURES }

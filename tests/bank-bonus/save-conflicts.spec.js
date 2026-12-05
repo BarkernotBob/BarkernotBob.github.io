@@ -16,9 +16,11 @@ const remoteOffers = (mock) => JSON.parse(mock.readFile(OFFERS))
 const strict = { strictContentsSha: true }
 const prepare = (mock) => mock.injectRemote({ [OFFERS]: JSON.stringify(flagged(), null, 2) })
 
+// Confirm in an offer's edit dialog clears its flag: a one-file save.
 async function markVerified(page, institution) {
-  const card = page.locator('#section-offers .card', { hasText: institution })
-  await card.getByRole('button', { name: 'Mark verified' }).click()
+  const card = page.locator('#section-offers .offer-card', { hasText: institution }).first()
+  await card.locator('.card-title').click()
+  await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Confirm' }).click()
   return card
 }
 
@@ -49,7 +51,7 @@ test('a change made elsewhere to another record is kept, not overwritten', async
   const remote = remoteOffers(mock)
   expect(remote[1].notes).toBe('Edited on another device')
   expect(remote[1].needsVerification).toBe(true)
-  await expect(page.locator('#section-offers .card', { hasText: b.institution })).toContainText(
+  await expect(page.locator('#section-offers .offer-card', { hasText: b.institution }).first()).toContainText(
     'Edited on another device'
   )
   // The browser logs the expected 409 itself; nothing else may reach the console.
@@ -74,7 +76,7 @@ test('when both sides changed the same record, the other change wins and the use
   expect(remote[0].needsVerification).toBe(true)
   // The screen shows what is saved: the flag is back.
   await expect(
-    page.locator('#section-offers .card', { hasText: a.institution }).locator('.pill-verify')
+    page.locator('#section-offers .offer-card', { hasText: a.institution }).first().locator('.pill-verify')
   ).toBeVisible()
 })
 
@@ -87,7 +89,7 @@ test('a failed save is reported and the screen goes back to the saved data', asy
   await expect(page.locator('.toast')).toContainText("Couldn't save")
   expect(remoteOffers(mock)[0].needsVerification).toBe(true)
   await expect(
-    page.locator('#section-offers .card', { hasText: a.institution }).locator('.pill-verify')
+    page.locator('#section-offers .offer-card', { hasText: a.institution }).first().locator('.pill-verify')
   ).toBeVisible()
 })
 

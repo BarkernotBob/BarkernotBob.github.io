@@ -10,15 +10,16 @@ test('a hovered or pressed tab keeps a clear background', async ({ page }) => {
   expect(await tab.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
 })
 
-test('on a phone, offer buttons sit two to a row', async ({ page }) => {
+test('on a phone, Open, Ignore and Terms share one row without overlapping', async ({ page }) => {
   await bootApp(page)
   await goTab(page, 'offers')
-  const card = page.locator('#section-offers .card', { hasText: 'Testbank & Trust' })
+  const card = page.locator('#section-offers .offer-card', { hasText: 'Testbank & Trust' }).first()
   const box = async (name) => card.getByRole('button', { name, exact: true }).boundingBox()
-  const [planned, open, edit, del] = await Promise.all(['Move to Planned', 'Open now', 'Edit', 'Delete'].map(box))
-  expect(Math.round(planned.y)).toBe(Math.round(open.y))
-  expect(Math.round(edit.y)).toBe(Math.round(del.y))
-  expect(edit.y).toBeGreaterThan(planned.y)
+  const [open, ignore, terms] = await Promise.all(['Open', 'Ignore', 'Terms'].map(box))
+  expect(Math.round(open.y)).toBe(Math.round(ignore.y))
+  expect(Math.round(ignore.y)).toBe(Math.round(terms.y))
+  expect(open.x + open.width).toBeLessThanOrEqual(ignore.x)
+  expect(ignore.x + ignore.width).toBeLessThanOrEqual(terms.x)
 })
 
 test('on a phone, an odd button out takes the whole first row', async ({ page }) => {

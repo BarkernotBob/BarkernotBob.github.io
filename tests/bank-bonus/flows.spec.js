@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootApp, goTab } = require('./support/boot')
+const { bootApp, goTab, offerCard } = require('./support/boot')
 
 // GAP-W2 class 2: a smoke test per main flow. Each one asserts the change
 // actually landed in the browser store, not just that a screen redrew — a
@@ -74,19 +74,14 @@ test('Offers: promoting an offer creates a tracked account for the chosen person
   await goTab(page, 'offers')
   const before = (await accountsInStore(page)).length
 
-  // Offers are ranked now, so pick the card by name rather than position.
-  await page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
-    .getByRole('button', { name: 'Move to Planned' }).click()
-  // It asks who is opening it before creating anything.
-  const dialog = page.locator('.modal-ov')
-  await expect(dialog).toContainText('Fixture Federal Credit Union')
-  await dialog.getByRole('button', { name: 'Sam', exact: true }).click()
+  // Each person has a card; Open on Sam's opens it for Sam.
+  await offerCard(page, 'Fixture Federal Credit Union', 'Sam').getByRole('button', { name: 'Open', exact: true }).click()
 
   await expect.poll(async () => (await accountsInStore(page)).length).toBe(before + 1)
   const created = (await accountsInStore(page)).at(-1)
   expect(created.institution).toBe('Fixture Federal Credit Union')
   expect(created.person).toBe('Sam')
-  expect(created.status).toBe('planned')
+  expect(created.status).toBe('open')
   // Carries the offer's terms across, and remembers where it came from.
   expect(created.bonus).toBe(300)
   expect(created.directDepositTotal).toBe(1000)
@@ -94,17 +89,14 @@ test('Offers: promoting an offer creates a tracked account for the chosen person
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('Offers: an offer can be deleted', async ({ page }) => {
+test('Offers: an offer can be deleted from its edit dialog, and stays on file as deleted', async ({ page }) => {
   await bootApp(page)
   await goTab(page, 'offers')
-  const before = (await offersInStore(page)).length
-  page.once('dialog', (d) => d.accept()) // in case deletion confirms
-  await page.getByRole('button', { name: 'Delete' }).first().click()
-  const dialog = page.locator('.modal-ov')
-  if (await dialog.isVisible().catch(() => false)) {
-    await dialog.getByRole('button', { name: /delete|yes|remove|confirm/i }).first().click()
-  }
-  await expect.poll(async () => (await offersInStore(page)).length).toBe(before - 1)
+  await offerCard(page, 'Testbank & Trust').first().locator('.card-title').click()
+  await page.locator('.modal-ov').getByRole('button', { name: 'Delete' }).click()
+  await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Delete' }).click()
+  await expect.poll(async () => (await offersInStore(page)).find((o) => o.id === 'seed_test_02').status).toBe('deleted')
+  await expect(offerCard(page, 'Testbank & Trust')).toHaveCount(0)
 })
 
 test('Active: a new account can be added by hand', async ({ page }) => {
@@ -204,23 +196,24 @@ test('Settings still says data is local until GitHub is connected', async ({ pag
   expect(await configInStore(page)).toBeTruthy()
 })
 
-test('Offers: an offer from the old sheet shows "Verify terms" until marked verified', async ({ page }, testInfo) => {
+test('Offers: an offer from the old sheet shows "Verify terms" until its terms are confirmed', async ({ page }, testInfo) => {
   const offers = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'fixtures', 'db', 'offers.json'), 'utf8'))
   offers[0].needsVerification = true
   offers[0].notes = 'From the old sheet: verify current terms before opening.'
   const { errors } = await bootApp(page, { seed: { 'bb_local_db/offers.json': JSON.stringify(offers) } })
   await goTab(page, 'offers')
-  const card = page.locator('#section-offers .card', { hasText: offers[0].institution })
+  const card = offerCard(page, offers[0].institution, 'Me')
   await expect(card.locator('.pill-verify')).toHaveText('Verify terms')
   await expect(card).toContainText('verify current terms')
-  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(1)
+  // One card per person, each flagged.
+  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(2)
   await testInfo.attach('offers-verify-mobile.png', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   await card.screenshot({ path: require('path').join(__dirname, 'screenshots', 'offers-verify-card.png') })
-  await card.getByRole('button', { name: 'Mark verified' }).click()
+  // Confirm in the edit dialog is the review: the flag goes.
+  await card.locator('.card-title').click()
+  await page.locator('.modal-ov').getByRole('button', { name: 'Confirm' }).click()
   await expect.poll(async () => (await offersInStore(page))[0].needsVerification).toBeUndefined()
-  // Updated in place (no reflow): pill hidden, button disabled; gone after a reload.
-  await expect(card.locator('.pill-verify')).toBeHidden()
-  await expect(card.getByRole('button', { name: 'Verified' })).toBeDisabled()
+  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(0)
   await expect(card).toContainText('verify current terms')
   await page.reload()
   await goTab(page, 'offers')

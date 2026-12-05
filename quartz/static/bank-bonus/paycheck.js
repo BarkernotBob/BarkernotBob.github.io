@@ -5,7 +5,7 @@ import { $, money, shiftISO, todayISO } from './ui.js';
 import { isoDiff } from './rules.js';
 import { pct } from './hood.js';
 import { clearDaysFor } from './steps.js';
-import { calDay } from './calendar.js';
+import { CAL_KINDS, CAL_SHORT, calDay } from './calendar.js';
 
 // Generate `count` paycheck dates on/after fromISO, from the config schedule.
 export function paycheckDates(fromISO, count){
@@ -128,7 +128,7 @@ export function planDeposits(focus, today = todayISO()){
 // Build one month's 7-column grid. Always renders 6 week-rows (42 day cells) so
 // the calendar is the SAME height every month — switching months never shifts
 // anything below it. Payroll days are colored and tappable for a breakdown.
-export function calMonthGrid(ym, allocByDate, today){
+export function calMonthGrid(ym, allocByDate, today, evByDate = {}){
   const [y, m] = ym.split('-').map(Number);
   const startDow = new Date(Date.UTC(y, m-1, 1)).getUTCDay();
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -151,6 +151,12 @@ export function calMonthGrid(ym, allocByDate, today){
       const pct = cap > 0 ? Math.min(100, Math.round(alloc / cap * 100)) : 100;
       const fill = st === 'over' ? 'var(--danger)' : st === 'full' ? 'var(--open)' : 'var(--warn)';
       inner += `<div class="cal-amt">${money(alloc)}</div><div class="cal-bar"><i style="width:${pct}%;background:${fill}"></i></div><span class="cal-dot"></span>`;
+    }
+    const evs = evByDate[iso] || [];
+    if(evs.length){
+      const n = {};
+      evs.forEach(e => { n[e.kind] = (n[e.kind] || 0) + 1; });
+      inner += `<div class="cal-evs">${['open', 'req', 'bonus', 'close'].filter(k => n[k]).map(k => `<span class="cal-ev cal-ev-${k}" title="${esc(CAL_KINDS[k])}">${esc(CAL_SHORT[k])}${n[k] > 1 ? ' ' + n[k] : ''}</span>`).join('')}</div>`;
     }
     cells += `<div class="${cls}" data-action="calDay" data-a1="${esc(iso)}">${inner}</div>`;
   }

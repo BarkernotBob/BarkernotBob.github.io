@@ -21,9 +21,9 @@ test('Today summarises the fixtures: 3 open, 1 planned, 1 closed', async ({ page
   await expect(today).toContainText('5 accounts')
   const text = await today.innerText()
   // Rendered as a label above its number, so assert on the pairing.
-  expect(text).toMatch(/OPEN\s*\n?\s*3/)
-  expect(text).toMatch(/PLANNED\s*\n?\s*1/)
-  expect(text).toMatch(/CLOSED\s*\n?\s*1/)
+  expect(text).toMatch(/Open\s*\n?\s*3/)
+  expect(text).toMatch(/Planned\s*\n?\s*1/)
+  expect(text).toMatch(/Closed\s*\n?\s*1/)
 })
 
 test('Active: the Closed filter swaps which accounts are listed', async ({ page }) => {

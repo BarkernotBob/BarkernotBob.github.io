@@ -180,7 +180,7 @@ test("offers nobody can reopen go last, and a business doesn't count for persona
   await expect(cards.nth(2)).toContainText('Half Bank')
   await expect(cards.nth(2).locator('.rank-group')).toHaveText('Already have one')
   await expect(cards.nth(3)).toContainText('Gone Bank')
-  await expect(cards.nth(3).locator('.rank-group')).toHaveText('✕ Had one, no reopen date')
+  await expect(cards.nth(3).locator('.rank-group')).toHaveText('Had one, no reopen date')
   await expect(cards.nth(3).locator('.elig')).toContainText('? Me: had one, check terms')
   // Neither is in the opening plan.
   await expect(page.locator('#section-offers .plan-card')).not.toContainText('Gone Bank')

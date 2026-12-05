@@ -6,7 +6,9 @@ const { bootApp, goTab } = require('./support/boot')
 
 test('five tabs and a gear: Planned sits under Accounts, Settings is the gear', async ({ page }) => {
   const { errors } = await bootApp(page)
-  await expect(page.locator('nav .nav-btn')).toHaveText(['Today', 'Accounts', 'Offers', 'Calendar', 'Reports'])
+  // The Today tab carries a count badge after its name.
+  const names = await page.locator('nav .nav-btn').evaluateAll((bs) => bs.map((b) => b.firstChild.textContent.trim()))
+  expect(names).toEqual(['Today', 'Accounts', 'Offers', 'Calendar', 'Reports'])
 
   await page.click('.nav-btn[data-tab="active"]')
   const chips = page.locator('#section-active .chips').first().locator('.chip')

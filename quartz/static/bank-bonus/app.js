@@ -235,6 +235,9 @@ document.addEventListener('keydown', e => {
 
 function modal(innerHtml){
   return new Promise(resolve => {
+    // A dialog chained straight after another: the closed one is still in the
+    // page for a macrotask (see close below). Its caller has already read it.
+    document.querySelectorAll('.modal-ov[data-closing]').forEach(x => x.remove());
     const o = el('div', {class:'modal-ov'});
     // Every dialog gets a close button that stays in view while its content
     // scrolls: a tall one (the opening plan) leaves little backdrop to tap.
@@ -2066,7 +2069,7 @@ function render_today(){
           <div class="stat"><div class="stat-label">Closed</div><div class="stat-value">${c}</div></div>
         </div>
         <div class="action-bar" style="margin:0">
-          <button data-action="show" data-a1="active">View Active</button>
+          <button data-action="show" data-a1="active">View accounts</button>
           <button class="sec" data-action="show" data-a1="reports">Reports</button>
           <button class="sec" data-action="show" data-a1="calendar">Calendar</button>
         </div>

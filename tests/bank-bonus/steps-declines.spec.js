@@ -27,7 +27,7 @@ const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('bb
 
 test('Today lists the steps due, and Done records them', async ({ page }) => {
   const { errors } = await boot(page)
-  const card = page.locator('#section-today .card', { hasText: '✅ Steps' })
+  const card = page.locator('#section-today .card').filter({ has: page.locator('.card-header', { hasText: /^Steps$/ }) })
   await expect(card.locator('.list-item:not(.step-soon)')).toHaveCount(3)
   await expect(card).toContainText('Set up direct deposit with payroll')
   await expect(card).toContainText('Link your main bank account')

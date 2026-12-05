@@ -26,7 +26,7 @@ async function suggest(page, institution) {
   const tab = (await store(page, 'accounts.json')).find((x) => x.institution === institution).status
   await goTab(page, tab === 'open' ? 'active' : 'planned')
   await page.locator(`#section-${tab === 'open' ? 'active' : 'planned'} .card`, { hasText: institution }).locator('.card-title').click()
-  await page.getByRole('button', { name: '⚡ Auto-suggest' }).click()
+  await page.getByRole('button', { name: 'Auto-suggest' }).click()
 }
 const totalsByDay = (accounts) => {
   const t = {}

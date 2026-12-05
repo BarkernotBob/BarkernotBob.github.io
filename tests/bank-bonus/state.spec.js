@@ -36,7 +36,7 @@ test('an offer only for another state goes last and out of the plan', async ({ p
   const cards = page.locator('#section-offers .card')
   await expect(cards.nth(0)).toContainText('Fixture Federal Credit Union')
   const tb = page.locator('#section-offers .card', { hasText: 'Testbank & Trust' })
-  await expect(tb.locator('.rank-group')).toHaveText('⌂ Not in your state')
+  await expect(tb.locator('.rank-group')).toHaveText('Not in your state')
   await expect(tb).toContainText('OH only')
   await expect(page.locator('#section-offers .plan-card')).not.toContainText('Testbank')
   expect(errors).toEqual([])

@@ -70,7 +70,7 @@ test('a closed account with terms but no saved reopen date shows on Today when d
   const a = accounts.find((x) => x.id === 'a_closed_1')
   a.dates.reopenAfter = null // as imported: terms say 12 months from the 2025-10-02 payout
   await bootAt(page, '2026-11-25', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  const card = page.locator('#section-today .card', { hasText: 'Eligible to Reopen' })
+  const card = page.locator('#section-today .card', { hasText: 'Eligible to reopen' })
   await expect(card.locator('.list-item', { hasText: 'Closed Cooperative' })).toContainText('since 10/02/26')
 })
 
@@ -159,7 +159,7 @@ test('Offers show who is eligible, and the promote dialog says so', async ({ pag
   await goTab(page, 'offers')
   const elig = (name) => page.locator('#section-offers .card', { hasText: name }).locator('.elig')
   await expect(elig('Fixture Federal Credit Union')).toHaveText('✓ Me: eligible✓ Sam: eligible')
-  await expect(elig('Closed Cooperative')).toContainText('⏳ Sam: from 11/01/26')
+  await expect(elig('Closed Cooperative')).toContainText('◷ Sam: from 11/01/26')
   await expect(elig('Closed Cooperative')).toContainText('✓ Me: eligible')
   await expect(elig('Paid Out Bank')).toContainText('• Me: has one open')
   await expect(elig('Second Savings Bank')).toContainText('• Sam: has one open')

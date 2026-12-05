@@ -73,8 +73,8 @@ export async function calDay(iso){
     body += '<div class="reminder-list cal-day-evs" style="margin:0 0 14px">';
     evs.forEach(e => {
       body += `<div class="reminder-item" data-mval="${e.id ? 'goto_' + esc(e.id) : 'plan'}">
-        <div style="display:flex;align-items:center;gap:8px;min-width:0"><span class="cal-ev cal-ev-${e.kind}">${esc(CAL_KINDS[e.kind])}</span> ${personChip(e.person)} <strong>${esc(e.inst)}</strong>${e.suggested ? ' <span class="pill pill-planned">suggested</span>' : ''}</div>
-        <span style="color:var(--faint);font-size:18px">›</span>
+        <div class="cal-row-main"><span class="cal-ev cal-ev-${e.kind}">${esc(CAL_KINDS[e.kind])}</span> ${personChip(e.person)} <strong>${esc(e.inst)}</strong>${e.suggested ? ' <span class="pill pill-planned">suggested</span>' : ''}</div>
+        <span class="cal-row-chev">›</span>
       </div>`;
     });
     body += '</div>';
@@ -85,10 +85,10 @@ export async function calDay(iso){
     body += '<div class="reminder-list" style="margin:0 0 14px">';
     items.sort((a,b) => b.amount - a.amount).forEach(x => {
       body += `<div class="reminder-item" data-mval="${x.id ? 'goto_' + esc(x.id) : 'plan'}">
-        <div style="display:flex;align-items:center;gap:8px">${personChip(x.person)} <strong>${esc(x.inst)}</strong>${x.suggested ? ' <span class="pill pill-planned">suggested</span>' : ''}</div>
-        <div style="display:flex;align-items:center;gap:8px">
+        <div class="cal-row-main">${personChip(x.person)} <strong>${esc(x.inst)}</strong>${x.suggested ? ' <span class="pill pill-planned">suggested</span>' : ''}</div>
+        <div class="cal-row-end">
           <span class="value money">${money(x.amount)}</span>
-          <span style="color:var(--faint);font-size:18px">›</span>
+          <span class="cal-row-chev">›</span>
         </div>
       </div>`;
     });

@@ -176,6 +176,31 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// Background scroll lock while any dialog or popover is open. overflow:hidden
+// alone doesn't hold on iPhone (the Home Screen app keeps scrolling the page),
+// so the body is pinned in place at its scroll position and put back on close.
+let scrollLocks = 0, lockedY = 0;
+export function lockScroll(){
+  if(scrollLocks++ > 0) return;
+  lockedY = window.scrollY;
+  const b = document.body.style;
+  b.position = 'fixed'; b.top = `-${lockedY}px`; b.left = '0'; b.right = '0'; b.width = '100%'; b.overflow = 'hidden';
+  document.documentElement.classList.add('scroll-locked');
+}
+export function unlockScroll(){
+  if(scrollLocks === 0 || --scrollLocks > 0) return;
+  const b = document.body.style;
+  b.position = ''; b.top = ''; b.left = ''; b.right = ''; b.width = ''; b.overflow = '';
+  document.documentElement.classList.remove('scroll-locked');
+  window.scrollTo(0, lockedY);
+}
+// Native popovers (the "i" quote bubbles) lock too while open.
+document.addEventListener('toggle', e => {
+  if(!(e.target instanceof HTMLElement) || !e.target.hasAttribute('popover')) return;
+  if(e.newState === 'open'){ e.target._locked = true; lockScroll(); }
+  else if(e.target._locked){ e.target._locked = false; unlockScroll(); }
+}, true);
+
 export function modal(innerHtml){
   return new Promise(resolve => {
     // A dialog chained straight after another: the closed one is still in the
@@ -200,12 +225,14 @@ export function modal(innerHtml){
       // and the Esc handler must not find this closed overlay and treat a
       // chained modal's Escape as already handled.
       o.setAttribute('data-closing', '');
+      unlockScroll();
       resolve(val);
       setTimeout(() => o.remove(), 0);
     };
     o._esc = () => close(null);   // let the global Esc handler cancel this modal
     o.addEventListener('click', e => { if(e.target===o) close(null); });
     document.body.appendChild(o);
+    lockScroll();
     const focusEl = o.querySelector('[autofocus]') || o.querySelector('input, select, textarea');
     // Only if focus hasn't already moved into the dialog: a late focus() would
     // pull a fast typist (or a test) back to the first field mid-entry.

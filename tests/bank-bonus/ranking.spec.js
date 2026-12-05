@@ -130,30 +130,39 @@ test('editing an offer saves its terms and fee and re-ranks it', async ({ page }
   await fcuCard.locator('.card-title').click()
   const dlg = page.locator('.modal-card')
   await expect(dlg).toContainText('Edit Fixture Federal Credit Union')
-  // $15 a month, 1 free month, avoidable by 10 purchases a month: paying wins at $195/hr.
+  // $15 a month, 1 free month, waived by an average $5,000 or 10 purchases a month.
   await dlg.locator('#eo_fee').fill('15')
+  await dlg.getByRole('button', { name: 'Add another way' }).click()
+  await dlg.locator('#eo_wv_amt_0').fill('5000')
+  await dlg.locator('#eo_wv_kind_0').selectOption('average')
+  await dlg.getByRole('button', { name: 'Add another way' }).click()
+  await dlg.locator('#eo_wv_type_1').selectOption('purchases')
+  await dlg.locator('#eo_wv_count_1').fill('10')
+  // Months before the fee starts shows only once you say you won't meet the waiver.
+  await expect(dlg.locator('#eo_grace')).toBeHidden()
+  await dlg.locator('#eo_expect').uncheck()
   await dlg.locator('#eo_grace').fill('1')
-  await dlg.locator('#eo_av_pur').fill('10')
-  await dlg.locator('#eo_av_bal').fill('5000')
-  await dlg.locator('#eo_av_balkind').selectOption('average')
   await dlg.locator('#eo_keepopen').fill('180')
   await dlg.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.locator('.toast').last()).toContainText('Fixture Federal Credit Union saved')
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/offers.json')).find((o) => o.id === 'seed_test_01'))
   expect(saved.keepOpenDays).toBe(180)
   expect(saved.fee).toEqual({ monthly: 15, graceMonths: 1, earlyCloseFee: null, earlyCloseDays: null, minutes: null,
-    avoid: [{ type: 'balance', amount: 5000, kind: 'average' }, { type: 'purchases', count: 10 }] })
-  // Open 180 days is 6 months, 5 with the fee: paying $75 beats 50 purchases or parking $5,000.
+    expectAvoid: false, avoid: [{ type: 'balance', amount: 5000, kind: 'average' }, { type: 'purchases', count: 10 }] })
+  expect(saved.typedFields).toEqual(['fee.avoid', 'fee.expectAvoid', 'fee.graceMonths', 'fee.monthly', 'keepOpenDays'])
+  // Open 180 days is 6 months, 5 with the fee; with the waiver off it's paid: $75.
   const card = page.locator('#section-offers .offer-card', { hasText: 'Fixture Federal Credit Union' }).first()
   await expect(card.locator('.rank-how')).toHaveText('pay $75 in fees')
 
   // A blank fee means "not on file"; the form opens with what was saved.
   await card.locator('.card-title').click()
   await expect(dlg.locator('#eo_fee')).toHaveValue('15')
-  await expect(dlg.locator('#eo_av_balkind')).toHaveValue('average')
+  await expect(dlg.locator('#eo_wv_kind_0')).toHaveValue('average')
+  await expect(dlg.locator('#eo_expect')).not.toBeChecked()
   await dlg.locator('#eo_fee').fill('')
-  await dlg.locator('#eo_av_bal').fill('')
-  await dlg.locator('#eo_av_pur').fill('')
+  await dlg.getByRole('button', { name: 'Remove this way' }).first().click()
+  await dlg.getByRole('button', { name: 'Remove this way' }).first().click()
+  await expect(dlg.locator('.wv-row')).toHaveCount(0)
   await dlg.getByRole('button', { name: 'Confirm' }).click()
   await expect(card.locator('.rank-how')).toHaveText('fee not on file')
   expect(errors).toEqual([])

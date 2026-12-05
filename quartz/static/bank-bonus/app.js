@@ -2645,54 +2645,211 @@ function bankPage(o){
 // run couldn't settle, carry needsVerification until the terms are confirmed
 // in Edit or the weekly review checks them on the bank's page.
 
-// Edit an offer's terms and its structured fee (the fields the ranking reads).
-// A blank fee means "not on file"; 0 means no monthly fee. Each way to avoid
-// the fee is one row: leave it blank if that way doesn't apply.
+// Edit an offer (Isaiah's edit screen, Dec 5): the bank's page first, then the
+// terms as plain label and field rows, a Fees card (monthly fee with how to get
+// it waived, then the early closing fee), what the offer takes in time, and
+// notes. A blank fee means "not on file"; 0 means no monthly fee. Every field
+// the user changes is listed in typedFields so the weekly review leaves it be.
+const TERM_PATHS = ['institution', 'bonus', 'directDepositTotal', 'nbDeposits', 'daysToCompleteReq', 'minBalance',
+  'minBalDays', 'keepOpenDays', 'monthsTillReopen', 'expires', 'states', 'additionalRequirements', 'source.bank',
+  'fee.monthly', 'fee.avoid', 'fee.expectAvoid', 'fee.graceMonths', 'fee.earlyCloseFee', 'fee.earlyCloseDays',
+  'fee.minutes', 'avoidFees', 'time.open', 'time.transfer', 'time.upkeep', 'time.purchase', 'time.purchaseMin',
+  'time.close', 'notes'];
+function termAt(o, path){
+  const v = path.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
+  if(path === 'fee.graceMonths' && !v) return null;   // 0 and blank both mean none
+  return v === undefined || v === '' || (Array.isArray(v) && !v.length) ? null : v;
+}
+function typedChanges(before, after){
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  return TERM_PATHS.filter(p => !same(termAt(before, p), termAt(after, p)));
+}
+// The sentence the weekly review read a term from, if it kept one
+// (source.quotes, keyed by field). Shown from the info icon beside the field.
+function termQuote(o, path){
+  const q = o && o.source && o.source.quotes;
+  const t = q && typeof q[path] === 'string' ? q[path].trim() : '';
+  return t ? t.slice(0, 600) : '';
+}
+function quoteBtn(o, path){
+  const q = termQuote(o, path);
+  if(!q) return '';
+  const id = 'q_' + path.replace(/\W/g, '_');
+  const read = o.source && /^\d{4}-\d{2}-\d{2}$/.test(o.source.read || '') ? ` Read ${esc(fmtDate(o.source.read))}.` : '';
+  return `<button type="button" class="info-btn" popovertarget="${id}" aria-label="Where this came from" title="Where this came from">i</button>`
+    + `<div popover id="${id}" class="quote-pop"><p>“${esc(q)}”</p><p class="quote-src">From the bank's offer page.${read}</p></div>`;
+}
+// One fee waiver row. The fields shown follow the type; "Counted as" lists
+// the kinds WAIVER_TYPES knows for it.
+function waiverRowHTML(i, w){
+  const t = WAIVER_TYPES[w.type] ? w.type : 'balance';
+  const W = WAIVER_TYPES[t], kinds = Object.entries(W.kinds);
+  const v = n => n == null ? '' : esc(String(n));
+  const types = Object.entries(WAIVER_TYPES).map(([k, x]) => `<option value="${k}"${k === t ? ' selected' : ''}>${esc(x.label)}</option>`).join('');
+  const kindSel = kinds.length > 1 ? `<div class="row-item"><div class="label">Counted as</div><select id="eo_wv_kind_${i}">${
+    kinds.map(([k, l]) => `<option value="${k}"${(w.kind || kinds[0][0]) === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>` : '';
+  const money = (label, val) => `<div class="row-item"><div class="label">${label}</div><div class="money-field"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="eo_wv_amt_${i}" value="${fmtMoneyInput(val)}" data-blur="reformatMoney"></div></div>`;
+  const count = (label, val) => `<div class="row-item"><div class="label">${label}</div><input type="number" inputmode="numeric" min="0" id="eo_wv_count_${i}" value="${v(val)}"></div>`;
+  const text = (label, val, ph) => `<div class="row-item"><div class="label">${label}</div><input type="text" id="eo_wv_text_${i}" value="${esc(val || '')}" placeholder="${ph}"></div>`;
+  let fields = '';
+  if(t === 'deposit') fields = `${money('Amount', w.amount)}${kindSel}${(w.kind === 'count') ? count('Deposits a month', w.count) : ''}`;
+  else if(t === 'balance') fields = `${money('Amount', w.amount)}${kindSel}`;
+  else if(t === 'purchases') fields = `${count('Purchases a month', w.count)}<div class="row-item"><div class="label">Each at least</div><div class="money-field"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="eo_wv_min_${i}" value="${fmtMoneyInput(w.minAmount)}" data-blur="reformatMoney"></div></div>`;
+  else if(t === 'activity') fields = `${count('Number a month', w.count)}${text('What counts', w.text, 'e.g. bill pays')}`;
+  else if(t === 'age') fields = `<div class="row-item"><div class="label">Age</div><input type="number" inputmode="numeric" min="0" id="eo_wv_age_${i}" value="${v(w.age)}"></div>${kindSel}`;
+  else if(t === 'product' || t === 'other') fields = text('What it takes', w.text, t === 'product' ? 'e.g. a savings account' : 'e.g. a student');
+  return `<div class="wv-row" data-i="${i}">
+    <div class="row"><div class="row-item"><div class="label">Waived by</div><select id="eo_wv_type_${i}" data-change="waiverTypeChange" data-a1="${i}">${types}</select></div>
+    <div class="row-item wv-remove"><button type="button" class="sec" data-action="removeWaiverRow" data-a1="${i}" aria-label="Remove this way">Remove</button></div></div>
+    ${fields ? `<div class="row">${fields}</div>` : ''}
+  </div>`;
+}
+function addWaiverRow(){
+  const box = document.querySelector('.modal-ov:not([data-closing]) #eo_waivers');
+  if(!box) return;
+  const i = Math.max(-1, ...[...box.querySelectorAll('.wv-row')].map(r => +r.dataset.i)) + 1;
+  box.insertAdjacentHTML('beforeend', waiverRowHTML(i, {type: 'balance'}));
+  const sel = box.querySelector(`#eo_wv_type_${i}`);
+  if(sel) sel.focus();
+}
+function removeWaiverRow(i){
+  const row = document.querySelector(`.modal-ov:not([data-closing]) .wv-row[data-i="${CSS.escape(String(i))}"]`);
+  if(row) row.remove();
+}
+function waiverTypeChange(sel, i){
+  const row = sel.closest('.wv-row');
+  if(!row) return;
+  row.removeAttribute('data-orig');
+  const tmp = document.createElement('div');
+  tmp.innerHTML = waiverRowHTML(i, {type: sel.value});
+  row.replaceWith(tmp.firstElementChild);
+  const again = document.getElementById('eo_wv_type_' + i);
+  if(again) again.focus();
+}
+// Reads the waiver rows back. A row keeps any extra fields its waiver had
+// (e.g. combined) while its type is unchanged; a row with nothing in it is dropped.
+function readWaiverRows(orig){
+  const out = [];
+  document.querySelectorAll('.modal-ov #eo_waivers .wv-row').forEach(row => {
+    const i = row.dataset.i, g = id => document.getElementById(`eo_wv_${id}_${i}`);
+    const t = (g('type') || {}).value;
+    if(!WAIVER_TYPES[t]) return;
+    const o = row.dataset.orig != null ? orig[+row.dataset.orig] : null;
+    const w = o && o.type === t ? {...o} : {type: t};
+    const money = el => { const n = el ? parseMoney(el.value) : null; return n == null ? null : Math.max(0, n); };
+    const whole = el => { const n = money(el); return n == null ? null : Math.round(n); };
+    const set = (k, val) => { if(val == null || val === '') delete w[k]; else w[k] = val; };
+    if(g('kind')) set('kind', g('kind').value);
+    if(g('amt')) set('amount', money(g('amt')));
+    if(g('count')) set('count', whole(g('count')));
+    if(g('min')) set('minAmount', money(g('min')));
+    if(g('age')) set('age', whole(g('age')));
+    if(g('text')) set('text', g('text').value.trim());
+    if(t === 'deposit' && w.kind !== 'count') delete w.count;
+    const filled = {deposit: w.amount || w.count, balance: w.amount, purchases: w.count, activity: w.count, age: w.age,
+      estatements: true, product: true, other: w.text}[t];
+    if(filled) out.push(w);
+  });
+  return out;
+}
+// The minutes an offer takes, from its own time (o.time) or Settings.
+const TIME_LINES = [['open', 'Open the account'], ['transfer', 'Each transfer in or out'], ['upkeep', 'Keep the balance up'],
+  ['purchase', 'Each debit purchase'], ['purchaseMin', 'Each purchase with a minimum'], ['close', 'Close the account']];
+function fmtMinutes(m){
+  m = Math.round(m || 0);
+  const h = Math.floor(m / 60), r = m % 60;
+  return h ? `${h} hr${r ? ' ' + r + ' min' : ''}` : `${r} min`;
+}
+function editTimeTotal(){
+  const ov = document.querySelector('.modal-ov:not([data-closing])');
+  const out = ov && ov.querySelector('#eo_time_total');
+  if(!out) return;
+  const o = offers.find(x => x.id === out.dataset.offer);
+  if(!o) return;
+  const time = {...(o.time || {})};
+  TIME_LINES.forEach(([k]) => {
+    const el = ov.querySelector('#eo_t_' + k);
+    if(!el) return;
+    const n = parseMoney(el.value);
+    if(n == null) delete time[k]; else time[k] = Math.max(0, n);
+  });
+  const fm = ov.querySelector('#eo_feemin');
+  const fee = fm ? {...(o.fee || {}), minutes: parseMoney(fm.value)} : o.fee;
+  out.textContent = fmtMinutes(rankOffer({...o, time, fee}).minutes);
+}
 async function editOffer(offerId, focus){
   const o = offers.find(x => x.id === offerId);
   if(!o) return;
   const askLink = focus === 'link' && !bankPage(o);
   const fee = o.fee || {};
-  // The form shows the first way of each type; anything else is kept as it is.
-  const way = t => (fee.avoid || []).find(w => w && w.type === t) || {};
-  const bal = way('balance'), dep = way('deposit'), pur = way('purchases'), oth = way('other');
   const v = n => n == null ? '' : esc(String(n));
-  const mon = (id, label, val) => `<div class="row-item"><div class="label">${label}</div><div class="money-field"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="${id}" value="${fmtMoneyInput(val)}" data-blur="reformatMoney"></div></div>`;
-  const num = (id, label, val) => `<div class="row-item"><div class="label">${label}</div><input type="number" inputmode="numeric" min="0" id="${id}" value="${v(val)}"></div>`;
+  const field = (path, label, input) => `<div class="row-item"><div class="label">${label}${quoteBtn(o, path)}</div>${input}</div>`;
+  const mon = (id, path, label, val) => field(path, label, `<div class="money-field"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="${id}" value="${fmtMoneyInput(val)}" data-blur="reformatMoney"></div>`);
+  const num = (id, path, label, val, unit) => field(path, label, `<div class="unit-field"><input type="number" inputmode="numeric" min="0" id="${id}" value="${v(val)}"><span class="unit">${unit}</span></div>`);
+  const reviewed = [o.checked, o.source && o.source.read].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d || '')).sort().pop();
+  const avoid = (fee.avoid || []).filter(w => w && w.type);
+  const rows = avoid.map((w, i) => waiverRowHTML(i, w).replace('class="wv-row"', `class="wv-row" data-orig="${i}"`)).join('');
+  const expect = fee.expectAvoid !== false;
+  // What this offer takes in time. Waiver and purchase lines show only when
+  // the offer has them.
+  const S = rankSettings(), T = timeOverrides(o), r = rankOffer(o);
+  const hasPurch = bonusPurchases(o).count > 0 || avoid.some(w => w.type === 'purchases' || w.type === 'activity');
+  const hasBal = (o.minBalance || 0) > 0 || avoid.some(w => w.type === 'balance');
+  const timeRow = ([k, label]) => {
+    if((k === 'purchase' || k === 'purchaseMin') && !hasPurch) return '';
+    if(k === 'upkeep' && !hasBal) return '';
+    return `<div class="time-line"><label for="eo_t_${k}">${label}</label><div class="unit-field"><input type="number" inputmode="numeric" min="0" id="eo_t_${k}" value="${v(T[k])}" placeholder="${v(S.minutes[k])}" data-input="editTimeTotal"><span class="unit">min</span></div></div>`;
+  };
   const result = await modal(`
-    <p><strong>Edit ${esc(o.institution)}</strong></p>
+    <div class="edit-head"><p><strong>Edit ${esc(o.institution)}</strong></p>
+    <p class="edit-reviewed">${reviewed ? `Reviewed ${esc(fmtDate(reviewed))}` : 'Not reviewed yet'}</p></div>
     ${askLink ? `<p class="edit-banner">There's no link to this bank's terms yet. Add the bank's offer page below, or type the terms in yourself.</p>` : ''}
-    <div class="label">Institution</div>
-    <input type="text" id="eo_inst" value="${esc(o.institution || '')}">
-    <div class="row">${mon('eo_bonus', 'Bonus', o.bonus)}${mon('eo_dd', 'DD required', o.directDepositTotal)}</div>
-    <div class="row">${num('eo_nbdep', '# Deposits', o.nbDeposits)}${num('eo_days', 'Days to finish', o.daysToCompleteReq)}</div>
-    <div class="row">${mon('eo_minbal', 'Min balance', o.minBalance)}${num('eo_minbaldays', 'Min balance days', o.minBalDays)}</div>
-    <div class="row">${num('eo_keepopen', 'Keep open days', o.keepOpenDays)}${num('eo_reopen', 'Months till reopen', o.monthsTillReopen)}</div>
-    <div class="label">Offer ends</div>
-    <input type="date" id="eo_expires" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(o.expires || '') ? o.expires : '')}" style="width:100%;margin-bottom:12px">
-    <div class="label">Bank's offer page</div>
-    <input type="url" id="eo_bank" value="${esc(bankPage(o))}" placeholder="https://" style="width:100%;margin-bottom:12px"${askLink ? ' autofocus' : ''}>
-    <div class="label">Open in states</div>
-    <input type="text" id="eo_states" value="${esc((o.states || []).join(', '))}" placeholder="e.g. IN, OH (blank = anywhere)" autocapitalize="characters" style="width:100%;margin-bottom:12px">
-    <div class="label">Other requirements</div>
-    <textarea id="eo_req" rows="2" style="width:100%;margin-bottom:12px">${esc(o.additionalRequirements || '')}</textarea>
-    <div class="edit-sub">Monthly fee</div>
-    <p class="edit-hint">Leave the fee blank if you don't know it. Put 0 for no fee.</p>
-    <div class="row">${mon('eo_fee', 'Fee a month', fee.monthly)}${num('eo_grace', 'Free months first', fee.graceMonths)}</div>
-    <div class="row">${mon('eo_ecfee', 'Early-closing fee', fee.earlyCloseFee)}${num('eo_ecdays', 'If closed within days', fee.earlyCloseDays)}</div>
-    <div class="edit-sub">Ways to avoid the fee</div>
-    <p class="edit-hint">Fill in each way the bank offers; leave the rest blank.</p>
-    <div class="row">${mon('eo_av_bal', 'Keep a balance of', bal.amount)}<div class="row-item"><div class="label">Balance type</div><select id="eo_av_balkind"><option value="daily"${bal.kind === 'average' ? '' : ' selected'}>Daily</option><option value="average"${bal.kind === 'average' ? ' selected' : ''}>Average</option></select></div></div>
-    <div class="row">${mon('eo_av_dep', 'Deposit a month', dep.amount)}</div>
-    <div class="row">${num('eo_av_pur', 'Purchases a month', pur.count)}${mon('eo_av_purmin', 'Each at least', pur.minAmount)}</div>
-    <div class="label">Another way</div>
-    <input type="text" id="eo_av_other" value="${esc(oth.text || '')}" placeholder="e.g. be under 25">
-    <div class="row">${num('eo_feemin', 'Minutes a month to avoid it', fee.minutes)}</div>
-    <p class="edit-hint">Leave minutes blank and the app works them out.</p>
-    <div class="label">Fee notes</div>
-    <input type="text" id="eo_feenotes" value="${esc(o.avoidFees || '')}">
-    <div class="label">Notes</div>
-    <textarea id="eo_notes" rows="2" style="width:100%;margin-bottom:12px">${esc(o.notes || '')}</textarea>
+    <div class="edit-card">
+      <div class="label">Bank's offer page${quoteBtn(o, 'source.bank')}</div>
+      <input type="url" id="eo_bank" value="${esc(bankPage(o))}" placeholder="https://" style="width:100%"${askLink ? ' autofocus' : ''}>
+    </div>
+    <div class="edit-card">
+      <div class="edit-sub">Terms</div>
+      <div class="label">Bank</div>
+      <input type="text" id="eo_inst" value="${esc(o.institution || '')}" style="width:100%;margin-bottom:12px">
+      <div class="row">${mon('eo_bonus', 'bonus', 'Bonus', o.bonus)}${mon('eo_dd', 'directDepositTotal', 'Direct deposit required', o.directDepositTotal)}</div>
+      <div class="row">${num('eo_nbdep', 'nbDeposits', 'Number of deposits', o.nbDeposits, 'deposits')}${num('eo_days', 'daysToCompleteReq', 'Days to meet the requirements', o.daysToCompleteReq, 'days')}</div>
+      <div class="row">${mon('eo_minbal', 'minBalance', 'Minimum balance', o.minBalance)}${num('eo_minbaldays', 'minBalDays', 'Days to hold the balance', o.minBalDays, 'days')}</div>
+      <div class="row">${num('eo_keepopen', 'keepOpenDays', 'Days to keep the account open', o.keepOpenDays, 'days')}${num('eo_reopen', 'monthsTillReopen', 'Months before you can get it again', o.monthsTillReopen, 'months')}</div>
+      <div class="row">${field('expires', 'Offer ends', `<input type="date" id="eo_expires" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(o.expires || '') ? o.expires : '')}" style="width:100%">`)}
+      ${field('states', 'Open in states', `<input type="text" id="eo_states" value="${esc((o.states || []).join(', '))}" placeholder="e.g. IN, OH (blank = anywhere)" autocapitalize="characters" style="width:100%">`)}</div>
+      <div class="label">Other requirements${quoteBtn(o, 'additionalRequirements')}</div>
+      <textarea id="eo_req" rows="2" style="width:100%">${esc(o.additionalRequirements || '')}</textarea>
+    </div>
+    <div class="edit-card fee-card">
+      <div class="edit-sub">Fees</div>
+      <div class="fee-group">
+        <div class="row">${mon('eo_fee', 'fee.monthly', 'Monthly fee', fee.monthly)}</div>
+        <p class="edit-hint">Leave it blank if you don't know it. Put 0 for no fee.</p>
+        <div class="waive-box">
+          <div class="label">How to get it waived${quoteBtn(o, 'fee.avoid')}</div>
+          <div id="eo_waivers">${rows}</div>
+          <button type="button" class="sec" data-action="addWaiverRow">Add another way</button>
+        </div>
+        <label class="switch-row"><span>I'll meet the waiver</span><input type="checkbox" role="switch" class="switch" id="eo_expect"${expect ? ' checked' : ''}></label>
+        <div class="grace-row">${num('eo_grace', 'fee.graceMonths', 'Months before the fee starts', fee.graceMonths, 'months')}</div>
+      </div>
+      <div class="fee-group">
+        <div class="row">${mon('eo_ecfee', 'fee.earlyCloseFee', 'Early closing fee', fee.earlyCloseFee)}${num('eo_ecdays', 'fee.earlyCloseDays', 'Charged if closed within', fee.earlyCloseDays, 'days')}</div>
+      </div>
+      <div class="label">Fee notes</div>
+      <input type="text" id="eo_feenotes" value="${esc(o.avoidFees || '')}" style="width:100%">
+    </div>
+    <div class="edit-card">
+      <div class="edit-sub time-head"><span>Time it takes</span><span id="eo_time_total" data-offer="${esc(o.id)}">${esc(fmtMinutes(r.minutes))}</span></div>
+      <p class="edit-hint">Blank uses your Settings. The total is for the best way to do this offer.</p>
+      ${TIME_LINES.map(timeRow).join('')}
+      ${avoid.length ? `<div class="time-line"><label for="eo_feemin">Meet the waiver, each month</label><div class="unit-field"><input type="number" inputmode="numeric" min="0" id="eo_feemin" value="${v(fee.minutes)}" placeholder="auto" data-input="editTimeTotal"><span class="unit">min</span></div></div>` : ''}
+    </div>
+    <div class="edit-card">
+      <div class="edit-sub">Notes</div>
+      <textarea id="eo_notes" rows="3" style="width:100%" aria-label="Notes">${esc(o.notes || '')}</textarea>
+    </div>
     <div class="row edit-btns">
       <button class="danger" data-mval="delete">Delete</button>
       <span class="edit-gap"></span>
@@ -2702,23 +2859,21 @@ async function editOffer(offerId, focus){
   `);
   if(result === 'delete'){ await deleteOffer(offerId); return; }
   if(result !== 'save') return;
-  const gs = id => ($('#' + id).value || '').trim();
-  const gn = id => { const n = parseMoney($('#' + id).value); return n == null ? null : Math.max(0, n); };
+  const gs = id => { const e = $('#' + id); return e ? (e.value || '').trim() : ''; };
+  const gn = id => { const e = $('#' + id); if(!e) return null; const n = parseMoney(e.value); return n == null ? null : Math.max(0, n); };
   const int = id => { const n = gn(id); return n == null ? null : Math.round(n); };
   // A save or sync may have replaced the offers list while the form was open.
   const cur = offers.find(x => x.id === offerId);
   if(!cur){ toast('That offer was removed, so the edit wasn\'t saved'); return; }
+  const before = JSON.parse(JSON.stringify(cur));
   const inst = gs('eo_inst') || cur.institution;
-  const shown = new Set([bal, dep, pur, oth]);
-  const avoid = (fee.avoid || []).filter(w => !shown.has(w));
-  if(gn('eo_av_bal')) avoid.push({...bal, type: 'balance', amount: gn('eo_av_bal'), kind: $('#eo_av_balkind').value === 'average' ? 'average' : 'daily'});
-  if(gn('eo_av_dep')) avoid.push({...dep, type: 'deposit', amount: gn('eo_av_dep')});
-  if(int('eo_av_pur')){
-    const p = {...pur, type: 'purchases', count: int('eo_av_pur')};
-    if(gn('eo_av_purmin')) p.minAmount = gn('eo_av_purmin'); else delete p.minAmount;
-    avoid.push(p);
-  }
-  if(gs('eo_av_other')) avoid.push({...oth, type: 'other', text: gs('eo_av_other')});
+  const waivers = readWaiverRows(avoid);
+  const newFee = {...(cur.fee || {}), monthly: gn('eo_fee'), graceMonths: int('eo_grace') || 0, avoid: waivers,
+    earlyCloseFee: gn('eo_ecfee'), earlyCloseDays: int('eo_ecdays'), minutes: $('#eo_feemin') ? gn('eo_feemin') : ((cur.fee || {}).minutes ?? null)};
+  // The switch only sets fee.expectAvoid once it's been used or was already
+  // set; until then the ranking picks paying or meeting the waiver itself.
+  const sw = $('#eo_expect').checked;
+  if(sw !== expect || typeof fee.expectAvoid === 'boolean') newFee.expectAvoid = sw;
   Object.assign(cur, {
     institution: inst,
     bonus: gn('eo_bonus') || 0,
@@ -2733,9 +2888,11 @@ async function editOffer(offerId, focus){
     avoidFees: gs('eo_feenotes'),
     notes: gs('eo_notes'),
     states: parseStates(gs('eo_states')),
-    fee: {...(cur.fee || {}), monthly: gn('eo_fee'), graceMonths: int('eo_grace') || 0, avoid,
-      earlyCloseFee: gn('eo_ecfee'), earlyCloseDays: int('eo_ecdays'), minutes: gn('eo_feemin')},
+    fee: newFee,
   });
+  const time = {...(cur.time || {})};
+  TIME_LINES.forEach(([k]) => { if($('#eo_t_' + k)){ const n = int('eo_t_' + k); if(n == null) delete time[k]; else time[k] = n; } });
+  if(Object.keys(time).length) cur.time = time; else delete cur.time;
   cur.requiresMultipleDeposits = (cur.nbDeposits || 0) > 1;
   // Confirm is a review of the terms (Isaiah, Dec 5): it replaces Mark verified.
   const wasFlagged = !!cur.needsVerification;
@@ -2750,6 +2907,9 @@ async function editOffer(offerId, focus){
     if(bank) cur.source.bank = bank; else delete cur.source.bank;
     if(!Object.keys(cur.source).length) delete cur.source;
   }
+  // What you typed wins over the weekly review (Isaiah, Dec 5).
+  const typed = new Set([...(cur.typedFields || []), ...typedChanges(before, cur)]);
+  if(typed.size) cur.typedFields = [...typed].sort();
   await saveOffers('Edit offer: ' + inst);
   render_offers();
   // Its rank may have changed: bring the edited card back into view.
@@ -3987,6 +4147,10 @@ const ACTIONS = {
   ignoreOffer: (el, id, person) => ignoreOffer(id, person || null),
   unignoreOffer: (el, id, person) => unignoreOffer(id, person || null),
   addOfferLink: (el, id) => editOffer(id, 'link'),
+  addWaiverRow: () => addWaiverRow(),
+  removeWaiverRow: (el, i) => removeWaiverRow(i),
+  waiverTypeChange: (el, i) => waiverTypeChange(el, i),
+  editTimeTotal: () => editTimeTotal(),
   deleteOffer: (el, id) => deleteOffer(id),
   editOffer: (el, id) => editOffer(id),
   openPlan: () => openPlan(),

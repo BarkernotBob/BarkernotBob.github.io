@@ -5,7 +5,7 @@ import { $, confirmModal, el, fmtDate, fmtMoneyInput, modal, money, parseMoney, 
 import { saveBatch } from './sync.js';
 import { afterAccountsSaved, saveOffers, show } from './load.js';
 import { WAIVER_TYPES, bonusPurchases, checkedLine, dollars, eligibility, eligibilityLine, endsLine, floatInUse, ignoreOffer, ignoreState, offerPeople, parseStates, personGroup, planSummaryHTML, rankOffer, rankSettings, showFloat, timeOverrides, unignoreOffer } from './rules.js';
-import { showHowItWorks, showUnderTheHood } from './hood.js';
+import { showHowItWorks } from './hood.js';
 import { render_today } from './today.js';
 import { render_planned } from './accounts.js';
 
@@ -40,7 +40,7 @@ export function render_offers(){
   });
   rows.sort((x, y) => x.g - y.g || y.r.perHour - x.r.perHour);
   html += planSummaryHTML();
-  html += `<div class="rank-summary">Ranked by after-tax dollars per hour of your time. <button class="rank-how-btn" data-action="showFloat">Float in use: ${dollars(S.floatLimit - free)} of ${dollars(S.floatLimit)}</button>. <button class="rank-how-btn" data-action="showHowItWorks">How it works</button> · <button class="rank-how-btn" data-action="showUnderTheHood">Under the hood</button></div>`;
+  html += `<div class="rank-summary">Ranked by after-tax dollars per hour of your time. <button class="rank-how-btn" data-action="showFloat">Float in use: ${dollars(S.floatLimit - free)} of ${dollars(S.floatLimit)}</button>. <button class="rank-how-btn" data-action="showHowItWorks">How it works</button></div>`;
   let n = 0;
   rows.forEach(({o, r, p, ig, g}) => {
     const fits = r.float <= free;

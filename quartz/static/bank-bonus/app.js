@@ -50,7 +50,7 @@ import { ignoreOffer, showFloat, togglePlanInclude, unignoreOffer } from './rule
 import { openPlan, showHowItWorks } from './hood.js';
 import { addPurchase, markDeclined, markStep, setDDMethod, undoStep } from './steps.js';
 import { approveApplied, declineApplied, futureReminders, openChecklist, snoozeStep } from './opening.js';
-import { dismissReopen, markReminderDone, nudgeOnOpen } from './today.js';
+import { markReminderDone, nudgeOnOpen } from './today.js';
 import { addAccount, openPlanned, quickUpdateDate, setPersonFilter, setSearchFilter, setStatusFilter } from './accounts.js';
 import { addOffer, addWaiverRow, deleteOffer, editOffer, editReopenRule, editTimeTotal, promoteOffer, removeWaiverRow, waiverTypeChange } from './offers.js';
 import { backToCalendar, calDay, calJumpUpcoming, calNav, calToday, shiftMonth, showCalTotalDD, showOverAllocated } from './calendar.js';
@@ -127,7 +127,6 @@ const ACTIONS = {
   showHowItWorks: () => showHowItWorks(),
   showFloat: () => showFloat(),
   markReminderDone: (el, accountId, id) => markReminderDone(el, accountId, id),
-  dismissReopen: (el, id) => dismissReopen(el, id),
   setPersonFilter: (el, tab, person) => setPersonFilter(tab, person),
   setStatusFilter: (el, status) => setStatusFilter(status),
   setReportPerson: (el, person) => setReportPerson(person),

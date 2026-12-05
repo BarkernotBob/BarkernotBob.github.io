@@ -65,13 +65,19 @@ test('a quick date edit on Active moves the card\'s deadline at once', async ({ 
     .toHaveText('Requirements by 11/08/26')
 })
 
-test('a closed account with terms but no saved reopen date shows on Today when due', async ({ page }) => {
+test('a closed account with terms but no saved reopen date gets its date from the terms', async ({ page }) => {
+  const offers = load('offers.json')
+  offers.push({ ...offers[0], id: 'o_coop', institution: 'Closed Cooperative', notes: '' })
   const accounts = load('accounts.json')
   const a = accounts.find((x) => x.id === 'a_closed_1')
   a.dates.reopenAfter = null // as imported: terms say 12 months from the 2025-10-02 payout
-  await bootAt(page, '2026-11-25', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  const card = page.locator('#section-today .card', { hasText: 'Eligible to reopen' })
-  await expect(card.locator('.list-item', { hasText: 'Closed Cooperative' })).toContainText('since 10/02/26')
+  await bootAt(page, '2026-09-01', {
+    'bb_local_db/offers.json': JSON.stringify(offers),
+    'bb_local_db/accounts.json': JSON.stringify(accounts),
+  })
+  await goTab(page, 'offers')
+  await expect(offerCard(page, 'Closed Cooperative', 'Sam').locator('.elig')).toContainText('◷ Sam: from 10/02/26')
+  await expect(page.locator('#section-today')).not.toContainText('Eligible to reopen')
 })
 
 test('emptying a filled-in reopen date keeps it empty', async ({ page }) => {
@@ -79,7 +85,10 @@ test('emptying a filled-in reopen date keeps it empty', async ({ page }) => {
   const a = accounts.find((x) => x.id === 'a_closed_1')
   a.reopenAutoFrom = a.dates.reopenAfter // the app filled it in
   await bootAt(page, '2026-11-25', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  await page.locator('#section-today .list-item', { hasText: 'Closed Cooperative' }).click()
+  await goTab(page, 'active')
+  const active = page.locator('#section-active')
+  await active.getByText('Closed', { exact: true }).first().click()
+  await active.locator('.card', { hasText: 'Closed Cooperative' }).locator('.card-title').click()
   await page.locator('#d_date_reopenAfter').fill('')
   await page.getByRole('button', { name: 'Save Changes' }).click()
   await expect(page.locator('.toast')).toContainText('Saved')

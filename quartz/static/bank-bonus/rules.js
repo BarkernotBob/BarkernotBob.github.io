@@ -19,18 +19,6 @@ export function daysLate(iso, today){
   return Math.round((Date.parse(today + 'T12:00:00Z') - Date.parse(iso + 'T12:00:00Z')) / 86400000);
 }
 export const sameBank = (a, b) => bankMatch(a.institution, b.institution);
-// A passed reopen date is handled once the same person has a newer account at the
-// same bank (planned, or opened after this one closed), or it was dismissed on Today.
-// A dismissal covers only the reopen date it was made against, so moving that date
-// later brings the item back when the new date arrives.
-export function reopenHandled(a){
-  const d = a.dates || {};
-  const reopen = reopenDate(a);
-  if(a.reopenDismissedOn && a.reopenDismissedOn >= reopen) return true;
-  const since = d.closed || d.declined || d.opened || reopen || '';
-  return accounts.some(b => b !== a && b.person === a.person && sameBank(a, b) &&
-    (b.status === 'planned' || ((b.dates && b.dates.opened) || '') > since));
-}
 // ---- Deadlines (issue #14) ----
 // Worked out from the terms each account already stores, never stored themselves
 // (except the reopen date), so editing a date or a term moves the deadline too.

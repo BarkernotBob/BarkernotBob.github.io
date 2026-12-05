@@ -46,7 +46,7 @@ import { offers } from './store.js';
 import { applyTheme, el, reformatMoney, showShortcuts, toggleTheme } from './ui.js';
 import { disconnectGitHub, reportSaveError } from './sync.js';
 import { init, show } from './load.js';
-import { ignoreOffer, showFloat, unignoreOffer } from './rules.js';
+import { ignoreOffer, showFloat, togglePlanInclude, unignoreOffer } from './rules.js';
 import { openPlan, showHowItWorks } from './hood.js';
 import { addPurchase, markDeclined, markStep, setDDMethod, undoStep } from './steps.js';
 import { approveApplied, declineApplied, futureReminders, openChecklist, snoozeStep } from './opening.js';
@@ -114,6 +114,7 @@ const ACTIONS = {
   futureReminders: (el, id) => futureReminders(id),
   ignoreOffer: (el, id, person) => ignoreOffer(id, person || null),
   unignoreOffer: (el, id, person) => unignoreOffer(id, person || null),
+  togglePlanInclude: (el, id) => togglePlanInclude(id),
   addOfferLink: (el, id) => editOffer(id, 'link'),
   addWaiverRow: () => addWaiverRow(),
   removeWaiverRow: (el, i) => removeWaiverRow(i),

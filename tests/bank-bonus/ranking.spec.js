@@ -91,7 +91,7 @@ test('the waiver switch decides pay or avoid, and an offer can set its own minut
   expect(errors).toEqual([])
 })
 
-test('a waiver the app can't check (age, another product) only counts once you say you'll meet it', async ({ page }) => {
+test("a waiver the app can't check (age, another product) only counts once you say you'll meet it", async ({ page }) => {
   const offers = JSON.parse(fs.readFileSync(path.join(FIX, 'offers.json'), 'utf8'))
   const fcu = offers.find((o) => o.id === 'seed_test_01')
   fcu.fee = { monthly: 15, graceMonths: 1, avoid: [{ type: 'age', kind: 'under', age: 25 }, { type: 'product', text: 'a car loan' }] }

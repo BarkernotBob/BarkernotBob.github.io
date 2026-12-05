@@ -104,7 +104,7 @@ test('one payday can be marked as a bigger paycheck, and planning uses it', asyn
 
   await page.locator('[data-action="calDay"][data-a1="2026-12-18"]').click()
   await expect(page.locator('.modal-ov')).toContainText('(usually $2,000.00)')
-  await page.locator('.modal-ov').getByRole('button', { name: 'Close' }).click()
+  await page.locator('.modal-ov').getByRole('button', { name: 'Close', exact: true }).click()
 
   await suggest(page, 'Big Check Bank')
   await expect.poll(() => plan(page, 'a_big')).toEqual([['2026-12-18', 3500, true]])

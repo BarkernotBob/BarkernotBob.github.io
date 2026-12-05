@@ -20,7 +20,7 @@ test('with no accounts, Today walks through getting started', async ({ page }, t
   await expect(dlg.locator('.how-term')).toHaveText(['Bonus', 'Direct deposit (DD)', 'Float', '$/hr', 'Opening plan', 'Fees', 'Reopen'])
   await page.waitForTimeout(300)
   await page.screenshot({ path: path.join(__dirname, 'screenshots', 'how-it-works.png') })
-  await dlg.getByRole('button', { name: 'Close' }).click()
+  await dlg.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dlg).toHaveCount(0)
 
   await card.getByRole('button', { name: 'See offers' }).click()

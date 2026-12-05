@@ -100,7 +100,7 @@ test("an account made from the plan keeps the offer's bank page", async ({ page 
   const first = page.locator('.modal-card .plan-item').first()
   const name = (await first.locator('.plan-when').innerText()).split(' · ')[1].replace(/ \(.*\)$/, '')
   await first.getByRole('button', { name: 'Accept' }).click()
-  await page.locator('.modal-ov').getByRole('button', { name: 'Close' }).click()
+  await page.locator('.modal-ov').getByRole('button', { name: 'Close', exact: true }).click()
   const acc = (await stored(page)).find((a) => a.institution === name && a.status === 'planned' && a.offerId)
   expect(acc.source.bank).toBe('https://bank.example/' + acc.offerId)
   await goTab(page, 'planned')

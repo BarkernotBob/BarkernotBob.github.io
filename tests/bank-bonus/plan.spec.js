@@ -8,8 +8,9 @@ const { bootApp, goTab } = require('./support/boot')
 // every day. No cap on new accounts a pay period unless one is set (Isaiah,
 // Dec 5). Worked out for the fixtures (paydays $2,000 every 14 days, 21 days
 // for a deposit to clear, float $25,000):
-// - Testbank & Trust and Fixture FCU, for Me and for Sam, all open Nov 26.
-// - Testbank for Me: $1,250 on Dec 18 and Jan 1. Sam gets what's left of those paydays.
+// - Testbank & Trust for Me and Fixture FCU for both open Nov 26 and share the
+//   Dec 18 paycheck; each deposit is one amount every paycheck (Dec 5 rule).
+// - Testbank for Sam waits for that paycheck to post and opens Dec 19.
 
 const FIX = path.join(__dirname, 'fixtures', 'db')
 
@@ -30,8 +31,8 @@ test('the plan suggests dated openings; accept adds a planned account, ignore hi
   const items = dlg.locator('.plan-item')
   await expect(items).toHaveCount(4)
   await expect(items.nth(0)).toContainText('11/26/26 · Testbank & Trust (Me)')
-  await expect(items.nth(0)).toContainText('Paycheck deposits: 12/18/26 $1,250, 01/01/27 $1,250')
-  await expect(items.nth(3)).toContainText('11/26/26 · Fixture Federal Credit Union (Sam)')
+  await expect(items.nth(0)).toContainText('Paycheck deposits: $1,250 a paycheck, 12/18/26 to 01/01/27 (2 paychecks)')
+  await expect(items.nth(3)).toContainText('12/19/26 · Testbank & Trust (Sam)')
 
   await items.nth(0).getByRole('button', { name: 'Accept' }).click()
   await expect(page.locator('.toast').last()).toContainText('Testbank & Trust added to Planned for 11/26/26')

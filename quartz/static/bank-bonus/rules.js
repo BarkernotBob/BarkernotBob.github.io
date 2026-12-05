@@ -552,31 +552,86 @@ export function floatSchedule(today, days){
   });
   return F;
 }
-// The deposits an offer opened on `open` would take, under the same rules as
-// deposit planning: first payday at least ddClearDays after opening, last by
-// the requirement deadline, total split into its deposits, each no more than
-// what's left of that paycheck. Null if it can't reach its total in time.
-export function planDepositsFor(o, open, alloc){
+// Paycheck batches (Isaiah, Dec 5): an account that needs direct deposit opens
+// on the day its deposit is set up, and that deposit joins the next paycheck it
+// can ("I'm just delaying opening until I can combine the step of opening and
+// applying the money towards the next paycheck"). Payroll only takes "starting
+// today" changes, so a deposit is one amount every paycheck from then until the
+// total is in, then turned off. No new direct-deposit account opens while an
+// earlier one's first paycheck hasn't posted ("I won't open any accounts until
+// after that paycheck goes through. So Saturday or later."). The one exception
+// is fixed, not judged: an offer that ends before any paycheck can take its
+// deposit may open early, and the plan says so.
+export function ddClear(){
+  const c = (config.paycheck || {}).ddClearDays;
+  return typeof c === 'number' ? c : 21;
+}
+// The paycheck a deposit set up on `open` joins: the first payday at least
+// ddClearDays later.
+export function ddTarget(open){ return paycheckDates(shiftISO(open, ddClear()), 1)[0]; }
+const cents = v => Math.round(v * 100) / 100;
+// The deposits an offer opened on `open` would take: the same amount every
+// paycheck from its first one, as few paychecks as the room on each allows
+// (at least the number of deposits the terms ask for), the last by the
+// requirement deadline. The first is the paycheck it joins on opening; with
+// `late`, the first paycheck after that with room (the early-opening exception).
+// Null if it can't reach its total in time.
+export function planDepositsFor(o, open, alloc, late = false){
   const need = o.directDepositTotal || 0;
   if(!need) return [];
-  const clear = (config.paycheck || {}).ddClearDays;
-  const first = paycheckDates(shiftISO(open, typeof clear === 'number' ? clear : 21), 1)[0];
   const end = shiftISO(open, o.daysToCompleteReq || 90);
   const n = o.nbDeposits > 1 ? Math.floor(o.nbDeposits) : (o.requiresMultipleDeposits ? 2 : 1);
-  const cents = v => Math.round(v * 100) / 100;
-  const per = cents(need / n);
-  const out = [];
-  let remaining = need;
-  // Only the paydays up to the deadline (the plan asks this many thousands of times).
-  for(const d of paycheckDates(first, Math.min(40, Math.max(1, Math.floor(isoDiff(first, end) / ((config.paycheck || {}).intervalDays || 14)) + 1)))){
-    if(remaining <= 0 || d > end) break;
-    const free = cents(paycheckAmountOn(d) - (alloc.get(d) || 0));
-    const amt = cents(Math.min(remaining, free, out.length < n - 1 ? per : remaining));
-    if(amt <= 0) continue;
-    out.push({payrollDate: d, amount: amt});
-    remaining = cents(remaining - amt);
+  const target = ddTarget(open);
+  if(target > end) return null;
+  const interval = (config.paycheck || {}).intervalDays || 14;
+  const days = paycheckDates(target, Math.min(60, Math.floor(isoDiff(target, end) / interval) + 1)).filter(d => d <= end);
+  const free = days.map(d => cents(paycheckAmountOn(d) - (alloc.get(d) || 0)));
+  for(let s = 0; s < (late ? days.length : 1); s++){
+    if(free[s] <= 0.005) continue;
+    for(let k = n; s + k <= days.length; k++){
+      const per = cents(need / k), last = cents(need - per * (k - 1));
+      let ok = true;
+      for(let i = 0; i < k && ok; i++) if(free[s + i] + 0.005 < (i === k - 1 ? last : per)) ok = false;
+      if(ok) return days.slice(s, s + k).map((d, i) => ({payrollDate: d, amount: i === k - 1 ? last : per}));
+      if(free[s] + 0.005 < cents(need / (days.length - s))) break;   // even the smallest split won't fit its first paycheck
+    }
   }
-  return remaining > 0 ? null : out;
+  return null;
+}
+// Whether a new direct-deposit account may open on `open`: every other one has
+// either opened the same day (one batch, one paycheck) or keeps clear of this
+// batch's paycheck: one opened earlier has had its first paycheck post before
+// this day, and one opened later opens after this batch's paycheck posts.
+export function batchClear(open, items, pending){
+  const target = ddTarget(open);
+  const ok = x => x.open === open || (x.open < open ? x.first < open : target < x.open);
+  return pending.every(ok) && items.every(x => !x.batch || ok({open: x.open, first: x.deps[0].payrollDate}));
+}
+// Accounts you have, open or planned, whose first paycheck deposit is still to come.
+export function pendingBatches(today){
+  const out = [];
+  accounts.forEach(a => {
+    if(!a || (a.status !== 'open' && a.status !== 'planned')) return;
+    const d = a.dates || {}, open = d.opened || d.plannedOpen;
+    const deps = (a.ddPlan || []).filter(x => x.payrollDate && (x.amount || 0) > 0).map(x => x.payrollDate).sort();
+    if(open && deps.length && deps[0] >= today) out.push({open, first: deps[0]});
+  });
+  return out;
+}
+// The days the plan tries, as days from today: today, the day after each
+// payday (when a batch's paycheck has posted), and the first and last days a
+// deposit set up then joins each payday (the last gives the most time to meet
+// the terms).
+export function planDays(today, H){
+  const interval = (config.paycheck || {}).intervalDays || 14, clear = ddClear();
+  const set = new Set([0]);
+  for(const p of paycheckDates(today, Math.ceil((H + clear + interval) / interval) + 1)){
+    for(const d of [shiftISO(p, 1), shiftISO(p, -clear - interval + 1), shiftISO(p, -clear)]){
+      const t = isoDiff(today, d);
+      if(t > 0 && t <= H) set.add(t);
+    }
+  }
+  return [...set].sort((a, b) => a - b);
 }
 // Cash a planned offer would hold each day after opening (index 0 = opening day).
 export function offerFloat(r, deps, open){
@@ -599,42 +654,71 @@ export function planKey(o, p){ return o.id + '|' + p; }
 // that existing accounts already claim, so it can be run again in another order.
 // Whether a candidate fits on the payday t0 days from today: the per-period
 // limit, the paychecks left and the float limit on every day it's open.
-export function fitAt(c, t0, F, alloc, items, ctx){
+export function fitAt(c, t0, F, alloc, items, ctx, late = false){
   const {o, r} = c, {today, span, PS, S} = ctx;
   const open = shiftISO(today, t0);
   // No more than perPeriod new accounts in one pay period, when a cap is set.
   if(PS.perPeriod > 0 && items.filter(x => x.open === open).length >= PS.perPeriod) return null;
   const biz = isBusinessOffer(o);
-  const deps = biz ? [] : planDepositsFor(o, open, alloc);
+  const batch = !biz && (o.directDepositTotal || 0) > 0;
+  if(batch && !late && !batchClear(open, items, ctx.pending)) return null;
+  const deps = biz ? [] : planDepositsFor(o, open, alloc, late);
   if(!deps) return null;
   const extra = (r.extraDeps || []).map(x => ({payrollDate: shiftISO(open, x.day), amount: x.amt}));
   const moved = biz && o.directDepositTotal ? [{payrollDate: open, amount: o.directDepositTotal}] : [];
   const f = offerFloat(r, deps.concat(extra, moved), open);
   for(let t = 0; t < f.length && t0 + t < span; t++) if(F[t0 + t] + f[t] > S.floatLimit + 0.005) return null;
-  return {open, deps, f, t0};
+  return {open, deps, f, t0, batch: batch && !late};
+}
+// The early-opening exception, worked out the same way every time: an offer
+// that needs direct deposit, couldn't open on any day before it ends with its
+// deposit joining that day's paycheck, opens on the latest day it still can,
+// before it ends, with its deposits starting on the first paycheck with room.
+// The days one offer tries: the plan's days, and its last day if it ends.
+export function offerDays(o, ctx){
+  const t = o.expires ? isoDiff(ctx.today, o.expires) : -1;
+  return t > 0 && t <= ctx.H && !ctx.days.includes(t) ? ctx.days.concat([t]).sort((a, b) => a - b) : ctx.days;
+}
+export function fitEarly(c, from, F, alloc, items, ctx){
+  const {o, p} = c, {today, H} = ctx;
+  if(!o.expires || isBusinessOffer(o) || !(o.directDepositTotal > 0) || isoDiff(today, o.expires) > H) return null;
+  const last = isoDiff(today, o.expires);
+  for(const t0 of offerDays(o, ctx).filter(t => t >= from && t <= last).reverse()){
+    if(eligibility(o, p, shiftISO(today, t0)).state !== 'ok') continue;
+    const placed = fitAt(c, t0, F, alloc, items, ctx, true);
+    if(placed){
+      placed.early = {ends: o.expires, joins: placed.deps[0].payrollDate, target: ddTarget(placed.open)};
+      return placed;
+    }
+  }
+  return null;
+}
+function addPlaced(placed, F, alloc, span){
+  placed.deps.forEach(x => alloc.set(x.payrollDate, cents((alloc.get(x.payrollDate) || 0) + x.amount)));
+  for(let t = 0; t < placed.f.length && placed.t0 + t < span; t++) F[placed.t0 + t] += placed.f[t];
 }
 export function placeInOrder(order, ctx){
-  const {today, H, span, interval} = ctx;
+  const {today, span} = ctx;
   const F = ctx.F0.slice(), alloc = new Map(ctx.alloc0);
   const taken = [], items = [], notFit = [], notEligible = [];
   for(const c of order){
     const {o, r, p} = c;
     if(taken.some(t => t.person === p && bankMatch(t.institution, o.institution))) continue;
     let placed = null, everEligible = false;
-    for(let t0 = 0; t0 <= H && !placed; t0 += interval){
+    for(const t0 of offerDays(o, ctx)){
       const open = shiftISO(today, t0);
       if(o.expires && open > o.expires) break;   // must open before the offer ends
       const e = eligibility(o, p, open);
       if(e.state !== 'ok') continue;
       everEligible = true;
-      placed = fitAt(c, t0, F, alloc, items, ctx);
+      if((placed = fitAt(c, t0, F, alloc, items, ctx))) break;
     }
+    if(!placed && everEligible) placed = fitEarly(c, 0, F, alloc, items, ctx);
     if(!placed){ (everEligible ? notFit : notEligible).push(c); continue; }
-    placed.deps.forEach(x => alloc.set(x.payrollDate, (alloc.get(x.payrollDate) || 0) + x.amount));
-    for(let t = 0; t < placed.f.length && placed.t0 + t < span; t++) F[placed.t0 + t] += placed.f[t];
+    addPlaced(placed, F, alloc, span);
     taken.push({person: p, institution: o.institution});
-    items.push({key: planKey(o, p), offer: o, person: p, r, open: placed.open, deps: placed.deps,
-      peak: placed.f.reduce((m, v) => Math.max(m, v), 0)});
+    items.push({key: planKey(o, p), offer: o, person: p, r, open: placed.open, deps: placed.deps, batch: placed.batch,
+      early: placed.early || null, peak: placed.f.reduce((m, v) => Math.max(m, v), 0)});
   }
   return {items, notFit, notEligible, F, net: items.reduce((s, x) => s + x.r.net, 0)};
 }
@@ -671,7 +755,8 @@ export function planContext(today, H){
   const alloc0 = new Map();
   accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
   return {today, H, span, PS, S, F0: floatSchedule(today, span), alloc0,
-    interval: (config.paycheck || {}).intervalDays || 14};
+    interval: (config.paycheck || {}).intervalDays || 14,
+    days: planDays(today, H), pending: pendingBatches(today)};
 }
 export function buildPlanNow(today, H){
   const ctx = planContext(today, H);
@@ -687,9 +772,16 @@ export function buildPlanNow(today, H){
   const moved = new Set();
   const keyOf = c => planKey(c.o, c.p);
   const lastDay = shiftISO(today, H);
-  for(const c of best.notFit.filter(c => c.o.expires && c.o.expires >= today)){
-    if(best.items.some(x => x.key === keyOf(c))) continue;
-    if(!placeInOrder([c], ctx).items.length) continue;   // can't fit even alone
+  // The same goes for one that would only fit by opening early (before a
+  // paycheck can take its deposit): it moves ahead when that lets it join one.
+  const early = res => res.items.filter(x => x.early).length;
+  const isEarly = (res, c) => res.items.some(x => x.key === keyOf(c) && x.early);
+  const ending = order.filter(c => c.o.expires && c.o.expires >= today && (best.notFit.includes(c) || isEarly(best, c)));
+  for(const c of ending){
+    const wasEarly = isEarly(best, c);
+    if(!wasEarly && best.items.some(x => x.key === keyOf(c))) continue;
+    const alone = placeInOrder([c], ctx);
+    if(!alone.items.length || (wasEarly && early(alone))) continue;   // can't fit (on time) even alone
     const pos = new Map(order.map((x, i) => [keyOf(x), i]));
     const mine = pos.get(keyOf(c));
     // Offers that must stay in the plan: those with an end date inside its horizon.
@@ -704,7 +796,7 @@ export function buildPlanNow(today, H){
     for(const i of spots.slice(0, 8)){
       const tryOrder = rest.slice(0, i).concat([c], rest.slice(i));
       const res = placeInOrder(tryOrder, ctx);
-      if(!res.items.some(x => x.key === keyOf(c))) continue;
+      if(!res.items.some(x => x.key === keyOf(c)) || (wasEarly ? early(res) >= early(best) : early(res) > early(best))) continue;
       if(mustKeep.every(k => res.items.some(x => x.key === k))){ keep = {order: tryOrder, res}; break; }
       if(res.net > best.net + 0.005 && (!richer || res.net > richer.res.net)) richer = {order: tryOrder, res};
     }
@@ -777,7 +869,7 @@ export function longStart(c, today){
 // run saved there (`base`), so a swap late in the order doesn't redo the start.
 // With `keep`, saves the state before each position for the next runs.
 export function placeLong(order, ctx, from = 0, base = null, keep = false){
-  const {today, H, span, interval} = ctx;
+  const {today, H, span} = ctx;
   const cp = base && from > 0 ? base.saved[from] : null;
   const F = cp ? cp.F.slice() : ctx.F0.slice(), alloc = new Map(cp ? cp.alloc : ctx.alloc0);
   const items = cp ? base.items.slice(0, cp.items) : [], notFit = cp ? base.notFit.slice(0, cp.notFit) : [];
@@ -789,18 +881,22 @@ export function placeLong(order, ctx, from = 0, base = null, keep = false){
     if(keep) saved[i] = {F: F.slice(), alloc: new Map(alloc), items: items.length, notFit: notFit.length, notEligible: notEligible.length};
     let start = c.start.start, k = 0, first = true;
     while(start && start <= end && k < c.start.limit){
-      let placed = null;
-      for(let t0 = Math.ceil(Math.max(0, isoDiff(today, start)) / interval) * interval; t0 <= H && !placed; t0 += interval){
+      let placed = null, ok = false;
+      const from = Math.max(0, isoDiff(today, start));
+      for(const t0 of offerDays(c.o, ctx)){
+        if(t0 < from) continue;
         const open = shiftISO(today, t0);
         if(first && c.o.expires && open > c.o.expires) break;   // the first one must open before the offer ends
         if(first && c.start.check && eligibility(c.o, c.p, open).state !== 'ok') continue;
-        placed = fitAt(c, t0, F, alloc, items, ctx);
+        ok = true;
+        if((placed = fitAt(c, t0, F, alloc, items, ctx))) break;
       }
+      if(!placed && first && ok) placed = fitEarly(c, from, F, alloc, items, ctx);
       if(!placed) break;
-      placed.deps.forEach(x => alloc.set(x.payrollDate, (alloc.get(x.payrollDate) || 0) + x.amount));
-      for(let t = 0; t < placed.f.length && placed.t0 + t < span; t++) F[placed.t0 + t] += placed.f[t];
+      addPlaced(placed, F, alloc, span);
       k++;
       items.push({key: planKey(c.o, c.p) + (k > 1 ? '|' + k : ''), offer: c.o, person: c.p, r: c.r, open: placed.open, deps: placed.deps,
+        batch: placed.batch, early: placed.early || null,
         peak: placed.f.reduce((m, v) => Math.max(m, v), 0), cycle: k,
         comesBack: !!(c.o.expires && placed.open > c.o.expires), firm: isoDiff(today, placed.open) < FIRM_DAYS});
       first = false;
@@ -830,7 +926,9 @@ export function buildLongPlan(today, tries = LONG_TRIES, sig = null){
     if(!st){ cannot.push(c); return; }
     cands.push({...c, start: st, perMonth: c.r.net / loopMonths(c.o, c.r)});
   });
-  const score = res => res.net - res.items.reduce((s, x) => s + x.r.minutes, 0) / 1e6;
+  // Opening early (before a paycheck can take the deposit) is the exception,
+  // so of two orders with the same dollars, the one with fewer wins.
+  const score = res => res.net - res.items.filter(x => x.early).length - res.items.reduce((s, x) => s + x.r.minutes, 0) / 1e6;
   let n = 0;
   // A try re-places only from the first position it changed; the best order's
   // saved states are kept for that.

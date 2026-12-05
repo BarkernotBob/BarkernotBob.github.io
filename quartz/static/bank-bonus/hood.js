@@ -15,7 +15,8 @@ export function planTime(x){
   const M = {...rankSettings().minutes, ...timeOverrides(x.offer)};
   const deps = (x.deps || []).slice().sort((a, b) => a.payrollDate.localeCompare(b.payrollDate));
   let changes = 0;
-  for(let i = 1; i < deps.length; i++) if(Math.abs(deps[i].amount - deps[i - 1].amount) > 0.005) changes++;
+  // A last deposit a few cents off the rest (an uneven split) is no change.
+  for(let i = 1; i < deps.length; i++) if(Math.abs(deps[i].amount - deps[i - 1].amount) >= 1) changes++;
   return {best: x.r.minutes, now: x.r.minutes + changes * M.transfer, changes};
 }
 // Why a reopen can go where it is, from the offer's terms.
@@ -25,8 +26,25 @@ export function reopenWhy(o){
   return m ? `${m} month${m === 1 ? '' : 's'} after ${from}` : 'once the last one is closed';
 }
 export function pct(v){ return `${Math.round((v || 0) * 1000) / 10}%`; }
+// A planned account's paycheck deposits: one amount every paycheck from the
+// first to the last, as payroll is set up, or each one when they differ.
+export function depositsText(deps){
+  if(!deps.length) return 'none';
+  const same = deps.length > 1 && deps.every(d => Math.abs(d.amount - deps[0].amount) < 1);
+  // Cents show when there are any, since that's the amount payroll is set to.
+  const amt = v => Math.abs(v - Math.round(v)) < 0.005 ? dollars(v) : money(v);
+  return same ? `${amt(deps[0].amount)} a paycheck, ${fmtDate(deps[0].payrollDate)} to ${fmtDate(deps[deps.length - 1].payrollDate)} (${deps.length} paychecks)`
+    : deps.map(d => `${fmtDate(d.payrollDate)} ${amt(d.amount)}`).join(', ');
+}
+// Why a planned account opens before a paycheck can take its deposit.
+export function earlyWhy(x){
+  const e = x.early;
+  return e.joins === e.target
+    ? `Opens while an earlier account's first paycheck is still to come, because the offer ends ${fmtDate(e.ends)}`
+    : `Opens early because the offer ends ${fmtDate(e.ends)}, before a paycheck can take its deposit`;
+}
 export function planItemHTML(x){
-  const deps = x.deps.length ? x.deps.map(d => `${fmtDate(d.payrollDate)} ${dollars(d.amount)}`).join(', ') : 'none';
+  const deps = depositsText(x.deps);
   const fee = x.r.feeCost || 0;
   return `<div class="plan-item">
     <div class="plan-when">${esc(fmtDate(x.open))} · ${esc(x.offer.institution)} (${esc(x.person)})</div>
@@ -34,6 +52,7 @@ export function planItemHTML(x){
     <div class="plan-sub">${isBusinessOffer(x.offer) ? `Business deposit: ${x.offer.directDepositTotal ? dollars(x.offer.directDepositTotal) + ' moved in when you open it' : 'none'}` : `Paycheck deposits: ${esc(deps)}`}</div>
     <div class="plan-sub">${(t => `Time: ${esc(fmtMinutes(t.best))} best case${t.changes ? `, ${esc(fmtMinutes(t.now))} now: the deposit split changes ${t.changes === 1 ? 'once' : t.changes + ' times'}` : ''}`)(planTime(x))}</div>
     ${x.movedUp ? `<div class="plan-sub rank-ends">Moved up because it ends ${esc(fmtDate(x.offer.expires))}</div>` : ''}
+    ${x.early ? `<div class="plan-sub rank-ends">${esc(earlyWhy(x))}</div>` : ''}
     ${x.cycle > 1 ? `<div class="plan-sub">Reopen ${x.cycle - 1}: ${esc(reopenWhy(x.offer))}</div>` : ''}
     ${x.comesBack ? `<div class="plan-sub rank-ends">Counts on ${esc(x.offer.institution)} bringing this offer back after ${esc(fmtDate(x.offer.expires))}</div>` : ''}
     ${x.cycle === 1 && !reopenRule(x.offer) && x.firm !== undefined ? `<div class="plan-sub">No reopen rule on file, so it counts once</div>` : ''}

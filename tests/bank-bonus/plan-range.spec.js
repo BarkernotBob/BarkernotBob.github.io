@@ -36,7 +36,7 @@ test('a year in the plan counts what opened, is planned and is suggested, before
   await expect(dlg.locator('.plan-item')).toHaveCount(4)
   const pick = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_plan_range')))
   expect(pick).toEqual({ kind: 'year', y: 0 })
-  await dlg.getByRole('button', { name: 'Close' }).click()
+  await dlg.getByRole('button', { name: 'Close', exact: true }).click()
   // The card on the Offers tab keeps the dates.
   await expect(page.locator('#section-offers .plan-card')).toContainText('$3,000 before tax from accounts opened 01/01/26 to 12/31/26')
   expect(errors).toEqual([])
@@ -66,7 +66,7 @@ test('any from and to dates, past ones included', async ({ page }) => {
   await expect(dlg.locator('.plan-acct')).toHaveCount(1)
   await expect(dlg.locator('.plan-acct')).toContainText('Closed Cooperative (Sam)')
   await expect(dlg.locator('.plan-item')).toHaveCount(0)
-  await dlg.getByRole('button', { name: 'Close' }).click()
+  await dlg.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page.locator('#section-offers .plan-card')).toContainText("These dates are past, so there's nothing new to plan.")
   expect(errors).toEqual([])
 })

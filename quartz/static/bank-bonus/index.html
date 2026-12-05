@@ -133,6 +133,9 @@
 
     .modal-ov { position: fixed; inset: 0; background: rgba(10,12,16,0.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; z-index: 999; padding: 16px; animation: fadeIn .15s ease; }
     .modal-card { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; padding: 24px; max-width: 520px; width: 100%; box-shadow: var(--shadow-md); max-height: 90vh; overflow: auto; }
+    .modal-top { position: sticky; top: 0; height: 0; display: flex; justify-content: flex-end; z-index: 2; }
+    .modal-x { width: 40px; height: 40px; min-height: 40px; padding: 0; margin: -16px -14px 0 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 22px; line-height: 1; background: var(--surface); color: var(--muted); border: 1px solid var(--border); box-shadow: var(--shadow-sm); flex: none; }
+    .modal-x:hover, .modal-x:active { background: var(--surface-2); color: var(--text); }
     .modal-card p { margin: 0 0 16px; }
     .modal-card input, .modal-card select { width: 100%; margin-bottom: 12px; }
 
@@ -610,7 +613,9 @@ document.addEventListener('keydown', e => {
 function modal(innerHtml){
   return new Promise(resolve => {
     const o = el('div', {class:'modal-ov'});
-    o.innerHTML = `<div class="modal-card">${innerHtml}</div>`;
+    // Every dialog gets a close button that stays in view while its content
+    // scrolls: a tall one (the opening plan) leaves little backdrop to tap.
+    o.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true"><div class="modal-top"><button type="button" class="modal-x" aria-label="Close dialog" title="Close">×</button></div>${innerHtml}</div>`;
     // Detach AFTER the caller has resumed, not before. Callers that collect
     // input (addAccount, addOffer) read their fields on the line after
     // `await modal(...)`; removing the overlay here left them reading `.value`
@@ -635,9 +640,13 @@ function modal(innerHtml){
     const focusEl = o.querySelector('[autofocus]') || o.querySelector('input, select, textarea');
     // Only if focus hasn't already moved into the dialog: a late focus() would
     // pull a fast typist (or a test) back to the first field mid-entry.
-    if(focusEl) setTimeout(() => { if(!o.contains(document.activeElement)) focusEl.focus(); }, 30);
+    // Not on touch screens: focusing a field there pops the keyboard or a
+    // date picker over the dialog before you've read it.
+    const touch = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+    if(focusEl && !touch) setTimeout(() => { if(!o.contains(document.activeElement)) focusEl.focus(); }, 30);
     o.querySelectorAll('[data-mval]').forEach(b => b.addEventListener('click', () => close(b.getAttribute('data-mval'))));
     o.querySelectorAll('[data-mcancel]').forEach(b => b.addEventListener('click', () => close(null)));
+    o.querySelector('.modal-x').addEventListener('click', () => close(null));
   });
 }
 

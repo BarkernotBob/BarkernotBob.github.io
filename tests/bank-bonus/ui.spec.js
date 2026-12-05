@@ -30,3 +30,21 @@ test('on a phone, an odd button out takes the whole first row', async ({ page })
   const imp = await page.getByRole('button', { name: /Import backup/ }).boundingBox()
   expect(Math.round(exp.y)).toBe(Math.round(imp.y))
 })
+
+// The tabs sit at the bottom on a phone and on a computer, as in the mockups
+// (Isaiah, Dec 5), and stay there when the page scrolls.
+for (const [name, viewport] of [['phone', null], ['computer', { width: 1300, height: 900 }]]) {
+  test(`on a ${name}, the tabs sit at the bottom of the screen`, async ({ page }, testInfo) => {
+    await bootApp(page, viewport ? { viewport } : {})
+    await goTab(page, 'offers')
+    const vh = page.viewportSize().height
+    const nav = await page.locator('nav#nav').boundingBox()
+    expect(Math.round(nav.y + nav.height)).toBe(vh)
+    await page.mouse.wheel(0, 2000)
+    await expect.poll(async () => Math.round((await page.locator('nav#nav').boundingBox()).y)).toBe(Math.round(nav.y))
+    // The last of the page can still scroll clear of the tabs.
+    const main = await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById('main')).paddingBottom))
+    expect(main).toBeGreaterThanOrEqual(nav.height)
+    await testInfo.attach(`tabs-${name}.png`, { body: await page.screenshot(), contentType: 'image/png' })
+  })
+}

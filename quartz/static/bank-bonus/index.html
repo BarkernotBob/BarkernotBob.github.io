@@ -44,7 +44,7 @@
       --shadow-sm: 0 1px 2px rgba(20,23,28,.06), 0 1px 1px rgba(20,23,28,.04);
       --shadow-md: 0 8px 24px rgba(20,23,28,.10);
       --radius: 14px; --radius-sm: 9px; --pill: 999px;
-      --bar-h: 56px; --tab-h: 50px; --safe-top: env(safe-area-inset-top, 0px);
+      --bar-h: 56px; --tab-h: 56px; --safe-top: env(safe-area-inset-top, 0px);
     }
     html[data-theme="dark"] {
       --bg: #0b0c0f; --surface: #15171c; --surface-2: #1c1f26; --surface-3: #262a33;
@@ -82,13 +82,15 @@
     .icon-btn:hover { background: var(--surface-2); border-color: var(--border-strong); }
     .icon-btn:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
 
-    /* ---- Tab bar (horizontally scrollable on small screens) ---- */
-    nav { background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: calc(var(--bar-h) + var(--safe-top)); z-index: 100;
+    /* ---- Tab bar: fixed to the bottom on every screen, as in the mockups (Isaiah, Dec 5) ---- */
+    nav { background: var(--surface); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: saturate(180%) blur(12px);
+      border-top: 1px solid var(--border); position: fixed; left: 0; right: 0; bottom: 0; z-index: 100;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
       display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
     nav::-webkit-scrollbar { display: none; }
     nav button { flex: 1 1 0; min-width: 0; background: none; border: none; padding: 0 8px; cursor: pointer; font-size: 14px; font-weight: 500;
-      border-bottom: 2px solid transparent; color: var(--muted); height: var(--tab-h); white-space: nowrap; transition: color .12s; }
-    nav button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+      border-top: 2px solid transparent; color: var(--muted); height: var(--tab-h); white-space: nowrap; transition: color .12s; }
+    nav button.active { color: var(--accent); border-top-color: var(--accent); font-weight: 600; }
     nav button:hover, nav button:active { color: var(--text); background: none; transform: none; }
     .icon-btn svg { width: 18px; height: 18px; display: block; }
     .icon-btn.active { color: var(--accent); border-color: var(--accent); }
@@ -137,7 +139,7 @@
     input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
     ::placeholder { color: var(--faint); }
 
-    .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(8px); background: #1c1f26; color: #fff; padding: 12px 18px; border-radius: 10px; opacity: 0; transition: opacity .2s, transform .2s; z-index: 1000; box-shadow: var(--shadow-md); font-size: 14px; font-weight: 500; max-width: calc(100vw - 32px); }
+    .toast { position: fixed; bottom: calc(var(--tab-h) + 16px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%) translateY(8px); background: #1c1f26; color: #fff; padding: 12px 18px; border-radius: 10px; opacity: 0; transition: opacity .2s, transform .2s; z-index: 1000; box-shadow: var(--shadow-md); font-size: 14px; font-weight: 500; max-width: calc(100vw - 32px); }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
     .modal-ov { position: fixed; inset: 0; background: rgba(10,12,16,0.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; z-index: 999; padding: 16px; animation: fadeIn .15s ease; }
@@ -391,7 +393,7 @@
     .step-soon-head { font-size: 12px; color: var(--muted); margin: 8px 0 2px; }
     .step-soon { opacity: 0.75; }
     .decline-reasons { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-    .detail-back-bar { position: sticky; top: calc(var(--bar-h) + var(--safe-top) + var(--tab-h)); z-index: 99; padding: 8px 0 4px; background: var(--bg); }
+    .detail-back-bar { position: sticky; top: calc(var(--bar-h) + var(--safe-top)); z-index: 99; padding: 8px 0 4px; background: var(--bg); }
     .checkbox { margin: 0; width: 18px; height: 18px; accent-color: var(--accent); flex: 0 0 auto; }
     .reminder-list { margin-top: 12px; }
     .reminder-item { background: var(--surface-2); padding: 11px 12px; border-radius: var(--radius-sm); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13.5px; }

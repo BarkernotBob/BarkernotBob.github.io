@@ -30,7 +30,7 @@ test('Today lists the steps due, and Done records them', async ({ page }) => {
   const card = page.locator('#section-today .card', { hasText: '✅ Steps' })
   await expect(card.locator('.list-item:not(.step-soon)')).toHaveCount(3)
   await expect(card).toContainText('Set up direct deposit with payroll')
-  await expect(card).toContainText('Link your hub account for transfers in and out')
+  await expect(card).toContainText('Link your main bank account')
   await expect(card).toContainText('Turn on e-statements')
   // Alerts were already ticked on the old checklist, so they count as done.
   await expect(card).not.toContainText('Turn on alerts')
@@ -39,7 +39,7 @@ test('Today lists the steps due, and Done records them', async ({ page }) => {
   await expect(soon.nth(0)).toContainText('Move in $500 for the minimum balance')
   await expect(soon.nth(1)).toContainText('Check the $1,000 deposit landed')
 
-  await card.locator('.list-item', { hasText: 'Link your hub account' }).getByRole('button', { name: 'Done' }).click()
+  await card.locator('.list-item', { hasText: 'Link your main bank account' }).getByRole('button', { name: 'Done' }).click()
   await expect.poll(async () => (await stored(page)).find((a) => a.id === 'a_new').stepsDone).toEqual({ hub: '2026-12-12' })
   expect(errors, errors.join('\n')).toEqual([])
 })

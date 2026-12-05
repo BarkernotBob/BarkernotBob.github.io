@@ -141,12 +141,17 @@ function toast(msg, ms=2600){
 }
 
 // --------- Theme (light / dark) ---------
+const THEME_ICON = {
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
+};
 function applyTheme(){
   const stored = localStorage.getItem('bb_theme');
   const dark = stored ? stored === 'dark'
     : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  const btn = $('#themeBtn'); if(btn) btn.textContent = dark ? '☀️' : '🌙';
+  const btn = $('#themeBtn');
+  if(btn){ btn.innerHTML = dark ? THEME_ICON.sun : THEME_ICON.moon; btn.setAttribute('aria-label', dark ? 'Use light theme' : 'Use dark theme'); }
 }
 function toggleTheme(){
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
@@ -183,13 +188,13 @@ function modalOpen(){ return !!document.querySelector('.modal-ov:not([data-closi
 // --------- Keyboard shortcuts ---------
 const TAB_KEYS = {'t':'today','a':'active','p':'planned','o':'offers','c':'calendar','r':'reports','s':'settings'};
 function showShortcuts(){
-  modal(`<p><strong>⌨ Keyboard shortcuts</strong></p>
+  modal(`<p><strong>Keyboard shortcuts</strong></p>
     <table class="sc-table" style="width:100%;font-size:13px">
-      <tr><td><kbd>T</kbd><kbd>A</kbd><kbd>P</kbd><kbd>O</kbd><kbd>C</kbd><kbd>R</kbd><kbd>S</kbd></td><td>Jump to <u>T</u>oday / <u>A</u>ctive / <u>P</u>lanned / <u>O</u>ffers / <u>C</u>alendar / <u>R</u>eports / <u>S</u>ettings</td></tr>
-      <tr><td><kbd>n</kbd></td><td>New — account (Active/Planned) or offer (Offers)</td></tr>
+      <tr><td><kbd>T</kbd><kbd>A</kbd><kbd>P</kbd><kbd>O</kbd><kbd>C</kbd><kbd>R</kbd><kbd>S</kbd></td><td>Go to Today, Accounts, Planned accounts, Offers, Calendar, Reports, Settings</td></tr>
+      <tr><td><kbd>n</kbd></td><td>New account (Accounts) or offer (Offers)</td></tr>
       <tr><td><kbd>s</kbd></td><td>Save changes (while editing an account)</td></tr>
       <tr><td><kbd>e</kbd></td><td>Edit — focus the first field (while editing an account)</td></tr>
-      <tr><td><kbd>/</kbd></td><td>Focus the search box (Active / Planned)</td></tr>
+      <tr><td><kbd>/</kbd></td><td>Focus the search box (Accounts)</td></tr>
       <tr><td><kbd>Esc</kbd></td><td>Exit a text field, close a dialog, or go back from an account</td></tr>
       <tr><td><kbd>?</kbd></td><td>Show this help</td></tr>
     </table>
@@ -764,13 +769,14 @@ const RENDERERS = {
 
 function show(tab){
   $$('.section').forEach(s => s.classList.remove('active'));
-  $$('.nav-btn').forEach(b => b.classList.remove('active'));
+  $$('[data-tab]').forEach(b => b.classList.remove('active'));
   const section = $(`#section-${tab}`);
   if(section) {
     section.classList.add('active');
-    const navBtn = $(`[data-tab="${tab}"]`);
-    if(navBtn){ navBtn.classList.add('active');   // detail view has no nav button
-      navBtn.scrollIntoView({inline: 'center', block: 'nearest'}); }   // keep active tab visible on the scrollable mobile bar
+    // Planned accounts live under the Accounts tab; Settings is the gear in the
+    // top bar. The detail view has no button.
+    const navBtn = $(`[data-tab="${tab === 'planned' ? 'active' : tab}"]`);
+    if(navBtn) navBtn.classList.add('active');
     if(tab !== 'detail'){ lastTab = tab; localStorage.setItem('bb_tab', tab); }  // remember tab across refreshes
     const fn = RENDERERS[tab];
     if(fn) fn();
@@ -1071,7 +1077,7 @@ function offerPeople(o){ return o && o.person ? [o.person] : personalPeople(); }
 function eligibilityLine(offer){
   const people = offerPeople(offer);
   if(!people.length) return '';
-  const icon = {ok: '✓', has: '•', wait: '⏳', check: '?'};
+  const icon = {ok: '✓', has: '•', wait: '◷', check: '?'};
   return `<div class="elig">${people.map(p => {
     const e = eligibility(offer, p);
     return `<span class="elig-item elig-${e.state}">${icon[e.state]} ${esc(p)}: ${esc(e.label)}</span>`;
@@ -1266,7 +1272,7 @@ function floatCardHTML(){
   for(let t = 0; t < F.length; t++) if(F[t] > peak + 0.005){ peak = F[t]; peakAt = t; }
   const over = used > limit + 0.005;
   let html = `<div class="card float-card">
-    <div class="card-header">💵 Float: ${dollars(used)} of ${dollars(limit)}</div>
+    <div class="card-header">Float: ${dollars(used)} of ${dollars(limit)}</div>
     <div class="float-bar${over ? ' float-over' : ''}"><div style="width:${pct}%"></div></div>
     <p class="float-sum">${over ? `${dollars(used - limit)} over your limit` : `${dollars(limit - used)} free`} · ${rows.length} account${rows.length === 1 ? '' : 's'} holding cash${peak > 0.5 ? ` · with planned accounts it peaks at ${dollars(peak)} on ${esc(fmtDate(shiftISO(today, peakAt)))}` : ''}</p>`;
   if(!rows.length) html += `<p class="float-sum">No open account is holding cash right now.</p>`;
@@ -1705,7 +1711,7 @@ function getStartedHTML(){
   const step = (n, title, text, btn) => `<div class="gs-step"><div class="gs-n">${n}</div><div class="gs-body">
     <div class="gs-title">${title}</div><div class="gs-text">${text}</div>${btn}</div></div>`;
   return `<div class="card gs-card">
-    <div class="card-header">👋 Get started</div>
+    <div class="card-header">Get started</div>
     <p class="gs-text" style="margin:0 0 12px">This app finds bank bonuses worth your time, plans when to open each one around your paychecks, and reminds you what each account still needs.</p>
     ${step(1, 'Tell it about your paycheck', 'Who you open accounts for, how much each paycheck is and when it lands, your tax rate, and how much cash you can leave parked in bank accounts.',
       `<button class="sec" data-action="show" data-a1="settings">Open Settings</button>`)}
@@ -1757,7 +1763,7 @@ function accountSteps(a){
   const opened = d.opened;
   if(!opened) return steps;
   const soon = shiftISO(opened, 3);
-  add('hub', 'Link your hub account for transfers in and out', soon, done.hub);
+  add('hub', 'Link your main bank account', soon, done.hub);
   add('alerts', 'Turn on alerts for deposits, transfers and sign-ins', soon, done.alerts || (t.alerts ? opened : null));
   add('estatements', 'Turn on e-statements', soon, done.estatements || (t.estatements ? opened : null));
   if((a.directDepositTotal || 0) > 0){
@@ -1783,7 +1789,7 @@ function accountSteps(a){
   if(dl.minBalUntil && dl.minBalUntil > outOn) outOn = dl.minBalUntil;
   if(outOn > closeOn) outOn = closeOn;
   const keep = r.mode === 'sweep' && r.feeBal > 0 ? `, leaving ${dollars(r.feeBal)} so there's no fee` : '';
-  add('moveOut', `Move the money out to your hub account${keep}`, outOn, done.moveOut);
+  add('moveOut', `Transfer money to your main bank account${keep}`, outOn, done.moveOut);
   add('close', 'Close the account', closeOn, a.status === 'closed' ? (d.closed || opened) : null);
   if((a.referralValue || 0) > 0) add('referrals', 'Send your referral link', null, done.referrals || (t.referrals ? opened : null));
   return steps;
@@ -1984,7 +1990,7 @@ function setNavBadge(count){
   let b = tab.querySelector('.badge');
   if(!b){
     if(!count) return;
-    tab.innerHTML = '<span class="ic">🗓</span>Today<span class="badge"></span>';
+    tab.innerHTML = 'Today<span class="badge"></span>';
     b = tab.querySelector('.badge');
   }
   b.textContent = count;
@@ -2021,7 +2027,7 @@ function nudgeOnOpen(){
   if(due.ddCleared.length) parts.push(`${due.ddCleared.length} DD cleared`);
   const dueDl = due.deadlines.filter(x => x.late === 0).length;
   if(dueDl) parts.push(`${dueDl} deadline${dueDl > 1 ? 's' : ''}`);
-  const title = `🏦 ${due.count} need${due.count === 1 ? 's' : ''} attention`;
+  const title = `Bank bonuses: ${due.count} need${due.count === 1 ? 's' : ''} attention`;
   const opts = { body: parts.join(' · '), tag: 'bb-due-'+today,
     icon: '/static/bank-bonus/icon-192.png', badge: '/static/bank-bonus/icon-192.png' };
   try {
@@ -2052,7 +2058,7 @@ function render_today(){
       const p = accounts.filter(a => a.status === 'planned').length;
       const c = accounts.filter(a => a.status === 'closed').length;
       html = `<div class="card">
-        <div class="card-header">✅ Nothing due today</div>
+        <div class="card-header">Nothing due today</div>
         <p style="margin:0 0 12px;color:var(--muted)">You're all caught up. Your ${accounts.length} accounts are still here:</p>
         <div class="summary-strip" style="margin:0 0 12px">
           <div class="stat"><div class="stat-label">Open</div><div class="stat-value">${o}</div></div>
@@ -2068,7 +2074,7 @@ function render_today(){
     }
   } else {
     if(toOpen.length) {
-      html += '<div class="card"><div class="card-header">📖 Accounts to Open</div>';
+      html += '<div class="card"><div class="card-header">Accounts to open</div>';
       toOpen.forEach(a => {
         html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})${lateNote(a.late)}<br><span style="font-size:12px;color:var(--muted)">${money(a.bonus)} bonus, ${money(a.directDepositTotal)} DD</span></div><span style="color:var(--faint);font-size:18px">›</span></div>`;
       });
@@ -2076,7 +2082,7 @@ function render_today(){
     }
 
     if(steps.length || stepsSoon.length) {
-      html += '<div class="card"><div class="card-header">✅ Steps</div>';
+      html += '<div class="card"><div class="card-header">Steps</div>';
       const row = (x, soon) => {
         const a = x.account;
         const when = soon ? ` <span style="color:var(--muted)">${esc(stepWhen(x, todayISO()))}</span>` : (x.late ? lateNote(x.late) : ' <span style="color:var(--muted)">today</span>');
@@ -2094,7 +2100,7 @@ function render_today(){
     }
 
     if(reopen.length) {
-      html += '<div class="card"><div class="card-header">🔁 Eligible to Reopen</div>';
+      html += '<div class="card"><div class="card-header">Eligible to reopen</div>';
       reopen.forEach(a => {
         const since = a.late ? `since ${fmtDate(a.reopenOn)}` : 'from today';
         const note = a.status === 'open' ? `Eligible ${since}; this account is still open`
@@ -2105,7 +2111,7 @@ function render_today(){
     }
 
     if(toClose.length) {
-      html += '<div class="card"><div class="card-header">🔒 Accounts to Close</div>';
+      html += '<div class="card"><div class="card-header">Accounts to close</div>';
       toClose.forEach(a => {
         html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})${lateNote(a.late)}</div><span style="color:var(--faint);font-size:18px">›</span></div>`;
       });
@@ -2113,7 +2119,7 @@ function render_today(){
     }
 
     if(deadlines.length) {
-      html += '<div class="card"><div class="card-header">⏳ Deadlines</div>';
+      html += '<div class="card"><div class="card-header">Deadlines</div>';
       deadlines.forEach(x => {
         const a = x.account;
         const what = x.kind === 'req' ? 'Requirements due' : 'Minimum balance hold ends';
@@ -2124,7 +2130,7 @@ function render_today(){
     }
 
     if(reminders.length) {
-      html += '<div class="card"><div class="card-header">⏰ Reminders</div>';
+      html += '<div class="card"><div class="card-header">Reminders</div>';
       reminders.forEach(r => {
         html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(r.accountId)}"><div><strong>${esc(r.institution)}</strong> (${esc(r.person)})${lateNote(r.late)}<br><span style="font-size:13px">${esc(r.note)}</span></div><div style="display:flex;align-items:center;gap:8px"><button class="sec" data-stop="1" data-action="markReminderDone" data-a1="${esc(r.accountId)}" data-a2="${esc(r.id)}">Done</button><span style="color:var(--faint);font-size:18px">›</span></div></div>`;
       });
@@ -2132,7 +2138,7 @@ function render_today(){
     }
 
     if(ddCleared.length) {
-      html += '<div class="card"><div class="card-header">✅ First DD Cleared (Yesterday)</div>';
+      html += '<div class="card"><div class="card-header">First direct deposit cleared yesterday</div>';
       ddCleared.forEach(a => {
         html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})</div><span style="color:var(--faint);font-size:18px">›</span></div>`;
       });
@@ -2188,11 +2194,10 @@ function filterBarHTML(tab){
     `<button class="chip ${f.person===p?'active':''}" data-action="setPersonFilter" data-a1="${esc(tab)}" data-a2="${esc(p)}">${p==='all'?'Everyone':esc(p)}</button>`).join('');
   const addLabel = tab==='active' ? '+ Add Account' : '+ Add Planned';
   const addStatus = tab==='active' ? 'open' : 'planned';
-  const statusChips = tab === 'active' ? `<div class="chips">
-      <button class="chip ${(f.status||'open')==='open'?'active':''}" data-action="setStatusFilter" data-a1="open">Open</button>
-      <button class="chip ${(f.status||'open')==='closed'?'active':''}" data-action="setStatusFilter" data-a1="closed">Closed</button>
-      <button class="chip ${(f.status||'open')==='declined'?'active':''}" data-action="setStatusFilter" data-a1="declined">Declined</button>
-    </div>` : '';
+  // Accounts holds every status; Planned is one of its chips (its own section).
+  const cur = tab === 'planned' ? 'planned' : (acctFilter.active.status || 'open');
+  const statusChips = `<div class="chips">${[['planned','Planned'],['open','Open'],['closed','Closed'],['declined','Declined']].map(([v, l]) =>
+      `<button class="chip ${cur===v?'active':''}" data-action="setStatusFilter" data-a1="${v}">${l}</button>`).join('')}</div>`;
   return `<div class="filter-bar">
       ${statusChips}
       <div class="chips">${personChips}</div>
@@ -2202,7 +2207,11 @@ function filterBarHTML(tab){
     </div>`;
 }
 function setPersonFilter(tab, person){ acctFilter[tab].person = person; const fn = RENDERERS[tab]; if(fn) fn(); }
-function setStatusFilter(status){ acctFilter.active.status = status; render_active(); }
+function setStatusFilter(status){
+  if(status === 'planned'){ show('planned'); return; }
+  acctFilter.active.status = status;
+  if(currentTab() === 'active') render_active(); else show('active');
+}
 function setSearchFilter(tab, q){
   acctFilter[tab].q = q;
   const ql = q.trim().toLowerCase();
@@ -2218,9 +2227,8 @@ function render_active(){
   const visible = accounts.filter(a => a.status === sf && matchPerson('active', a));
 
   if(accounts.filter(a => a.status === sf).length === 0){
-    const emptyMsg = sf === 'closed' ? 'No closed accounts yet.' : sf === 'declined' ? 'No declined applications.' : 'No active accounts yet.';
-    const cta = sf !== 'open' ? '' : `<div class="empty-cta"><button data-action="addAccount" data-a1="open">+ Add Account</button></div>`;
-    section.innerHTML = `<div class="empty">${emptyMsg}${cta}</div>`;
+    const emptyMsg = sf === 'closed' ? 'No closed accounts yet.' : sf === 'declined' ? 'No declined applications.' : 'No open accounts yet.';
+    section.innerHTML = filterBarHTML('active') + `<div class="empty">${emptyMsg}</div>`;
     return;
   }
 
@@ -2275,8 +2283,7 @@ function render_planned(){
   const planned = accounts.filter(a => a.status === 'planned' && matchPerson('planned', a));
 
   if(accounts.filter(a => a.status === 'planned').length === 0) {
-    section.innerHTML = `<div class="empty">No planned accounts yet.
-      <div class="empty-cta"><button data-action="addAccount" data-a1="planned">+ Add Planned</button></div></div>`;
+    section.innerHTML = filterBarHTML('planned') + `<div class="empty">No planned accounts yet.</div>`;
     return;
   }
 
@@ -2376,7 +2383,7 @@ function render_offers(){
   } else {
     const S = rankSettings();
     const free = S.floatLimit - floatInUse();
-    const GROUP_LABEL = ['', '? Terms missing', '◷ Waiting to reopen', '● Already have one', '✕ Had one, no reopen date', '⌂ Not in your state', '⌛ Offer ended'];
+    const GROUP_LABEL = ['', 'Terms missing', 'Waiting to reopen', 'Already have one', 'Had one, no reopen date', 'Not in your state', 'Offer ended'];
     const ranked = backlog.map(o => { const r = rankOffer(o); return {o, r, g: offerGroup(o, r)}; })
       .sort((x, y) => x.g - y.g || y.r.perHour - x.r.perHour);
     html += planSummaryHTML();
@@ -3156,9 +3163,9 @@ function render_settings(){
   html += `<div class="card">
     <div class="card-header">Your data &amp; sync</div>`;
   if(synced){
-    html += `<p class="small" style="margin:0 0 10px">☁️ <b>Synced to GitHub</b> — repo <code>${esc(LS.repo)}</code>${LS.login?(' · @'+esc(LS.login)):''}. Saved on every change; open on any device by connecting the same repo. <a href="#" data-prevent="1" data-action="disconnectGitHub">Disconnect</a></p>`;
+    html += `<p class="small" style="margin:0 0 10px"><b>Synced to GitHub</b> — repo <code>${esc(LS.repo)}</code>${LS.login?(' · @'+esc(LS.login)):''}. Saved on every change; open on any device by connecting the same repo. <a href="#" data-prevent="1" data-action="disconnectGitHub">Disconnect</a></p>`;
   } else {
-    html += `<p class="small" style="margin:0 0 10px">📱 <b>Saved on this device only.</b> Your data lives in this browser and is never sent anywhere. Clearing the browser erases it — back it up with <b>Export</b>, or turn on optional GitHub sync below.</p>`;
+    html += `<p class="small" style="margin:0 0 10px"><b>Saved on this device only.</b> Your data lives in this browser and is never sent anywhere. Clearing the browser erases it — back it up with <b>Export</b>, or turn on optional GitHub sync below.</p>`;
   }
   // Local backup / restore — works in either mode.
   html += `<div class="action-bar" style="margin:4px 0 6px">
@@ -3176,7 +3183,7 @@ function render_settings(){
     </div></div>`;
   // Optional GitHub sync (bring your own token) — only shown when local.
   if(!synced){
-    html += `<details style="margin-top:10px"><summary>☁️ Sync across devices with GitHub (optional)</summary>
+    html += `<details style="margin-top:10px"><summary>Sync across devices with GitHub (optional)</summary>
       <p class="small muted" style="margin:8px 0">One-time setup, then this device stays connected. Your token is stored only here and talks straight to GitHub — no middle-man server.</p>
       <ol class="small muted" style="margin:0 0 10px 18px;padding:0;line-height:1.5">
         <li>Make a free account at <a href="https://github.com/signup" target="_blank" rel="noopener">github.com/signup</a> (skip if you have one).</li>
@@ -3200,9 +3207,9 @@ function render_settings(){
   // forever (separate storage, exempt from Safari's 7-day wipe), and (2) unlocks
   // on-device notifications + the icon badge on iPhone.
   html += `<div class="card">
-    <div class="card-header">📲 Install on your device</div>
+    <div class="card-header">Install on your device</div>
     <p style="margin:-8px 0 12px;color:var(--muted);font-size:13px">Installing makes the app open like a normal app, keeps your data from being cleared, and is <b>required on iPhone</b> for reminders and the icon badge to work.</p>
-    <details><summary style="cursor:pointer;font-weight:600">📱 iPhone / iPad (Safari)</summary>
+    <details><summary style="cursor:pointer;font-weight:600">iPhone / iPad (Safari)</summary>
       <ol class="small muted" style="margin:8px 0 0 18px;padding:0;line-height:1.6">
         <li>Open this page in <b>Safari</b> (not Chrome).</li>
         <li>Tap the <b>Share</b> button (the square with an ↑ arrow).</li>
@@ -3211,13 +3218,13 @@ function render_settings(){
       </ol>
       <p style="margin:8px 0 0;color:var(--faint);font-size:12px">Why it matters: a Safari <i>tab</i> can have its saved data (including your sync token) wiped after 7 days of no use. The installed Home Screen app is exempt — your data and token stay put.</p>
     </details>
-    <details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">🤖 Android (Chrome)</summary>
+    <details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">Android (Chrome)</summary>
       <ol class="small muted" style="margin:8px 0 0 18px;padding:0;line-height:1.6">
         <li>Tap the <b>⋮</b> menu (top right).</li>
         <li>Tap <b>Install app</b> (or <b>Add to Home screen</b>) → <b>Install</b>.</li>
       </ol>
     </details>
-    <details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">💻 Desktop (Chrome / Edge)</summary>
+    <details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">Desktop (Chrome / Edge)</summary>
       <ol class="small muted" style="margin:8px 0 0 18px;padding:0;line-height:1.6">
         <li>Click the <b>install icon</b> (a monitor with a ↓) at the right of the address bar.</li>
         <li>Click <b>Install</b>.</li>
@@ -3227,10 +3234,10 @@ function render_settings(){
 
   // On-device reminders — local notification + icon badge, no account, no server.
   html += `<div class="card">
-    <div class="card-header">🔔 Reminders on this device</div>
+    <div class="card-header">Reminders on this device</div>
     <p style="margin:-8px 0 12px;color:var(--muted);font-size:13px">Free and private — no account, no GitHub. When you open the app it puts a count on the app icon and shows a notification for anything due today. Works offline.</p>
     ${notifButtonHTML()}
-    <p style="margin:12px 0 0;color:var(--faint);font-size:12px"><b>iPhone:</b> install the app first (see <b>📲 Install on your device</b> above) — notifications and the icon badge only work on the installed Home Screen app, never in a Safari tab. These appear <b>when you open the app</b>; for reminders that arrive while the app is closed, use email below.</p>
+    <p style="margin:12px 0 0;color:var(--faint);font-size:12px"><b>iPhone:</b> install the app first (see <b>Install on your device</b> above) — notifications and the icon badge only work on the installed Home Screen app, never in a Safari tab. These appear <b>when you open the app</b>; for reminders that arrive while the app is closed, use email below.</p>
   </div>`;
 
   // People — editable list that drives every Person dropdown.
@@ -3266,7 +3273,7 @@ function render_settings(){
   });
   html += `<div class="card">
     <div class="card-header">Paycheck schedule</div>
-    <p style="margin:-8px 0 14px;color:var(--muted);font-size:13px">Used by <b>⚡ Auto-suggest</b> and the <b>Calendar</b> to know your paydays and how much take-home each one is.</p>
+    <p style="margin:-8px 0 14px;color:var(--muted);font-size:13px">Used by <b>Auto-suggest</b> and the <b>Calendar</b> to know your paydays and how much take-home each one is.</p>
     <div class="label">Paycheck amount over time</div>
     <div class="reminder-list" style="margin-top:6px">${amtsHtml}</div>
     <div class="row" style="margin-top:8px">
@@ -3318,16 +3325,16 @@ function render_settings(){
   // owner (through a GitHub issue) on mornings when something new is due.
   if(synced){
   html += `<div class="card">
-    <div class="card-header">📧 Daily email (when the app is closed)</div>
+    <div class="card-header">Daily email (when the app is closed)</div>
     <p style="margin:-8px 0 12px;color:var(--muted);font-size:13px">On mornings when something new is due (a deposit to make, an account to open or close, a reminder or a deadline), GitHub emails you a short list. It goes to the email on your GitHub account, so there's nothing to set up.</p>
     <div class="action-bar" style="margin-top:4px">
-      <button class="sec" data-action="testNotification">📧 Send a test email</button>
+      <button class="sec" data-action="testNotification">Send a test email</button>
     </div>
     <p style="margin:8px 0 0;color:var(--muted);font-size:12px">The test arrives in a minute or two. If it doesn't, check that GitHub emails you about issues in your repos (GitHub → Settings → Notifications).</p>
   </div>`;
   } else {
     html += `<div class="card">
-      <div class="card-header">📧 Daily email (when the app is closed)</div>
+      <div class="card-header">Daily email (when the app is closed)</div>
       <p style="margin:0;color:var(--muted);font-size:13px">Turn on <b>GitHub sync</b> (in <b>Your data &amp; sync</b> above) and GitHub will email you on mornings when something new is due.</p>
     </div>`;
   }
@@ -3364,10 +3371,10 @@ function notifButtonHTML(){
   if(!('Notification' in window))
     return `<p style="margin:0;color:var(--muted);font-size:13px">This browser doesn't support notifications. The app-icon badge may still appear on an installed app.</p>`;
   if(Notification.permission === 'granted')
-    return `<p style="margin:0;color:var(--muted);font-size:13px">✅ Notifications are on. You'll get a nudge for anything due when you open the app.</p>`;
+    return `<p style="margin:0;color:var(--muted);font-size:13px">Notifications are on. You'll get a nudge for anything due when you open the app.</p>`;
   if(Notification.permission === 'denied')
-    return `<p style="margin:0;color:var(--muted);font-size:13px">🔕 Notifications are blocked in your browser/site settings. Re-allow them for this site to get nudges.</p>`;
-  return `<button data-action="enableNotifications">🔔 Turn on notifications</button>`;
+    return `<p style="margin:0;color:var(--muted);font-size:13px">Notifications are blocked in your browser/site settings. Re-allow them for this site to get nudges.</p>`;
+  return `<button data-action="enableNotifications">Turn on notifications</button>`;
 }
 async function enableNotifications(){
   if(!('Notification' in window)){ toast('Notifications not supported here'); return; }
@@ -3498,7 +3505,7 @@ async function testNotification(){
       method: 'POST', headers: ghHeaders(),
       body: JSON.stringify({ ref: await dataBranch(), inputs: { test: 'true' } })
     });
-    if(r.status === 204){ toast('Test email on its way. Check your inbox in a minute or two 📧'); }
+    if(r.status === 204){ toast('Test email on its way. Check your inbox in a minute or two'); }
     else { const j = await r.json().catch(() => ({})); toast('Could not send the test: ' + (j.message || ('HTTP ' + r.status))); }
   } catch(e){ toast('Error: ' + e.message); }
 }
@@ -3576,7 +3583,7 @@ function render_detail(){
   if(calReturnMonth) backLabel = '← Calendar';
   else if(lastTab === 'calendar') backLabel = '← Calendar';
   else if(lastTab === 'today') backLabel = '← Today';
-  else if(lastTab === 'active') backLabel = '← Active';
+  else if(lastTab === 'active') backLabel = '← Accounts';
   else if(lastTab === 'planned') backLabel = '← Planned';
   const backFn = calReturnMonth ? 'backToCalendar' : 'backFromDetail';
 
@@ -3644,7 +3651,7 @@ function render_detail(){
     });
   }
   html += `<div class="action-bar" style="margin-top:4px">
-      <button class="sec" data-action="suggestDD">⚡ Auto-suggest</button>
+      <button class="sec" data-action="suggestDD">Auto-suggest</button>
     </div>
     <div style="font-size:12px;color:var(--muted);margin:4px 0 8px">Auto-suggest starts on the first payday ${esc(String((config.paycheck || {}).ddClearDays ?? 21))} days after opening and ends by the requirement deadline, using only what's left of each paycheck. The earliest deadline gets first claim. If <b># Deposits</b> is set, it splits the DD total evenly (e.g. 12 × $10). Deposits you add by hand stay put.</div>
     <div class="row" style="margin-top:8px">

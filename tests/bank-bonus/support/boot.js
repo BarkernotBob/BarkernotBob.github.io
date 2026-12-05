@@ -106,8 +106,18 @@ async function bootSynced(page, { viewport = VIEWPORTS.mobile, mock: mockOpts = 
 }
 
 // Switch tabs and wait for that section to be the active one.
+// Five tabs plus a gear: Planned is a status chip under Accounts, and
+// Settings is the gear in the top bar.
 async function goTab(page, tab) {
-  await page.click(`.nav-btn[data-tab="${tab}"]`)
+  if (tab === 'planned') {
+    await page.click('.nav-btn[data-tab="active"]')
+    await page.locator('#section-active.active').waitFor({ state: 'visible' })
+    await page.click('#section-active .chip[data-a1="planned"]')
+  } else if (tab === 'settings') {
+    await page.click('#settingsBtn')
+  } else {
+    await page.click(`.nav-btn[data-tab="${tab}"]`)
+  }
   await page.locator(`#section-${tab}.active`).waitFor({ state: 'visible' })
 }
 

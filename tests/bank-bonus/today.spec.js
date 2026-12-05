@@ -36,7 +36,7 @@ test('Today: a planned account past its open date stays, marked overdue', async 
   const { errors } = await bootLate(page)
   const today = page.locator('#section-today')
   await expect(today).not.toContainText('Nothing due today')
-  const toOpen = today.locator('.card', { hasText: 'Accounts to Open' })
+  const toOpen = today.locator('.card', { hasText: 'Accounts to open' })
   await expect(toOpen).toContainText('Planned Provident')
   await expect(toOpen.locator('.late')).toHaveText('82 days overdue')
   expect(errors).toEqual([])
@@ -45,7 +45,7 @@ test('Today: a planned account past its open date stays, marked overdue', async 
 test('Today: a reopen date that passed shows until dismissed, and the dismissal sticks', async ({ page }, testInfo) => {
   const { errors } = await bootLate(page)
   const today = page.locator('#section-today')
-  const reopen = today.locator('.card', { hasText: 'Eligible to Reopen' })
+  const reopen = today.locator('.card', { hasText: 'Eligible to reopen' })
   await expect(reopen).toContainText('Closed Cooperative')
   await expect(reopen).toContainText('Eligible since 11/01/26')
   const shot = path.join(__dirname, 'screenshots', 'today-overdue.png')
@@ -64,7 +64,7 @@ test('Today: a reopen date that passed shows until dismissed, and the dismissal 
   ).toBe('2026-11-25')
 
   await page.reload()
-  await expect(page.locator('#section-today')).not.toContainText('Eligible to Reopen')
+  await expect(page.locator('#section-today')).not.toContainText('Eligible to reopen')
   expect(errors).toEqual([])
 })
 
@@ -74,7 +74,7 @@ test('Today: planning a new account at the same bank clears the reopen item', as
   accounts.push({ ...old, id: 'a_again', status: 'planned',
     dates: { ...old.dates, plannedOpen: '2026-12-15', opened: null, firstDD: null, bonusPaidOut: null, closed: null, reopenAfter: null } })
   await bootLate(page, { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  await expect(page.locator('#section-today')).not.toContainText('Eligible to Reopen')
+  await expect(page.locator('#section-today')).not.toContainText('Eligible to reopen')
 })
 
 test('Today: a reminder dated before today stays until marked done', async ({ page }) => {
@@ -100,7 +100,7 @@ test('Today: a dismissal covers only the reopen date it was made against', async
   // Dismissed back in May against an older date; the date has since moved to Nov 1.
   acc.reopenDismissedOn = '2026-05-10'
   await bootLate(page, { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  await expect(page.locator('#section-today')).toContainText('Eligible to Reopen')
+  await expect(page.locator('#section-today')).toContainText('Eligible to reopen')
 })
 
 test('Today: an older account at the same bank does not hide a reopen', async ({ page }) => {
@@ -112,7 +112,7 @@ test('Today: an older account at the same bank does not hide a reopen', async ({
   // A record with no dates at all must not break Today either.
   accounts.push({ id: 'a_nodates', institution: 'Closed Cooperative', person: 'Sam', status: 'closed' })
   const { errors } = await bootLate(page, { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  const reopen = page.locator('#section-today .card', { hasText: 'Eligible to Reopen' })
+  const reopen = page.locator('#section-today .card', { hasText: 'Eligible to reopen' })
   await expect(reopen).toContainText('Closed Cooperative')
   expect(errors).toEqual([])
 })

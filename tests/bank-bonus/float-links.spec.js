@@ -12,7 +12,7 @@ async function boot(page, seed) {
 test('Today shows the float and which accounts hold it', async ({ page }) => {
   const { errors } = await boot(page)
   const card = page.locator('#section-today .float-card')
-  await expect(card.locator('.card-header')).toHaveText('💵 Float: $2,200 of $25,000')
+  await expect(card.locator('.card-header')).toHaveText('Float: $2,200 of $25,000')
   await expect(card).toContainText('$22,800 free')
   await expect(card.locator('.list-item')).toHaveCount(2)
   await expect(card.locator('.list-item', { hasText: 'Openbank One' })).toContainText('$1,000')
@@ -96,7 +96,7 @@ test('an offer past its end date drops to the bottom and out of the plan', async
   await goTab(page, 'offers')
   const cards = page.locator('#section-offers .card')
   await expect(cards.last()).toContainText('Testbank & Trust')
-  await expect(cards.last().locator('.rank-group')).toHaveText('⌛ Offer ended')
+  await expect(cards.last().locator('.rank-group')).toHaveText('Offer ended')
   await expect(page.locator('#section-offers .plan-card')).not.toContainText('Testbank & Trust')
   expect(errors, errors.join('\n')).toEqual([])
 })

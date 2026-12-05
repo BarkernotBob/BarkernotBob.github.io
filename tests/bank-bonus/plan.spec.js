@@ -49,7 +49,7 @@ test('the plan suggests dated openings; accept adds a planned account, ignore hi
   await expect(items).toHaveCount(2)
   const cfg = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')))
   expect(Object.keys(cfg.ignored)).toEqual(['seed_test_02|Sam'])
-  await dlg.getByRole('button', { name: 'Close' }).click()
+  await dlg.getByRole('button', { name: 'Close', exact: true }).click()
   // It waits in Ignored on the Offers tab until brought back.
   const ignored = page.locator('#section-offers .offer-ignored')
   await expect(ignored).toHaveCount(1)

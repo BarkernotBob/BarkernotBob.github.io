@@ -101,7 +101,8 @@ test('a change queued behind a failed save is not reported as saved', async ({ p
   await markVerified(page, a.institution)
   await markVerified(page, b.institution) // queued while the first save is still failing
   await expect(page.locator('.toast')).toContainText(/Not saved|Couldn't save/)
-  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(2)
+  // Both offers still read Verify terms, on each person's card (2 offers x 2 people).
+  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(4)
   const remote = remoteOffers(mock)
   expect(remote[0].needsVerification).toBe(true)
   expect(remote[1].needsVerification).toBe(true)

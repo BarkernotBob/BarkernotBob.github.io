@@ -172,6 +172,7 @@
     .rank-rate { font-size: 18px; font-weight: 700; }
     .rank-uses, .rank-how { font-size: 12px; color: var(--muted); }
     .rank-warn { font-size: 12px; color: var(--warn); margin-top: 2px; }
+    .offer-nolink { font-size: 12px; color: var(--muted); margin-top: 2px; }
     .rank-ends { font-size: 12px; color: var(--muted); }
     .rank-ends.rank-ends-soon { color: var(--warn); }
     .plan-card { background: var(--surface); border-radius: var(--radius); padding: 18px; margin-bottom: 16px; box-shadow: var(--shadow-sm); border: 1px solid var(--border); }
@@ -353,11 +354,12 @@
       .action-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
       .action-bar > button, .action-bar > a.btn { width: 100%; }
       .offer-actions { grid-template-columns: repeat(3, 1fr); }
-      .offer-actions > button:first-child:nth-last-child(odd of button) { grid-column: auto; }
       .edit-btns { flex-direction: row; flex-wrap: wrap; }
       .edit-btns .edit-gap { display: none; }
       /* An odd count: the first button takes the whole first row. */
       .action-bar > button:first-child:nth-last-child(odd of button) { grid-column: 1 / -1; }
+      /* Offer cards keep Open, Ignore and Terms on one row. */
+      .offer-actions > button:first-child:nth-last-child(odd of button) { grid-column: auto; }
       .filter-bar .search-input { min-width: 120px; }
       .chip { min-height: 44px; }   /* easy-tap filter segments */
       /* Calendar: tighter cells; show bar + dot, hide the money amount text. */

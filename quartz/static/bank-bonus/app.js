@@ -2481,7 +2481,7 @@ function render_offers(){
       ${(o.states || []).length ? `<div class="rank-how">${esc(o.states.length > 6 ? o.states.length + ' states' : o.states.join(', ') + ' only')}</div>` : ''}
       ${g === 0 && !fits ? `<div class="rank-warn">Float full: needs ${dollars(r.float)}, ${dollars(Math.max(0, free))} free</div>` : ''}
       ${ig && ig.changed ? `<div class="rank-warn">Back from Ignored: the terms changed since ${esc(fmtDate(ig.on))}</div>` : ''}
-      ${page ? '' : `<div class="rank-warn">No link to the bank's terms yet</div>`}
+      ${page ? '' : `<div class="offer-nolink">No link to the bank's terms yet</div>`}
       ${eligibilityLine(o, p)}
       ${o.notes ? `<div class="offer-notes">${esc(o.notes)}</div>` : ''}
       <div class="action-bar offer-actions">
@@ -2738,6 +2738,7 @@ async function editOffer(offerId, focus){
   });
   cur.requiresMultipleDeposits = (cur.nbDeposits || 0) > 1;
   // Confirm is a review of the terms (Isaiah, Dec 5): it replaces Mark verified.
+  const wasFlagged = !!cur.needsVerification;
   delete cur.needsVerification;
   cur.checked = todayISO();
   const ends = gs('eo_expires');
@@ -2754,7 +2755,7 @@ async function editOffer(offerId, focus){
   // Its rank may have changed: bring the edited card back into view.
   const btn = document.querySelector(`#section-offers [data-action="editOffer"][data-a1="${CSS.escape(offerId)}"]`);
   if(btn) btn.closest('.card').scrollIntoView({block: 'nearest'});
-  toast(inst + ' saved');
+  toast(inst + (wasFlagged ? ' marked verified' : ' saved'));
 }
 
 async function deleteOffer(offerId){

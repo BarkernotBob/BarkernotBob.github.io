@@ -128,4 +128,16 @@ function offerCard(page, institution, person) {
   return person ? c.filter({ has: page.locator('.person-chip', { hasText: person }) }) : c
 }
 
-module.exports = { bootApp, bootSynced, goTab, offerCard, fixture, localSeed, APP_URL, VIEWPORTS, FIXTURES }
+// Open on a card, then Approved on the Opening Checklist (Isaiah, Dec 5). With
+// close, the approved account's checklist is closed without saving.
+async function approveOpen(page, card, { close = true } = {}) {
+  await card.getByRole('button', { name: 'Open', exact: true }).click()
+  const ov = page.locator('.modal-ov:not([data-closing])')
+  await ov.getByRole('button', { name: 'Approved', exact: true }).click()
+  if (close) {
+    await ov.locator('#oc_opened').waitFor()
+    await ov.locator('.modal-x').click()
+  }
+}
+
+module.exports = { bootApp, bootSynced, goTab, offerCard, approveOpen, fixture, localSeed, APP_URL, VIEWPORTS, FIXTURES }

@@ -28,15 +28,20 @@ const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('bb
 test('Today lists the steps due, and Done records them', async ({ page }) => {
   const { errors } = await boot(page)
   const card = page.locator('#section-today .card').filter({ has: page.locator('.card-header', { hasText: /^Steps$/ }) })
-  await expect(card.locator('.list-item:not(.step-soon)')).toHaveCount(3)
+  // The opening checklist (Dec 5) and the balance, due by the hold's start.
+  await expect(card.locator('.list-item:not(.step-soon)')).toHaveCount(6)
   await expect(card).toContainText('Set up direct deposit with payroll')
+  await expect(card).toContainText('Move in $500 for the minimum balance')
   await expect(card).toContainText('Link your main bank account')
   await expect(card).toContainText('Turn on e-statements')
+  await expect(card).toContainText('Enter all notes and terms')
+  await expect(card).toContainText('Set the reminders you need')
   // Alerts were already ticked on the old checklist, so they count as done.
   await expect(card).not.toContainText('Turn on alerts')
+  // Debit purchases come up a week after opening, then weekly until done.
   const soon = card.locator('.step-soon')
   await expect(soon).toHaveCount(2)
-  await expect(soon.nth(0)).toContainText('Move in $500 for the minimum balance')
+  await expect(soon.nth(0)).toContainText('Make 3 debit card purchases')
   await expect(soon.nth(1)).toContainText('Check the $1,000 deposit landed')
 
   await card.locator('.list-item', { hasText: 'Link your main bank account' }).getByRole('button', { name: 'Done' }).click()
@@ -49,8 +54,10 @@ test('the account page shows its steps; DD method, purchases and undo are saved'
   await goTab(page, 'active')
   await page.locator('#section-active .card', { hasText: 'Newday Bank' }).click()
   const steps = page.locator('#section-detail .steps-card')
-  await expect(steps.locator('.step-row')).toHaveCount(12)
-  await expect(steps.locator('.step-row[data-step="close"]')).toContainText('Close the account by 03/08/27')
+  await expect(steps.locator('.step-row')).toHaveCount(13)
+  // Leaving the money in until closing folds the transfer out into closing.
+  await expect(steps.locator('.step-row[data-step="close"]')).toContainText('Transfer money to your main bank account, then close the account by 03/08/27')
+  await expect(steps.locator('.step-row[data-step="close"]')).toContainText('about 45 min')
 
   await steps.locator('select[data-change="setDDMethod"]').selectOption('switch')
   await expect(steps).toContainText('Switch your direct deposit to this account')

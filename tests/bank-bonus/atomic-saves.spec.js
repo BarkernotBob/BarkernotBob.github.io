@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootSynced, bootApp, goTab, offerCard, fixture } = require('./support/boot')
+const { bootSynced, bootApp, goTab, offerCard, fixture, approveOpen } = require('./support/boot')
 
 // Issue #17: actions that change more than one file (promote an offer, move an
 // account back to Offers, import a backup) land as ONE commit or not at all, so
@@ -16,7 +16,7 @@ const promotedRemotely = (mock) => remote(mock, ACCOUNTS).filter((a) => a.offerI
 
 async function promote(page) {
   await goTab(page, 'offers')
-  await offerCard(page, OFFER_NAME, 'Sam').getByRole('button', { name: 'Open', exact: true }).click()
+  await approveOpen(page, offerCard(page, OFFER_NAME, 'Sam'), { close: false })
 }
 
 test('opening an offer writes the account and the offer in one commit', async ({ page }) => {

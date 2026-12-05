@@ -1249,7 +1249,7 @@ function rankOffer(o){
         ['purchases', purchMin], ['waiver', extraMin], ['moveOut', md.extra], ['close', M.close]]
         .filter(([, m]) => m > 0).map(([key, min]) => ({key, min}));
       const r = {perHour: net / (Math.max(minutes, 1) / 60), net, minutes, parts, lost, paycheck: totalDD, float: md.peak + transferIn,
-        transferIn, mode: md.mode, feeHow: c.how, feeCost: c.cost || 0, feeUnknown: !!c.unknown, closeDay, need, feeBal, balDays: d1, extraDeps: deps.slice(bonusDeps.length)};
+        transferIn, mode: md.mode, feeHow: c.how, feeAvoid: c.avoid || null, feeCost: c.cost || 0, feeUnknown: !!c.unknown, closeDay, need, feeBal, balDays: d1, extraDeps: deps.slice(bonusDeps.length)};
       if(!best || r.perHour > best.perHour) best = r;
     }
   }
@@ -1808,44 +1808,103 @@ function clearDaysFor(a){
   if(a && a.ddMethod === 'switch') return typeof pc.switchClearDays === 'number' ? pc.switchClearDays : 1;
   return typeof pc.ddClearDays === 'number' ? pc.ddClearDays : 21;
 }
-function accountSteps(a){
+// Rough minutes for the steps that aren't in the ranking's own minutes (Settings
+// or the offer's "Time it takes"), so each reminder carries a time for the calendar.
+const STEP_MINUTES = {estatements: 5, alerts: 5, ddSetup: 10, documented: 10, reminders: 5, dd: 2, req: 5, bonus: 5};
+// The opening checklist (Isaiah, Dec 5), in his order. Debit card activation,
+// referrals and time spent are left out on purpose.
+const OPENING_ITEMS = ['estatements', 'alerts', 'ddSetup', 'documented', 'reminders', 'hub'];
+// An account's steps: the opening checklist, then the future reminders
+// (Isaiah, Dec 5). Requirement reminders go by the account's exact terms and
+// stop once marked done. A date typed on the Future Reminders page stays put
+// (stepDates); the rest follow the terms. Snooze moves a step to a later day.
+// opts.raw leaves out typed dates and snoozes (the dates the terms give).
+function accountSteps(a, opts = {}){
   if(!a || !a.dates || a.status === 'declined') return [];
   const d = a.dates, done = a.stepsDone || {}, t = a.tasks || {};
+  const pins = opts.raw ? {} : (a.stepDates || {}), snooze = opts.raw ? {} : (a.snoozed || {});
+  const M = {...rankSettings().minutes, ...timeOverrides(a)};
+  const today = todayISO();
   const steps = [];
-  const add = (id, label, due, doneOn, extra) => steps.push({id, label, due: due || null, done: doneOn || null, ...(extra || {})});
-  add('open', 'Open the account', d.plannedOpen, d.opened);
+  const add = (id, label, due, doneOn, extra) => {
+    let when = pins[id] || due || null;
+    if(!doneOn && snooze[id] && (!when || snooze[id] > when)) when = snooze[id];
+    const base = id === 'dd' || id.startsWith('dd:') ? STEP_MINUTES.dd : STEP_MINUTES[id];
+    steps.push({id, label, due: when, done: doneOn || null, min: base ?? null, ...(extra || {})});
+  };
+  const waiting = d.applied && !d.opened;
+  add('open', waiting ? `Hear back on your application from ${fmtDate(d.applied)}` : 'Open the account', d.plannedOpen, d.opened, {min: M.open});
   const opened = d.opened;
   if(!opened) return steps;
   const soon = shiftISO(opened, 3);
-  add('hub', 'Link your main bank account', soon, done.hub);
-  add('alerts', 'Turn on alerts for deposits, transfers and sign-ins', soon, done.alerts || (t.alerts ? opened : null));
-  add('estatements', 'Turn on e-statements', soon, done.estatements || (t.estatements ? opened : null));
-  if((a.directDepositTotal || 0) > 0){
+  const old = k => done[k] || (t[k] ? opened : null);
+  add('estatements', 'Turn on e-statements', soon, old('estatements'), {opening: true});
+  add('alerts', 'Turn on alerts for deposits, transfers and sign-ins', soon, old('alerts'), {opening: true});
+  const dd = (a.directDepositTotal || 0) > 0;
+  if(dd){
     const label = a.ddMethod === 'switch' ? 'Switch your direct deposit to this account'
       : a.ddMethod === 'manual' ? 'Give payroll this account and routing number'
       : 'Set up direct deposit with payroll';
-    add('ddSetup', label, shiftISO(opened, 1), done.ddSetup || (t.ddSetup ? opened : null), {pickMethod: true});
+    add('ddSetup', label, opened, old('ddSetup'), {pickMethod: true, opening: true});
+  }
+  add('documented', 'Enter all notes and terms', soon, old('documented'), {opening: true});
+  add('reminders', 'Set the reminders you need', soon, old('reminders'), {opening: true});
+  add('hub', 'Link your main bank account for transfers', soon, done.hub, {opening: true, min: M.transfer});
+
+  if(dd){
     const plan = (a.ddPlan || []).filter(x => x.payrollDate).sort((x, y) => x.payrollDate.localeCompare(y.payrollDate));
     if(plan.length) plan.forEach(x => add('dd:' + x.payrollDate, `Check the ${dollars(x.amount)} deposit landed`, x.payrollDate, x.received, {dd: x.payrollDate}));
     else { const w = ddWindow(a); add('dd', 'Check the direct deposit landed', d.firstDD || (w && w.first), done.dd); }
   }
-  if((a.minBalance || 0) > 0) add('fund', `Move in ${dollars(a.minBalance)} for the minimum balance`, shiftISO(opened, 7), done.fund);
   const dl = deadlinesFor(a);
+  // Fund the balance by the day the hold starts: the first deposit, or opening.
+  if((a.minBalance || 0) > 0) add('fund', `Move in ${dollars(a.minBalance)} for the minimum balance`, d.firstDD || opened, done.fund, {min: M.transfer});
+  // Debit purchases: from opening, then again each week until they're done.
   const purch = bonusPurchases(a);
-  if(purch.count) add('purchases', `Make ${purch.count} debit card purchases${purch.min ? ' (check the minimum each)' : ''}`,
-    dl.reqDue ? shiftISO(dl.reqDue, -7) : null, done.purchases, {count: purch.count, made: a.purchasesMade || 0});
+  if(purch.count){
+    let due = opened;
+    if(!done.purchases){
+      due = shiftISO(opened, 7 * Math.max(0, Math.ceil(isoDiff(opened, today) / 7)));
+      if(dl.reqDue && due > dl.reqDue) due = dl.reqDue;
+    }
+    add('purchases', `Make ${purch.count} debit card purchases${purch.min ? ' (check the minimum each)' : ''}`, due, done.purchases,
+      {count: purch.count, made: a.purchasesMade || 0, min: purch.count * (purch.min ? M.purchaseMin : M.purchase)});
+  }
   if(dl.reqDue) add('req', `Confirm every requirement is met by ${fmtDate(dl.reqDue)}`, shiftISO(dl.reqDue, -7), done.req);
   const S = rankSettings(), r = rankOffer(a);
+  // The monthly fee: when the plan is to meet the waiver, a reminder for each
+  // month it takes a deposit, purchases or other activity, until closing.
+  const fee = a.fee || {}, w = r.feeAvoid;
+  if(w && (fee.monthly || 0) > 0){
+    if(w.type === 'deposit'){
+      (r.extraDeps || []).forEach(x => {
+        const m = Math.max(0, Math.ceil(x.day / 30) - 1);
+        add('fee:' + m, `Deposit ${dollars(x.amt)} to skip the monthly fee`, shiftISO(opened, Math.max(0, x.day - 7)), done['fee:' + m], {min: M.transfer});
+      });
+    } else if(w.type === 'purchases' || w.type === 'activity'){
+      const months = Math.ceil(r.closeDay / 30), each = w.type === 'purchases' ? (w.minAmount ? M.purchaseMin : M.purchase) : M.purchaseMin;
+      for(let m = fee.graceMonths || 0; m < months; m++){
+        add('fee:' + m, `Skip the monthly fee: ${avoidLabel(w)} (month ${m + 1})`, shiftISO(opened, 30 * m + 21), done['fee:' + m], {min: (w.count || 0) * each});
+      }
+    }
+  }
+  // The bonus check falls at the end of the payout range.
   const bonusDue = shiftISO(opened, (a.daysToCompleteReq > 0 ? a.daysToCompleteReq : 90) + (S.bonusPostDays || 0));
-  add('bonus', 'Check the bonus posted', bonusDue, d.bonusPaidOut);
+  add('bonus', "Check the bonus posted, and ask the bank if it hasn't", bonusDue, d.bonusPaidOut);
   const closeOn = d.closed || shiftISO(opened, r.closeDay);
-  let outOn = d.bonusPaidOut || bonusDue;
-  if(dl.minBalUntil && dl.minBalUntil > outOn) outOn = dl.minBalUntil;
-  if(outOn > closeOn) outOn = closeOn;
-  const keep = r.mode === 'sweep' && r.feeBal > 0 ? `, leaving ${dollars(r.feeBal)} so there's no fee` : '';
-  add('moveOut', `Transfer money to your main bank account${keep}`, outOn, done.moveOut);
-  add('close', 'Close the account', closeOn, a.status === 'closed' ? (d.closed || opened) : null);
-  if((a.referralValue || 0) > 0) add('referrals', 'Send your referral link', null, done.referrals || (t.referrals ? opened : null));
+  // Moving money out follows the ranking's pick: sweeping early gets its own
+  // reminder on the earliest safe day; leaving it in folds it into closing.
+  let fold = r.mode !== 'sweep';
+  if(!fold){
+    const lastDD = (a.ddPlan || []).map(x => x.payrollDate).filter(Boolean).sort().pop() || d.firstDD || opened;
+    let outOn = dl.minBalUntil && dl.minBalUntil > lastDD ? dl.minBalUntil : lastDD;
+    if(outOn > closeOn) outOn = closeOn;
+    const keep = r.feeBal > 0 ? `, leaving ${dollars(r.feeBal)} so there's no fee` : '';
+    add('moveOut', `Transfer money to your main bank account${keep}`, outOn, done.moveOut, {min: M.transfer});
+  }
+  // The close date is the earliest day closing costs nothing back.
+  add('close', fold ? 'Transfer money to your main bank account, then close the account' : 'Close the account', closeOn,
+    a.status === 'closed' ? (d.closed || opened) : null, {min: M.close + (fold ? M.transfer : 0)});
   return steps;
 }
 // Steps still to do across open and planned accounts. Opening and a typed close
@@ -1930,7 +1989,8 @@ function stepsCardHTML(a){
   const today = todayISO();
   const steps = accountSteps(a);
   if(!steps.length) return '';
-  let html = `<div class="card steps-card"><div class="card-header">Steps</div>`;
+  const canDate = a.status === 'open' && a.dates.opened;
+  let html = `<div class="card steps-card"><div class="card-header steps-head"><span>Steps</span>${canDate ? `<button class="sec step-btn" data-action="futureReminders" data-a1="${esc(a.id)}">Change dates</button>` : ''}</div>`;
   steps.forEach(st => {
     const late = !st.done && st.due && st.due < today && st.due >= STEPS_FROM;
     let act = '';
@@ -1940,7 +2000,7 @@ function stepsCardHTML(a){
     else if(st.id === 'open') act = a.status === 'planned' ? `<button class="sec step-btn" data-action="markStep" data-a1="${esc(a.id)}" data-a2="open">Opened</button>` : '';
     else act = `<button class="sec step-btn" data-action="markStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}">Done</button>`;
     html += `<div class="step-row${st.done ? ' step-done' : ''}" data-step="${esc(st.id)}">
-      <div class="step-text"><span class="step-label">${esc(st.label)}</span> <span class="step-when${late ? ' late' : ''}">${esc(stepWhen(st, today))}</span></div>${act}</div>`;
+      <div class="step-text"><span class="step-label">${esc(st.label)}</span> <span class="step-when${late ? ' late' : ''}">${esc(stepWhen(st, today))}</span>${!st.done && st.min ? `<span class="step-min"> · about ${esc(fmtMinutes(st.min))}</span>` : ''}</div>${act}</div>`;
     if(st.pickMethod && !st.done){
       html += `<div class="step-sub"><select data-change="setDDMethod" data-a1="${esc(a.id)}" aria-label="How direct deposit is set up">
         <option value="">How is it set up?</option>
@@ -1963,17 +2023,16 @@ const DECLINE_REASONS = {
   eligible: ['Not eligible (where you live, or membership)', null],
   other: ['Other or not told', 3],
 };
-async function markDeclined(){
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
+async function askDeclineReason(inst){
   const opts = Object.entries(DECLINE_REASONS).map(([k, [label, m]]) =>
     `<button class="sec" data-mval="${k}">${esc(label)}${m ? ` <span style="font-size:11px">(try again in ${m} months)</span>` : ''}</button>`).join('');
-  const why = await modal(`<p><strong>Why was ${esc(a.institution)} declined?</strong></p>
+  const why = await modal(`<p><strong>Why was ${esc(inst)} declined?</strong></p>
     <p class="plan-text">The retry date is only a suggestion; you can change it after.</p>
     <div class="decline-reasons">${opts}</div>
     <div class="row" style="justify-content:flex-end"><button class="sec" data-mcancel>Cancel</button></div>`);
-  if(!why || !DECLINE_REASONS[why]) return;
+  return why && DECLINE_REASONS[why] ? why : null;
+}
+function applyDecline(a, why){
   const today = todayISO();
   const months = DECLINE_REASONS[why][1];
   a.status = 'declined';
@@ -1982,8 +2041,19 @@ async function markDeclined(){
   a.dates.reopenAfter = months ? addMonthsISO(today, months) : null;
   delete a.reopenAutoFrom;
   a.reopenAutoOff = true;   // the retry date is set by hand, never from the terms
+}
+function declineToast(a){
+  return a.institution + (a.dates.reopenAfter ? ' declined; try again from ' + fmtDate(a.dates.reopenAfter) : ' declined');
+}
+async function markDeclined(){
+  captureFields();
+  const a = accounts.find(x => x.id === editingId);
+  if(!a) return;
+  const why = await askDeclineReason(a.institution);
+  if(!why) return;
+  applyDecline(a, why);
   await saveAccounts('Declined: ' + a.institution);
-  toast(a.institution + (months ? ' declined; try again from ' + fmtDate(a.dates.reopenAfter) : ' declined'));
+  toast(declineToast(a));
   render_detail();
 }
 function declineCardHTML(a){
@@ -1991,6 +2061,206 @@ function declineCardHTML(a){
   const r = DECLINE_REASONS[a.declineReason] || DECLINE_REASONS.other;
   return `<div class="card decline-card"><div class="card-header">Declined ${esc(fmtDate(a.dates.declined) || '')}</div>
     <p class="plan-text">${esc(r[0])}. ${a.dates.reopenAfter ? `Try again from ${esc(fmtDate(a.dates.reopenAfter))} (Reopen After below).` : 'No retry date set.'}</p></div>`;
+}
+
+// ---- Opening an offer (Isaiah, Dec 5) ----
+// Open on an offer card brings up the Opening Checklist. Nothing counts as
+// opened until the bank approves it: Applied keeps it planned and asks again in
+// 3 days, Approved opens it, Declined records why.
+const APPLIED_ASK_DAYS = 3;
+// When to open (Isaiah, Dec 5): a dated window, not advice. The plan moves an
+// opening later when your paychecks or float can't start the deposits or the
+// balance hold in time.
+function openAdvice(o, person, today = todayISO()){
+  const x = (buildPlan().items || []).find(y => y.offer.id === o.id && y.person === person);
+  if(x && x.open > today) return {wait: true, from: x.open, to: shiftISO(x.open, 14)};
+  return {wait: false};
+}
+// Payroll takes days to switch (Settings), and that time comes out of the
+// window to meet the bonus. Says so when the deposits might not all land.
+function payrollWarn(o){
+  const dd = o.directDepositTotal || 0;
+  if(!dd) return '';
+  const days = o.daysToCompleteReq || 90, interval = (config.paycheck || {}).intervalDays || 14;
+  const nd = o.nbDeposits || (o.requiresMultipleDeposits ? 2 : 1);
+  const clear = clearDaysFor({ddMethod: 'manual'});
+  if(clear + (nd - 1) * interval <= days) return '';
+  return `Payroll takes about ${clear} days to switch, so ${nd === 1 ? 'the deposit' : `all ${nd} deposits`} may not land within the ${days} days. Switching through the bank's app avoids that.`;
+}
+async function openChecklist(offerId, person){
+  for(;;){
+    const o = offers.find(x => x.id === offerId);
+    if(!o) return;
+    const who = person || await pickPerson(o);
+    if(!who) return;
+    person = who;
+    const reviewed = [o.checked, o.source && o.source.read].filter(v => /^\d{4}-\d{2}-\d{2}$/.test(v || '')).sort().pop();
+    const adv = openAdvice(o, who);
+    const page = bankPage(o);
+    const warn = payrollWarn(o);
+    const dd = (o.directDepositTotal || 0) > 0;
+    const res = await modal(`
+      <div class="oc">
+      <h2 class="oc-title">Opening Checklist</h2>
+      <p class="oc-sub">${esc(o.institution)} for ${esc(who)} · not opened yet</p>
+      ${adv.wait ? `<p class="oc-wait">Open between ${esc(fmtDate(adv.from))} &amp; ${esc(fmtDate(adv.to))}. Your paychecks or float can't start this one sooner.</p>` : ''}
+      <div class="oc-line"><span>${reviewed ? `Terms reviewed ${esc(fmtDate(reviewed))}` : 'Terms not reviewed yet'}</span><button class="sec" data-mval="terms">Review terms</button></div>
+      ${dd ? `<fieldset class="oc-dd"><legend>How will you switch your direct deposit?</legend>
+        <label><input type="radio" name="oc_dd" value="switch" id="oc_dd_switch"> Through the new bank's app</label>
+        <label><input type="radio" name="oc_dd" value="manual" id="oc_dd_manual"> Through my employer's payroll</label>
+        ${warn ? `<p class="oc-warn">${esc(warn)}</p>` : ''}</fieldset>` : ''}
+      ${page ? `<a class="btn" href="${esc(page)}" target="_blank" rel="noopener noreferrer" data-stop>Go to offer</a>` : `<p class="edit-hint">No link to the bank's offer page yet.</p>`}
+      <div class="label oc-outcome">How did it go?</div>
+      <div class="oc-btns"><button class="sec" data-mval="applied">Applied</button><button data-mval="approved">Approved</button><button class="sec" data-mval="declined">Declined</button></div>
+      </div>`);
+    if(!res) return;
+    const picked = document.querySelector('.modal-ov input[name="oc_dd"]:checked');
+    const ddMethod = picked ? picked.value : undefined;
+    if(res === 'terms'){ await editOffer(offerId); continue; }
+    const today = todayISO();
+    if(res === 'applied'){
+      await promoteOffer(offerId, 'planned', who, {ddMethod, dates: {applied: today, plannedOpen: shiftISO(today, APPLIED_ASK_DAYS)}},
+        `${o.institution} applied for ${who}. You'll be asked in ${APPLIED_ASK_DAYS} days if they approved you.`);
+      return;
+    }
+    if(res === 'declined'){
+      const why = await askDeclineReason(o.institution);
+      if(!why) continue;
+      const a = await promoteOffer(offerId, 'declined', who, {ddMethod}, null, x => applyDecline(x, why));
+      if(a) toast(declineToast(a));
+      return;
+    }
+    if(res === 'approved'){
+      const a = await promoteOffer(offerId, 'open', who, {ddMethod});
+      if(a) await approvedFlow(a.id);
+      return;
+    }
+  }
+}
+async function pickPerson(offer){
+  const personList = offerPeople(offer)
+    .map(p => { const e = eligibility(offer, p);
+      return `<button ${e.state === 'ok' ? '' : 'class="sec" '}data-mval="${esc(p)}">${esc(p)}${e.state === 'ok' ? '' : ` <span style="font-size:11px">(${esc(e.label)})</span>`}</button>`; })
+    .join('');
+  return modal(`<p><strong>Who is opening ${esc(offer.institution)}?</strong></p><div class="row">${personList}</div>`);
+}
+// Approved: the opened date (today unless changed) and the opening steps. Save
+// turns orange while any are open, and asks before leaving them for Today.
+async function approvedFlow(accountId){
+  let ticks = null, openedOn = null;
+  for(;;){
+    const a = accounts.find(x => x.id === accountId);
+    if(!a) return;
+    const steps = accountSteps(a).filter(s => s.opening);
+    if(!ticks) ticks = Object.fromEntries(steps.map(s => [s.id, !!s.done]));
+    const opened = openedOn || a.dates.opened || todayISO();
+    const res = await modal(`
+      <div class="oc">
+      <h2 class="oc-title">Opening Checklist</h2>
+      <p class="oc-sub">${esc(a.institution)} for ${esc(a.person)}</p>
+      <div class="label">Opened</div>
+      <input type="date" id="oc_opened" value="${esc(opened)}" style="width:100%;margin-bottom:12px">
+      <div class="oc-list">${steps.map(s => `<label class="oc-item"><input type="checkbox" class="checkbox" id="oc_${esc(s.id)}"${ticks[s.id] ? ' checked' : ''}> <span>${esc(s.label)}</span></label>`).join('')}</div>
+      <div class="row edit-btns"><span class="edit-gap"></span><button class="oc-save" data-mval="save">Save</button></div>
+      </div>`);
+    const date = ($('#oc_opened') || {}).value;
+    steps.forEach(s => { const el = document.getElementById('oc_' + s.id); if(el) ticks[s.id] = el.checked; });
+    if(/^\d{4}-\d{2}-\d{2}$/.test(date || '')) openedOn = date;
+    if(res !== 'save'){
+      // Closed without saving: it's still approved and open, with the steps left for Today.
+      return;
+    }
+    const left = steps.filter(s => !ticks[s.id]);
+    if(left.length){
+      const go = await modal(`<p><strong>${left.length === 1 ? '1 opening step isn\'t' : `${left.length} opening steps aren't`} done</strong></p>
+        <p class="plan-text">Saving now puts ${left.length === 1 ? 'it' : 'them'} on Today.</p>
+        <div class="row"><button class="sec" data-mval="finish">Finish them</button><button data-mval="save">Save anyway</button></div>`);
+      if(go === 'finish' || !go) continue;
+    }
+    const cur = accounts.find(x => x.id === accountId);
+    if(!cur) return;
+    cur.dates.opened = openedOn || cur.dates.opened || todayISO();
+    const doneMap = {...(cur.stepsDone || {})};
+    steps.forEach(s => {
+      if(ticks[s.id]){ if(!doneMap[s.id]) doneMap[s.id] = cur.dates.opened; }
+      else { delete doneMap[s.id]; if(cur.tasks && cur.tasks[s.id]) cur.tasks[s.id] = false; }
+    });
+    cur.stepsDone = doneMap;
+    await saveAccounts('Opened: ' + cur.institution);
+    afterAccountsSaved();
+    render_today();
+    await futureReminders(accountId);
+    return;
+  }
+}
+// Future Reminders (Isaiah, Dec 5): what's ahead for the account, with a date
+// and the time each takes. A date you change stays; the rest follow the terms.
+async function futureReminders(accountId){
+  const a = accounts.find(x => x.id === accountId);
+  if(!a) return;
+  const raw = Object.fromEntries(accountSteps(a, {raw: true}).map(s => [s.id, s.due]));
+  const steps = accountSteps(a).filter(s => !s.done && !s.opening && s.id !== 'open' && s.due);
+  if(!steps.length){ toast(a.institution + ' saved'); return; }
+  const res = await modal(`
+    <h2 class="oc-title">Future Reminders</h2>
+    <p class="oc-sub">${esc(a.institution)} for ${esc(a.person)}</p>
+    <div class="fr-list">${steps.map((s, i) => `<div class="fr-row"><div class="fr-text"><span>${esc(s.label)}</span>${s.min ? `<span class="fr-min">about ${esc(fmtMinutes(s.min))}</span>` : ''}</div>
+      <input type="date" id="fr_${i}" value="${esc(s.due)}" aria-label="${esc(s.label)}"></div>`).join('')}</div>
+    <p class="edit-hint">Change a date and it stays put; the rest follow the terms.</p>
+    <div class="row edit-btns"><span class="edit-gap"></span><button data-mval="save">Done</button></div>`);
+  if(res !== 'save') return;
+  const cur = accounts.find(x => x.id === accountId);
+  if(!cur) return;
+  const pins = {...(cur.stepDates || {})};
+  let changed = false;
+  steps.forEach((s, i) => {
+    const v = ($('#fr_' + i) || {}).value;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(v || '') || v === s.due) return;
+    changed = true;
+    if(v === raw[s.id]) delete pins[s.id]; else pins[s.id] = v;
+    if(cur.snoozed) delete cur.snoozed[s.id];
+  });
+  if(changed){
+    if(Object.keys(pins).length) cur.stepDates = pins; else delete cur.stepDates;
+    await saveAccounts('Reminders: ' + cur.institution);
+    render_today();
+    if(editingId === accountId) render_detail();
+  }
+  toast(`Reminders set for ${cur.institution}`);
+}
+// Snooze a step on Today: it comes back on the day picked.
+async function snoozeStep(el, accountId, stepId){
+  const a = accounts.find(x => x.id === accountId);
+  if(!a) return;
+  const n = await modal(`<p><strong>Remind me again</strong></p>
+    <div class="row"><button class="sec" data-mval="1">Tomorrow</button><button class="sec" data-mval="3">In 3 days</button><button class="sec" data-mval="7">Next week</button></div>`);
+  if(!n) return;
+  a.snoozed = {...(a.snoozed || {}), [stepId]: shiftISO(todayISO(), Number(n))};
+  await saveAccounts('Snoozed: ' + a.institution);
+  render_today();
+  render_today_badge();
+}
+// An application you're waiting on: Today asks whether the bank approved it.
+async function approveApplied(el, accountId){
+  const a = accounts.find(x => x.id === accountId);
+  if(!a || a.status !== 'planned') return;
+  a.status = 'open';
+  a.dates.opened = todayISO();
+  await saveAccounts('Approved: ' + a.institution);
+  afterAccountsSaved();
+  render_today();
+  await approvedFlow(accountId);
+}
+async function declineApplied(el, accountId){
+  const a = accounts.find(x => x.id === accountId);
+  if(!a || a.status !== 'planned') return;
+  const why = await askDeclineReason(a.institution);
+  if(!why) return;
+  applyDecline(a, why);
+  await saveAccounts('Declined: ' + a.institution);
+  afterAccountsSaved();
+  render_today();
+  toast(declineToast(a));
 }
 
 function computeDueToday(){
@@ -2130,6 +2400,10 @@ function render_today(){
     if(toOpen.length) {
       html += '<div class="card"><div class="card-header">Accounts to open</div>';
       toOpen.forEach(a => {
+        if(a.dates.applied && !a.dates.opened){
+          html += `<div class="list-item clickable applied-item" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})<br><span style="font-size:12px;color:var(--muted)">Applied ${esc(fmtDate(a.dates.applied))}. Did they approve you?</span></div><div class="applied-btns"><button data-stop="1" data-action="approveApplied" data-a1="${esc(a.id)}">Approved</button><button class="sec" data-stop="1" data-action="declineApplied" data-a1="${esc(a.id)}">Declined</button></div></div>`;
+          return;
+        }
         html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})${lateNote(a.late)}<br><span style="font-size:12px;color:var(--muted)">${money(a.bonus)} bonus, ${money(a.directDepositTotal)} DD</span></div><span style="color:var(--faint);font-size:18px">›</span></div>`;
       });
       html += '</div>';
@@ -2143,7 +2417,7 @@ function render_today(){
         const btn = x.id === 'purchases'
           ? `<button class="sec" data-stop="1" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="1">+1 (${x.made} of ${x.count})</button>`
           : `<button class="sec" data-stop="1" data-action="markStep" data-a1="${esc(a.id)}" data-a2="${esc(x.id)}">Done</button>`;
-        return `<div class="list-item clickable${soon ? ' step-soon' : ''}" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})${when}<br><span style="font-size:13px">${esc(x.label)}</span></div><div style="display:flex;align-items:center;gap:8px">${btn}<span style="color:var(--faint);font-size:18px">›</span></div></div>`;
+        return `<div class="list-item clickable${soon ? ' step-soon' : ''}" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})${when}<br><span style="font-size:13px">${esc(x.label)}</span></div><div style="display:flex;align-items:center;gap:8px">${btn}${soon ? '' : `<button class="sec step-later" data-stop="1" data-action="snoozeStep" data-a1="${esc(a.id)}" data-a2="${esc(x.id)}">Later</button>`}<span style="color:var(--faint);font-size:18px">›</span></div></div>`;
       };
       steps.forEach(x => { html += row(x, false); });
       if(stepsSoon.length){
@@ -2556,7 +2830,7 @@ async function addOffer(){
   }
 }
 
-async function promoteOffer(offerId, toStatus, who){
+async function promoteOffer(offerId, toStatus, who, extra, toastText, mutate){
   const offer = offers.find(o => o.id === offerId);
   if(!offer) return;
 
@@ -2595,6 +2869,7 @@ async function promoteOffer(offerId, toStatus, who){
     bonusTiming: offer.bonusTiming,
     avoidFees: offer.avoidFees,
     fee: offer.fee ? JSON.parse(JSON.stringify(offer.fee)) : undefined,
+    time: offer.time ? {...offer.time} : undefined,
     keepOpenDays: offer.keepOpenDays ?? null,
     churnable: offer.churnable,
     monthsTillReopen: offer.monthsTillReopen,
@@ -2620,6 +2895,12 @@ async function promoteOffer(offerId, toStatus, who){
     ddPlan: []
   };
 
+  if(extra){
+    const {dates, ...rest} = extra;
+    Object.keys(rest).forEach(k => { if(rest[k] !== undefined) acc[k] = rest[k]; });
+    if(dates) Object.assign(acc.dates, dates);
+  }
+  if(mutate) mutate(acc);
   accounts.push(acc);
   // The offer stays for anyone else who could still open it (Isaiah, Dec 5:
   // one person's deal doesn't take the offer from the other).
@@ -2631,7 +2912,8 @@ async function promoteOffer(offerId, toStatus, who){
   render_offers();
   render_planned();
   render_today();
-  toast(toStatus === 'open' ? `${offer.institution} opened for ${person}` : `${offer.institution} added to Planned for ${person}`);
+  if(toastText !== null) toast(toastText || (toStatus === 'open' ? `${offer.institution} opened for ${person}` : `${offer.institution} added to Planned for ${person}`));
+  return acc;
 }
 
 // The bank's offer page that a scraped offer's terms came from (deal scraping,
@@ -4143,7 +4425,11 @@ const ACTIONS = {
   addAccount: (el, status) => addAccount(status),
   openPlanned: (el, id) => openPlanned(id),
   promoteOffer: (el, id, status) => promoteOffer(id, status),
-  openOffer: (el, id, person) => promoteOffer(id, 'open', person || undefined),
+  openOffer: (el, id, person) => openChecklist(id, person || undefined),
+  snoozeStep: (el, id, step) => snoozeStep(el, id, step),
+  approveApplied: (el, id) => approveApplied(el, id),
+  declineApplied: (el, id) => declineApplied(el, id),
+  futureReminders: (el, id) => futureReminders(id),
   ignoreOffer: (el, id, person) => ignoreOffer(id, person || null),
   unignoreOffer: (el, id, person) => unignoreOffer(id, person || null),
   addOfferLink: (el, id) => editOffer(id, 'link'),

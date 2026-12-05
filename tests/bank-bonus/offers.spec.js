@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootApp, goTab, offerCard, fixture } = require('./support/boot')
+const { bootApp, goTab, offerCard, fixture, approveOpen } = require('./support/boot')
 
 // Step 6 of the build (Isaiah, Dec 5): a card per person with Open, Ignore and
 // Terms; tapping a card edits it; Ignore is per person and lasts until the
@@ -68,7 +68,7 @@ test('an ignored offer comes back with a note when its terms change', async ({ p
 test("Open on one person's card opens it for them and keeps the other's card", async ({ page }) => {
   const { errors } = await boot(page)
   await goTab(page, 'offers')
-  await offerCard(page, 'Fixture Federal Credit Union', 'Me').getByRole('button', { name: 'Open', exact: true }).click()
+  await approveOpen(page, offerCard(page, 'Fixture Federal Credit Union', 'Me'))
   await expect(page.locator('.toast').last()).toContainText('Fixture Federal Credit Union opened for Me')
   const accounts = await store(page, 'accounts.json')
   const made = accounts.find((a) => a.offerId === 'seed_test_01')
@@ -78,7 +78,7 @@ test("Open on one person's card opens it for them and keeps the other's card", a
   await expect(offerCard(page, 'Fixture Federal Credit Union', 'Sam').getByRole('button', { name: 'Open', exact: true })).toBeVisible()
   await expect(offerCard(page, 'Fixture Federal Credit Union', 'Me').locator('.rank-group')).toHaveText('Already have one')
   // When the last person opens it, the offer leaves the list.
-  await offerCard(page, 'Fixture Federal Credit Union', 'Sam').getByRole('button', { name: 'Open', exact: true }).click()
+  await approveOpen(page, offerCard(page, 'Fixture Federal Credit Union', 'Sam'))
   await expect.poll(async () => (await store(page, 'offers.json')).find((o) => o.id === 'seed_test_01').status).toBe('archived')
   await expect(offerCard(page, 'Fixture Federal Credit Union')).toHaveCount(0)
   expect(errors).toEqual([])

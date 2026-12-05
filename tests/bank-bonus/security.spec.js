@@ -1,7 +1,7 @@
 const fs = require('fs')
 const path = require('path')
 const { test, expect } = require('@playwright/test')
-const { bootApp, goTab, fixture } = require('./support/boot')
+const { bootApp, goTab, fixture, approveOpen } = require('./support/boot')
 
 // Read from disk, not from the live page: counting a rendered document would
 // fold an injected attribute into the baseline and the assertion could never
@@ -128,7 +128,7 @@ test('a hostile person name is inert on offer cards and when opening for them', 
 
   await goTab(page, 'offers')
   const hostileCard = page.locator('#section-offers .offer-card').filter({ has: page.locator('.person-chip', { hasText: 'img' }) }).first()
-  await hostileCard.getByRole('button', { name: 'Open', exact: true }).click()
+  await approveOpen(page, hostileCard)
   await expect(page.locator('.toast').last()).toContainText('opened for')
 
   expect(await page.evaluate(() => window.__pwned), 'payload executed').toBeFalsy()

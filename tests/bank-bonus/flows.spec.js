@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootApp, goTab, offerCard } = require('./support/boot')
+const { bootApp, goTab, offerCard, approveOpen } = require('./support/boot')
 
 // GAP-W2 class 2: a smoke test per main flow. Each one asserts the change
 // actually landed in the browser store, not just that a screen redrew — a
@@ -75,7 +75,7 @@ test('Offers: promoting an offer creates a tracked account for the chosen person
   const before = (await accountsInStore(page)).length
 
   // Each person has a card; Open on Sam's opens it for Sam.
-  await offerCard(page, 'Fixture Federal Credit Union', 'Sam').getByRole('button', { name: 'Open', exact: true }).click()
+  await approveOpen(page, offerCard(page, 'Fixture Federal Credit Union', 'Sam'))
 
   await expect.poll(async () => (await accountsInStore(page)).length).toBe(before + 1)
   const created = (await accountsInStore(page)).at(-1)

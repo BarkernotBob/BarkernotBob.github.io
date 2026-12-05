@@ -414,7 +414,10 @@ export function outOfState(o){
 }
 export function personalPeople(){ return (config.people || []).filter(p => !/business/i.test(p)); }
 // An offer whose end date (offer.expires) has passed can't be opened any more.
-export function offerEnded(o, today = todayISO()){ return !!(o && o.expires) && o.expires < today; }
+// An offer has ended when its end date is past, or when the bank's page no
+// longer shows it (ended: true, Isaiah Dec 5: "if any have fully ended mark
+// that as well"). Ended offers stay on file, marked.
+export function offerEnded(o, today = todayISO()){ return !!o && (o.ended === true || (!!o.expires && o.expires < today)); }
 // When the offer ends, on its card (Isaiah, Dec 4). Two weeks or less is a warning.
 // When an offer's terms were last checked on the bank's own page (his ask,
 // Dec 4): the checked date, else the date the scrape read the page, else the
@@ -439,6 +442,8 @@ export function checkedLine(o){
   return `<div class="rank-checked${recheckDue(o) ? ' rank-ends-soon' : ''}">${c ? `Terms checked ${esc(fmtDate(c))}` : 'Terms not checked yet'}${recheckDue(o) ? ' · due for a recheck' : ''}</div>`;
 }
 export function endsLine(o, today = todayISO()){
+  if(o && o.ended === true && !(o.expires && o.expires < today))
+    return `<div class="rank-ends rank-ends-soon">Ended: no longer on the bank's page${o.expires ? ` (was to end ${esc(fmtDate(o.expires))})` : ''}</div>`;
   if(!o || !o.expires) return `<div class="rank-ends">No end date on file</div>`;
   const left = isoDiff(today, o.expires);
   if(left < 0) return `<div class="rank-ends rank-ends-soon">Ended ${esc(fmtDate(o.expires))}</div>`;

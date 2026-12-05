@@ -52,7 +52,7 @@ import { addPurchase, markDeclined, markStep, setDDMethod, undoStep } from './st
 import { approveApplied, declineApplied, futureReminders, openChecklist, snoozeStep } from './opening.js';
 import { dismissReopen, markReminderDone, nudgeOnOpen } from './today.js';
 import { addAccount, openPlanned, quickUpdateDate, setPersonFilter, setSearchFilter, setStatusFilter } from './accounts.js';
-import { addOffer, addWaiverRow, deleteOffer, editOffer, editTimeTotal, promoteOffer, removeWaiverRow, waiverTypeChange } from './offers.js';
+import { addOffer, addWaiverRow, deleteOffer, editOffer, editReopenRule, editTimeTotal, promoteOffer, removeWaiverRow, waiverTypeChange } from './offers.js';
 import { backToCalendar, calDay, calJumpUpcoming, calNav, calToday, shiftMonth, showCalTotalDD, showOverAllocated } from './calendar.js';
 import { addPaycheckAmount, addPerson, enableNotifications, exportData, importData, removePaycheckAmount, removePerson, saveMe, savePaycheckSettings, saveRankingSettings, saveSettings, saveState, setReportPerson, testNotification } from './settings.js';
 import { addDD, addReminder, backFromDetail, closeAccountDetail, deleteAccountDetail, deleteDD, deleteReminder, editAccount, moveToOffers, onStatusSelectChange, saveAccountDetail, suggestDD, toggleReminderDetail, toggleTask } from './detail.js';
@@ -118,6 +118,7 @@ const ACTIONS = {
   addWaiverRow: () => addWaiverRow(),
   removeWaiverRow: (el, i) => removeWaiverRow(i),
   waiverTypeChange: (el, i) => waiverTypeChange(el, i),
+  editReopenRule: (el) => editReopenRule(el),
   editTimeTotal: () => editTimeTotal(),
   deleteOffer: (el, id) => deleteOffer(id),
   editOffer: (el, id) => editOffer(id),

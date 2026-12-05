@@ -24,7 +24,7 @@ test('the edit screen puts the bank page first and groups terms, fees, time and 
   const dlg = await openEdit(page, 'Fixture Federal Credit Union')
   await expect(dlg.locator('.edit-reviewed')).toHaveText('Not reviewed yet')
   await expect(dlg.locator('.edit-card').first().locator('input')).toHaveAttribute('id', 'eo_bank')
-  await expect(dlg.locator('.edit-sub')).toHaveText(['Terms', 'Fees', /^Time it takes/, 'Notes'])
+  await expect(dlg.locator('.edit-sub')).toHaveText(['Terms', 'Getting it again', 'Fees', /^Time it takes/, 'Notes'])
   // Day counts carry a grey unit.
   await expect(dlg.locator('#eo_keepopen + .unit')).toHaveText('days')
   // No sentence on file, so no info icon.

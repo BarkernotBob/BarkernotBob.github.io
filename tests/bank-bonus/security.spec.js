@@ -6,10 +6,11 @@ const { bootApp, goTab, fixture } = require('./support/boot')
 // Read from disk, not from the live page: counting a rendered document would
 // fold an injected attribute into the baseline and the assertion could never
 // fail.
-const APP_HTML = fs.readFileSync(
-  path.join(__dirname, '..', '..', 'quartz', 'static', 'bank-bonus', 'index.html'),
-  'utf8'
-)
+// The page and the module that renders the rest of the markup.
+const APP_DIR = path.join(__dirname, '..', '..', 'quartz', 'static', 'bank-bonus')
+const APP_HTML = ['index.html', 'app.js']
+  .map((f) => fs.readFileSync(path.join(APP_DIR, f), 'utf8'))
+  .join('\n')
 
 // GAP-W2 class 3. Every app on barkernotbob.github.io shares one web origin, so
 // anything that executes on one page can read the others' saved GitHub tokens —
@@ -318,4 +319,28 @@ test("a scraped offer links its bank page, but only a plain https address", asyn
   expect(await page.locator('img[src="x"]').count()).toBe(0)
   expect(await page.evaluate(() => window.__pwned)).toBeFalsy()
   expect(errors, errors.join('\n')).toEqual([])
+})
+
+// Every app here shares one origin and keeps a GitHub token in localStorage, so
+// the page carries a content policy: scripts only from this site, network only
+// to GitHub's API. That only holds while the page has no inline script.
+test('the page sets a content policy and has no inline script', () => {
+  const page = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8')
+  const csp = (page.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1]
+  expect(csp, 'no content policy on the page').toBeTruthy()
+  expect(csp).toContain("script-src 'self';")
+  expect(csp).toContain('connect-src \'self\' https://api.github.com;')
+  expect(csp).not.toMatch(/script-src[^;]*'unsafe-(inline|eval)'/)
+  const inline = [...page.matchAll(/<script(?![^>]*\ssrc=)[^>]*>/g)].map((m) => m[0])
+  expect(inline, 'inline script would be blocked by the policy').toEqual([])
+})
+
+test('the content policy blocks nothing the app does', async ({ page }) => {
+  const blocked = []
+  await page.exposeFunction('__cspBlocked', (v) => blocked.push(v))
+  await page.addInitScript(() => document.addEventListener('securitypolicyviolation',
+    (e) => window.__cspBlocked(e.violatedDirective + ' ' + e.blockedURI)))
+  await bootApp(page)
+  for (const tab of TABS) await goTab(page, tab)
+  expect(blocked, blocked.join('\n')).toEqual([])
 })

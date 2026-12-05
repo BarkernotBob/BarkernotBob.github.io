@@ -141,6 +141,8 @@
 
     .toast { position: fixed; bottom: calc(var(--tab-h) + 16px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%) translateY(8px); background: #1c1f26; color: #fff; padding: 12px 18px; border-radius: 10px; opacity: 0; transition: opacity .2s, transform .2s; z-index: 1000; box-shadow: var(--shadow-md); font-size: 14px; font-weight: 500; max-width: calc(100vw - 32px); }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .update-bar { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); padding: 10px 14px; border-radius: 10px; box-shadow: var(--shadow-md); z-index: 1001; font-size: 14px; max-width: calc(100vw - 32px); }
+    .update-bar[hidden] { display: none; }
 
     .modal-ov { position: fixed; inset: 0; background: rgba(10,12,16,0.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; z-index: 999; padding: 16px; animation: fadeIn .15s ease; }
     .modal-card { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; padding: 24px; max-width: 520px; width: 100%; box-shadow: var(--shadow-md); max-height: 90vh; overflow: auto; }
@@ -465,6 +467,7 @@
 
 <main id="main"></main>
 
+<div class="update-bar" id="updateBar" role="status" hidden><span>A new version of the app is ready.</span><button data-action="reloadApp">Reload</button></div>
 <div class="toast" id="toast"></div>
 
 <!-- Starter catalog of bank bonus offers (scrubbed). Defines global STARTER_OFFERS,

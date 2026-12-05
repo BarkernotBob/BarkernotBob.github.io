@@ -137,7 +137,7 @@ export function render_settings(){
       <ol class="small muted" style="margin:0 0 10px 18px;padding:0;line-height:1.5">
         <li>Make a free account at <a href="https://github.com/signup" target="_blank" rel="noopener">github.com/signup</a> (skip if you have one).</li>
         <li>Create a private repo: <a href="https://github.com/new?name=bank-bonus-data&visibility=private" target="_blank" rel="noopener">github.com/new</a> → name it <code>bank-bonus-data</code> → <b>Private</b> → Create.</li>
-        <li>Make a token: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-grained token</a> → <b>Expiration: No expiration</b> → <b>Repository access</b>: Only select repositories → pick <code>bank-bonus-data</code> → <b>Permissions → Contents: Read and write</b> → Generate, then copy it.</li>
+        <li>Make a token: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-grained token</a> → <b>Expiration: 1 year</b> (make a new one when GitHub emails that it's about to expire) → <b>Repository access</b>: Only select repositories → pick <code>bank-bonus-data</code> → <b>Permissions → Contents: Read and write</b> → Generate, then copy it.</li>
       </ol>
       <div class="row"><div class="row-item">
         <div class="label">Data repo (your-username/bank-bonus-data)</div>

@@ -80,6 +80,11 @@ jobs:
           f=public/static/bank-bonus/settings.js
           sed -i "s/^export const BUILD = 'dev';/export const BUILD = '$(date -u +%F) · ${GITHUB_SHA::7}';/" "$f"
           grep -q "^export const BUILD = '20" "$f"
+          # Every deploy changes sw.js, so phones install the new version and
+          # the app shows its "A new version of the app is ready" bar.
+          w=public/static/bank-bonus/sw.js
+          sed -i "s/^const CACHE = 'bb-v\([0-9]*\)';/const CACHE = 'bb-v\1-${GITHUB_SHA::7}';/" "$w"
+          grep -q "^const CACHE = 'bb-v[0-9]*-" "$w"
       - name: Check RSS feed is readable (no double-escaped HTML, relative links, empty items)
         run: node tests/workflow/rss-feed.check.mjs
       # Blocking: a page that would show visitors placeholder text, a dead link,

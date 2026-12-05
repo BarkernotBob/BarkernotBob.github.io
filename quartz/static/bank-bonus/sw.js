@@ -3,7 +3,7 @@
    fresh in the background so the next open always has the latest version.
    GitHub API calls always go to the network. */
 
-const CACHE = 'bb-v19';
+const CACHE = 'bb-v20';
 const SHELL = [
   '/static/bank-bonus/',
   '/static/bank-bonus/index.html',
@@ -37,7 +37,9 @@ const SHELL = [
 
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())
+    // cache: 'reload' skips the browser's own HTTP cache, so a new version
+    // never stores the old files it may still hold for a few minutes.
+    caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())
   );
 });
 

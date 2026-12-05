@@ -1,0 +1,740 @@
+// Bank Bonus Tracker: rules.js, one part of the app (app.js starts it).
+import { esc } from '/static/shared/text.js';
+import { accounts, config, offers } from './store.js';
+import { $, fmtDate, modal, money, shiftISO, toast, todayISO } from './ui.js';
+import { saveConfig } from './load.js';
+import { openPlan, pct } from './hood.js';
+import { clearDaysFor } from './steps.js';
+import { render_offers } from './offers.js';
+import { paycheckAmountOn, paycheckDates } from './paycheck.js';
+import { editAccount } from './detail.js';
+
+// --------- Render functions ---------
+
+// Shared "what's due today" computation — used by the Today screen, the app-icon
+// badge, and the on-open notification nudge so they can never disagree.
+// Everything due today OR overdue and not yet handled (issue #12): an item
+// stays on Today, and in the badge, until it is dealt with. `late` is days past due.
+export function daysLate(iso, today){
+  return Math.round((Date.parse(today + 'T12:00:00Z') - Date.parse(iso + 'T12:00:00Z')) / 86400000);
+}
+export const sameBank = (a, b) => bankMatch(a.institution, b.institution);
+// A passed reopen date is handled once the same person has a newer account at the
+// same bank (planned, or opened after this one closed), or it was dismissed on Today.
+// A dismissal covers only the reopen date it was made against, so moving that date
+// later brings the item back when the new date arrives.
+export function reopenHandled(a){
+  const d = a.dates || {};
+  const reopen = reopenDate(a);
+  if(a.reopenDismissedOn && a.reopenDismissedOn >= reopen) return true;
+  const since = d.closed || d.declined || d.opened || reopen || '';
+  return accounts.some(b => b !== a && b.person === a.person && sameBank(a, b) &&
+    (b.status === 'planned' || ((b.dates && b.dates.opened) || '') > since));
+}
+// ---- Deadlines (issue #14) ----
+// Worked out from the terms each account already stores, never stored themselves
+// (except the reopen date), so editing a date or a term moves the deadline too.
+export function addMonthsISO(iso, months){
+  const [y, m, d] = iso.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1 + months, 1));
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  t.setUTCDate(Math.min(d, last));
+  return t.toISOString().split('T')[0];
+}
+export function deadlinesFor(a){
+  const d = a.dates || {};
+  const n = v => (typeof v === 'number' && v > 0) ? v : null;
+  return {
+    // Requirements must be met this many days after opening.
+    reqDue: d.opened && n(a.daysToCompleteReq) ? shiftISO(d.opened, a.daysToCompleteReq) : null,
+    // Minimum balance must be held this many days from the first deposit.
+    minBalUntil: (d.firstDD || d.opened) && n(a.minBalDays) ? shiftISO(d.firstDD || d.opened, a.minBalDays) : null,
+    // Same convention as the old sheet: the reopen clock runs from the bonus
+    // payout (or the close date when no payout is recorded).
+    reopenFrom: (d.bonusPaidOut || d.closed) && n(a.monthsTillReopen) ? addMonthsISO(d.bonusPaidOut || d.closed, a.monthsTillReopen) : null,
+  };
+}
+// Fill in a closed account's reopen date from its terms, unless it was typed in
+// by hand: a date this function set earlier (reopenAutoFrom) is kept up to date
+// (or cleared when the terms no longer give one); any other date is left alone.
+// Emptying a filled-in date counts as a hand edit (reopenAutoOff): it stays empty.
+export function fillReopenAfter(a){
+  if(!a || !a.dates || a.status !== 'closed') return;
+  if(!a.dates.reopenAfter && a.reopenAutoFrom){ delete a.reopenAutoFrom; a.reopenAutoOff = true; }
+  if(a.reopenAutoOff) return;
+  const want = deadlinesFor(a).reopenFrom;
+  const auto = a.dates.reopenAfter && a.dates.reopenAfter === a.reopenAutoFrom;
+  if(!want){
+    if(auto){ a.dates.reopenAfter = null; delete a.reopenAutoFrom; }
+    return;
+  }
+  if(!a.dates.reopenAfter || auto){
+    a.dates.reopenAfter = want;
+    a.reopenAutoFrom = want;
+  }
+}
+// When the same person may open this bank again: the date on the account, or,
+// for a closed account that was never saved since #14, the one its terms give.
+// One read for Today, Offers, the cards and the daily email, so they agree.
+// tools/daily_digest.py in the data repo repeats these rules for the email.
+export function reopenDate(a){
+  const d = a.dates || {};
+  if(d.reopenAfter) return d.reopenAfter;
+  return a.status === 'closed' && !a.reopenAutoOff ? deadlinesFor(a).reopenFrom : null;
+}
+// Deadlines worth showing on Today: requirements from two weeks out until a
+// month past (after that the bonus is either paid or lost), and the end of a
+// minimum-balance hold from two weeks out until a week past.
+export function upcomingDeadlines(today){
+  const out = [];
+  const within = (iso, before, after) => iso && iso >= shiftISO(today, -after) && iso <= shiftISO(today, before);
+  accounts.filter(a => a && a.dates && a.status === 'open').forEach(a => {
+    const dl = deadlinesFor(a);
+    if(!a.dates.bonusPaidOut && within(dl.reqDue, 14, 30))
+      out.push({account: a, kind: 'req', date: dl.reqDue});
+    if(within(dl.minBalUntil, 14, 7))
+      out.push({account: a, kind: 'minbal', date: dl.minBalUntil});
+  });
+  return out.sort((x, y) => x.date.localeCompare(y.date));
+}
+
+// ---- Eligibility per person (issue #14) ----
+// Bank names are matched loosely ("Ally Bank" = "Ally", "Langley FCU" =
+// "Langley Federal Credit Union", "Navy Federal" = "Navy Federal Credit Union"),
+// and an account made from an offer always matches it. A bare name matches the
+// bank or the credit union of that name, but a name that says which it is keeps
+// "Citizens Bank" and "Citizens FCU" apart.
+// The plan compares bank names and shifts dates many thousands of times, so
+// both keep what they've worked out (the results never change for an input).
+export const bankKeyMemo = new Map();
+export function bankKey(name){
+  const k = String(name || '');
+  let v = bankKeyMemo.get(k);
+  if(!v){ v = bankKeyNow(k); if(bankKeyMemo.size > 5000) bankKeyMemo.clear(); bankKeyMemo.set(k, v); }
+  return {base: v.base, kind: v.kind};
+}
+export function bankKeyNow(name){
+  let s = String(name || '').toLowerCase()
+    .replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  let kind = '';
+  if(/\b(credit union|fcu|cu)\b/.test(s)) kind = 'cu';
+  else if(/\b(bank|na|n a|national association)\b/.test(s)) kind = 'bank';
+  s = s.replace(/\b(federal credit union|credit union|fcu|cu)\b/g, ' ')
+    .replace(/\b(bank|na|n a|national association|the)\b/g, ' ')
+    .replace(/\s+/g, ' ').trim()
+    .replace(/ federal$/, '');   // "Navy Federal" is the credit union's short name
+  return {base: s, kind};
+}
+export function bankMatch(x, y){
+  const a = bankKey(x), b = bankKey(y);
+  if(!a.base || !b.base)
+    return String(x || '').trim().toLowerCase() === String(y || '').trim().toLowerCase();
+  return a.base === b.base && (a.kind === b.kind || !a.kind || !b.kind);
+}
+// {state, label}: 'has' (has one open or planned), 'wait' (eligible from a date),
+// 'check' (had one before and the reopen rule isn't known), 'ok'.
+export function eligibility(offer, person, today = todayISO()){
+  const mine = accounts.filter(a => a && a.person === person &&
+    (a.offerId === offer.id || bankMatch(a.institution, offer.institution)));
+  const live = mine.find(a => a.status === 'open' || a.status === 'planned');
+  if(live) return {state: 'has', label: live.status === 'planned' ? 'planned' : 'has one open'};
+  if(!mine.length) return {state: 'ok', label: 'eligible'};
+  // The most recent past account decides: an older account's reopen date says
+  // nothing about the lockout from a newer one. Without a date, it's unknown.
+  const ended = a => { const d = a.dates || {}; return d.closed || d.declined || d.bonusPaidOut || d.opened || ''; };
+  const last = [...mine].sort((x, y) => ended(x).localeCompare(ended(y))).at(-1);
+  const from = reopenDate(last);
+  if(from) return from > today ? {state: 'wait', label: (last.status === 'declined' ? 'declined, try again from ' : 'from ') + fmtDate(from)} : {state: 'ok', label: 'eligible again'};
+  return {state: 'check', label: last.status === 'declined' ? 'declined before' : 'had one, check terms'};
+}
+// One line of an account's deadlines, for its card and its detail page.
+export function deadlineLine(a){
+  const dl = deadlinesFor(a);
+  const parts = [];
+  if(dl.reqDue && !(a.dates || {}).bonusPaidOut) parts.push('Requirements by ' + fmtDate(dl.reqDue));
+  if(dl.minBalUntil) parts.push('Keep the minimum balance until ' + fmtDate(dl.minBalUntil));
+  const reopen = reopenDate(a);
+  if(reopen) parts.push('Reopen after ' + fmtDate(reopen));
+  return parts.length ? `<div class="deadline-line">${esc(parts.join(' · '))}</div>` : '';
+}
+
+// Who an offer is for: a business offer only for its business, a personal offer
+// for everyone but a business (Isaiah, Dec 4).
+export function offerPeople(o){ return o && o.person ? [o.person] : personalPeople(); }
+export function eligibilityLine(offer, only){
+  const people = only === undefined ? offerPeople(offer) : only == null ? [] : [only];
+  if(!people.length) return '';
+  const icon = {ok: '✓', has: '•', wait: '◷', check: '?'};
+  return `<div class="elig">${people.map(p => {
+    const e = eligibility(offer, p);
+    return `<span class="elig-item elig-${e.state}">${icon[e.state]} ${esc(p)}: ${esc(e.label)}</span>`;
+  }).join('')}</div>`;
+}
+
+// --------- Offer ranking (design agreed with Isaiah, Nov 2026) ---------
+// Offers are ordered by what they pay per hour of your time: the after-tax
+// bonus, less any fee paid and the after-tax savings interest the parked cash
+// gives up. Paycheck and float are limits, not costs. Direct deposits stay in
+// the account until it closes unless sweeping them out pays more per hour.
+export const RANK_DEFAULTS = {minutes: {open: 30, close: 30, transfer: 15, upkeep: 30, purchase: 1, purchaseMin: 5},
+  floatLimit: 25000, savingsRate: 0.04, bonusPostDays: 30};
+export function rankSettings(){
+  const r = config.ranking || {};
+  return {...RANK_DEFAULTS, ...r, minutes: {...RANK_DEFAULTS.minutes, ...(r.minutes || {})}};
+}
+export const dollars = n => '$' + Math.round(n || 0).toLocaleString('en-US');
+// Purchases the bonus itself asks for ("20 Debits", "10 debit card purchases of $5+").
+export function bonusPurchases(o){
+  const t = o.additionalRequirements || '';
+  // No lookbehind: Safari before 16.4 can't parse one, and the whole app would
+  // fail to load. The first group stands in for "not after $, a digit, , or .".
+  const m = t.match(/(^|[^$\d,.])(\d+)\s*(?:[a-z]+\s+){0,2}?(debit|purchase|transaction)/i);
+  if(!m || +m[2] > 100) return {count: 0, min: false};
+  const at = m.index + m[1].length, len = m[0].length - m[1].length;
+  const near = t.slice(Math.max(0, at - 60), at + len + 60);
+  const min = /\$\s?\d+\s*(or more|\+|minimum|min\b)|(minimum of|at least|above|over|each of) \$/i.test(near) && !/balance/i.test(near);
+  return {count: +m[2], min};
+}
+// The kinds of fee waiver the app understands (data version 2). Each has a
+// "counted as" choice so the data stays structured; anything else is 'other'
+// with free text. Ranking does the math for deposit, balance, purchases and
+// activity; the rest cost no money or time unless fee.minutes says otherwise.
+export const WAIVER_TYPES = {
+  deposit: {label: 'Direct deposit', kinds: {total: 'Total for the month', single: 'One deposit of at least', count: 'Number of deposits'}},
+  balance: {label: 'Minimum balance', kinds: {daily: 'Lowest balance in the month', average: 'Average daily balance', statement: 'Balance at statement end'}},
+  purchases: {label: 'Debit card purchases', kinds: {count: 'Number a month'}},
+  activity: {label: 'Other account activity', kinds: {count: 'Number a month'}},
+  age: {label: 'Age', kinds: {under: 'Under this age', over: 'This age or over'}},
+  estatements: {label: 'E-statements', kinds: {}},
+  product: {label: 'Another product with the bank', kinds: {}},
+  other: {label: 'Other', kinds: {}},
+};
+export function avoidLabel(w){
+  if(w.type === 'balance'){
+    const k = {average: 'average', statement: 'statement-end'}[w.kind] || 'daily';
+    return `keep ${dollars(w.amount)} ${k} balance${w.combined ? ' across accounts' : ''}`;
+  }
+  if(w.type === 'deposit'){
+    if(w.kind === 'single') return `one ${dollars(w.amount)} deposit a month`;
+    if(w.kind === 'count') return `${w.count || 1} deposits a month${w.amount ? ' of ' + dollars(w.amount) : ''}`;
+    return `${dollars(w.amount)} deposit a month`;
+  }
+  if(w.type === 'purchases') return `${w.count || 0} purchases a month`;
+  if(w.type === 'activity') return `${w.count || 0} ${w.text || 'transactions'} a month`;
+  if(w.type === 'age') return w.kind === 'over' ? `age ${w.age || '?'} or over` : `under age ${w.age || '?'}`;
+  if(w.type === 'estatements') return 'e-statements';
+  if(w.type === 'product') return w.text || 'another product with the bank';
+  return w.text || 'other';
+}
+// An offer's own minutes (o.time), where set, in place of the Settings ones.
+export const TIME_KEYS = ['open', 'close', 'transfer', 'upkeep', 'purchase', 'purchaseMin'];
+export function timeOverrides(o){
+  const t = (o && o.time) || {}, out = {};
+  TIME_KEYS.forEach(k => { if(typeof t[k] === 'number' && t[k] >= 0) out[k] = t[k]; });
+  return out;
+}
+// Works out each way of doing an offer (pay or avoid the fee; leave deposits
+// in or sweep them out) and keeps whichever pays most per hour.
+export const WAIVER_UNKNOWN = new Set(['age', 'product', 'other']);
+export function rankOffer(o){
+  const S = rankSettings(), tax = config.taxRate || 0;
+  // Minutes come from Settings unless this offer sets its own (o.time).
+  const M = {...S.minutes, ...timeOverrides(o)};
+  const interval = (config.paycheck || {}).intervalDays || 14;
+  const reqDays = o.daysToCompleteReq || 90;
+  const fee = o.fee || {monthly: null, graceMonths: 0, avoid: []};
+  const closeDay = Math.max(o.keepOpenDays || 0, fee.earlyCloseDays || 0, reqDays + (S.bonusPostDays || 0));
+  const feeMonths = Math.max(0, Math.ceil(closeDay / 30) - (fee.graceMonths || 0));
+  const dd = o.directDepositTotal || 0;
+  const nd = dd ? (o.nbDeposits || (o.requiresMultipleDeposits ? 2 : 1)) : 0;
+  const bonusDeps = Array.from({length: nd}, (_, k) => ({day: Math.min((k + 1) * interval, reqDays), amt: dd / nd}));
+  const bal = o.minBalance || 0, balDays = o.minBalDays || reqDays;
+  const purch = bonusPurchases(o);
+  const atBonus = (o.bonus || 0) * (1 - tax);
+  const lostPer = (S.savingsRate || 0) / 365 * (1 - tax);
+
+  const avoid = (fee.avoid || []).filter(w => w && w.type);
+  const choices = [];
+  if(fee.monthly === 0 || feeMonths === 0) choices.push({how: fee.monthly === 0 ? 'no fee' : 'no fee (grace months)', cost: 0});
+  else {
+    // "I'll meet the waiver" (fee.expectAvoid): on keeps only the ways to
+    // avoid it, off keeps only paying; unset lets the ranking pick.
+    const payOk = fee.expectAvoid !== true || !avoid.length;
+    const avoidOk = fee.expectAvoid !== false || fee.monthly == null;
+    if(fee.monthly != null && payOk) choices.push({how: `pay ${dollars(fee.monthly * feeMonths)} in fees`, cost: fee.monthly * feeMonths});
+    // Age, another product or anything else is a waiver the app can't tell
+    // you qualify for, so it only counts once you've said you'll meet it.
+    const reachable = w => fee.expectAvoid === true || !WAIVER_UNKNOWN.has(w.type);
+    if(avoidOk) avoid.filter(reachable).forEach(w => choices.push({how: 'avoid it: ' + avoidLabel(w), avoid: w, cost: 0}));
+    if(!choices.length) choices.push({how: 'fee not on file', cost: 0, unknown: true});
+  }
+
+  let best = null;
+  const ways = [];
+  for(const c of choices){
+    const w = c.avoid || {};
+    const feeBal = w.type === 'balance' ? (w.amount || 0) : 0;
+    let deps = bonusDeps.slice(), extraMin = 0;
+    if(w.type === 'deposit'){
+      // Each fee month (after the grace months) needs a deposit of at least the
+      // amount (or that many deposits, for kind 'count'); bonus deposits that
+      // land that month count toward it.
+      const months = Math.ceil(closeDay / 30), need = w.kind === 'count' ? Math.max(1, w.count || 1) : 1;
+      for(let m = fee.graceMonths || 0; m < months; m++){
+        const hits = bonusDeps.filter(d => d.amt >= (w.amount || 0) && d.day > m * 30 && d.day <= (m + 1) * 30).length;
+        for(let k = hits; k < need; k++) deps.push({day: Math.min((m + 1) * 30, closeDay), amt: w.amount || 0});
+      }
+    }
+    if(w.type === 'purchases') extraMin = Math.max(0, feeMonths * (w.count || 0) - purch.count) * (w.minAmount ? M.purchaseMin : M.purchase);
+    if(w.type === 'activity') extraMin = feeMonths * (w.count || 0) * M.purchaseMin;
+    if(c.avoid && fee.minutes != null) extraMin = fee.minutes * feeMonths;
+    const totalDD = deps.reduce((s, d) => s + d.amt, 0);
+    // The balance needed: the larger of the two while the bonus balance runs,
+    // then the fee balance alone until closing.
+    const d1 = Math.min(balDays, closeDay), d2 = Math.max(0, closeDay - d1);
+    const need = Math.max(bal, feeBal);
+    const transferIn = Math.max(0, need - totalDD);
+    const inDays = transferIn * d1 + Math.max(0, feeBal - totalDD) * d2;
+    const purchMin = purch.count * (purch.min ? M.purchaseMin : M.purchase);
+    const base = M.open + M.close + (need ? M.upkeep : 0) + (transferIn ? M.transfer : 0) + purchMin + extraMin;
+    // Day by day: leaving deposits in parks all that has arrived; sweeping
+    // keeps only what has arrived up to the balance still needed that day.
+    let leaveDays = 0, sweepDays = 0;
+    for(let t = 1; t <= closeDay; t++){
+      const arrived = deps.reduce((s, d) => s + (d.day <= t ? d.amt : 0), 0);
+      leaveDays += arrived;
+      sweepDays += Math.min(arrived, t <= d1 ? need : feeBal);
+    }
+    const modes = [{mode: 'leave', dDays: leaveDays, peak: totalDD, extra: 0}];
+    if(totalDD > need){
+      modes.push({mode: 'sweep', dDays: sweepDays, peak: Math.min(totalDD, need), extra: deps.length * M.transfer});
+    }
+    for(const md of modes){
+      const dDays = md.dDays + inDays;
+      const lost = dDays * lostPer;
+      const minutes = base + md.extra;
+      const net = atBonus - c.cost - lost;
+      // What the minutes are made of, for the edit screen's breakdown.
+      const parts = [['open', M.open], ['transferIn', transferIn ? M.transfer : 0], ['upkeep', need ? M.upkeep : 0],
+        ['purchases', purchMin], ['waiver', extraMin], ['moveOut', md.extra], ['close', M.close]]
+        .filter(([, m]) => m > 0).map(([key, min]) => ({key, min}));
+      const r = {perHour: net / (Math.max(minutes, 1) / 60), net, minutes, parts, lost, paycheck: totalDD, float: md.peak + transferIn,
+        transferIn, mode: md.mode, feeHow: c.how, feeAvoid: c.avoid || null, feeCost: c.cost || 0, feeUnknown: !!c.unknown, closeDay, need, feeBal, balDays: d1, extraDeps: deps.slice(bonusDeps.length)};
+      ways.push(r);
+      if(!best || r.perHour > best.perHour) best = r;
+    }
+  }
+  best.ways = ways;
+  best.missingTerms = !dd && !bal && !(o.additionalRequirements || '').trim();
+  return best;
+}
+// Cash sitting in open accounts today: deposits in so far (they stay until
+// closing), or the required balance if that's more.
+export function floatHeld(a, today = todayISO()){
+  const plan = a.ddPlan || [], d = a.dates || {};
+  const ddIn = plan.length ? plan.filter(x => x.payrollDate && x.payrollDate <= today).reduce((t, x) => t + (x.amount || 0), 0)
+    : (d.firstDD && d.firstDD <= today ? (a.directDepositTotal || 0) : 0);
+  return Math.max(ddIn, a.minBalance || 0);
+}
+export function floatInUse(today = todayISO()){
+  return accounts.filter(a => a && a.status === 'open').reduce((s, a) => s + floatHeld(a, today), 0);
+}
+// When an open or planned account is expected to close and free its cash: its
+// close date if set, otherwise when the ranking expects it to close.
+export function floatEnd(a){
+  const d = a.dates || {};
+  const start = d.opened || d.plannedOpen;
+  return d.closed || (start ? shiftISO(start, rankOffer(a).closeDay) : null);
+}
+// Where the float stands (Isaiah, Dec 4): what each open account holds now,
+// when it frees up, and the peak ahead with planned accounts counted.
+export function floatCardHTML(){
+  const today = todayISO(), S = rankSettings();
+  const used = floatInUse(today), limit = S.floatLimit;
+  const rows = accounts.filter(a => a && a.status === 'open')
+    .map(a => ({a, held: floatHeld(a, today), end: floatEnd(a)}))
+    .filter(x => x.held > 0)
+    .sort((x, y) => String(x.end || '9999').localeCompare(String(y.end || '9999')));
+  const pct = limit > 0 ? Math.min(100, Math.round(used / limit * 100)) : 0;
+  const days = (planSettings().horizonDays || 182);
+  const F = floatSchedule(today, days);
+  let peak = 0, peakAt = 0;
+  for(let t = 0; t < F.length; t++) if(F[t] > peak + 0.005){ peak = F[t]; peakAt = t; }
+  const over = used > limit + 0.005;
+  let html = `<div class="card float-card">
+    <div class="card-header">Float: ${dollars(used)} of ${dollars(limit)}</div>
+    <div class="float-bar${over ? ' float-over' : ''}"><div style="width:${pct}%"></div></div>
+    <p class="float-sum">${over ? `${dollars(used - limit)} over your limit` : `${dollars(limit - used)} free`} · ${rows.length} account${rows.length === 1 ? '' : 's'} holding cash${peak > 0.5 ? ` · with planned accounts it peaks at ${dollars(peak)} on ${esc(fmtDate(shiftISO(today, peakAt)))}` : ''}</p>`;
+  if(!rows.length) html += `<p class="float-sum">No open account is holding cash right now.</p>`;
+  rows.forEach(({a, held, end}) => {
+    const when = !end ? 'no close date' : end < today ? `was due to close ${fmtDate(end)}` : `frees up ${fmtDate(end)}`;
+    html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})<br><span style="font-size:12px;color:var(--muted)">${esc(when)}</span></div><div style="display:flex;align-items:center;gap:8px"><span class="money">${dollars(held)}</span><span style="color:var(--faint);font-size:18px">›</span></div></div>`;
+  });
+  return html + '</div>';
+}
+export function showFloat(){
+  modal(`${floatCardHTML()}<div class="row" style="justify-content:flex-end"><button class="sec" data-mcancel>Close</button></div>`);
+}
+// People who open personal accounts: everyone but a business. An offer with no
+// person is a personal one, so a business being "eligible" doesn't count.
+// Where an offer can be opened (wish-list #6). offer.states lists two-letter
+// codes; none means anywhere, or not known. config.state is where you live.
+export const US_STATES = ['AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY'];
+export function parseStates(text){
+  const out = [];
+  String(text || '').toUpperCase().split(/[^A-Z]+/).forEach(c => { if(US_STATES.includes(c) && !out.includes(c)) out.push(c); });
+  return out;
+}
+export function outOfState(o){
+  const st = Array.isArray(o.states) ? o.states : [];
+  return !!config.state && st.length > 0 && !st.includes(config.state);
+}
+export function personalPeople(){ return (config.people || []).filter(p => !/business/i.test(p)); }
+// An offer whose end date (offer.expires) has passed can't be opened any more.
+export function offerEnded(o, today = todayISO()){ return !!(o && o.expires) && o.expires < today; }
+// When the offer ends, on its card (Isaiah, Dec 4). Two weeks or less is a warning.
+// When an offer's terms were last checked on the bank's own page (his ask,
+// Dec 4): the checked date, else the date the scrape read the page, else the
+// date it was added (in a scraped offer's id, or an app-made offer's id). Two months on, it's due for the weekly recheck.
+export const RECHECK_DAYS = 60;
+export function offerChecked(o){
+  if(!o) return null;
+  if(o.checked) return o.checked;
+  if(o.source && /^\d{4}-\d{2}-\d{2}$/.test(o.source.read || '')) return o.source.read;
+  const m = /_(\d{4})(\d{2})(\d{2})$/.exec(o.id || '');
+  if(m) return `${m[1]}-${m[2]}-${m[3]}`;
+  // An offer added in the app: its id carries the time it was made.
+  const t = /^offer_(\d{10})_/.exec(o.id || '');
+  return t ? new Date(Number(t[1]) * 1000).toISOString().slice(0, 10) : null;
+}
+export function recheckDue(o, today = todayISO()){
+  const c = offerChecked(o);
+  return !c || isoDiff(c, today) > RECHECK_DAYS;
+}
+export function checkedLine(o){
+  const c = offerChecked(o);
+  return `<div class="rank-checked${recheckDue(o) ? ' rank-ends-soon' : ''}">${c ? `Terms checked ${esc(fmtDate(c))}` : 'Terms not checked yet'}${recheckDue(o) ? ' · due for a recheck' : ''}</div>`;
+}
+export function endsLine(o, today = todayISO()){
+  if(!o || !o.expires) return `<div class="rank-ends">No end date on file</div>`;
+  const left = isoDiff(today, o.expires);
+  if(left < 0) return `<div class="rank-ends rank-ends-soon">Ended ${esc(fmtDate(o.expires))}</div>`;
+  const when = left === 0 ? 'today' : left === 1 ? 'tomorrow' : `in ${left} days`;
+  return `<div class="rank-ends${left <= 14 ? ' rank-ends-soon' : ''}">Ends ${esc(fmtDate(o.expires))} (${when})</div>`;
+}
+// 0 can open now · 1 terms missing · 2 waiting to reopen · 3 already have one
+// · 4 everyone has had one and no reopen date is known · 5 not in your state
+// · 6 the offer has ended.
+export function offerGroup(o, r){
+  if(offerEnded(o)) return 6;
+  if(outOfState(o)) return 5;
+  const st = offerPeople(o).map(p => eligibility(o, p).state);
+  if(!st.length || st.includes('ok')) return r.missingTerms ? 1 : 0;
+  if(st.includes('wait')) return 2;
+  return st.includes('has') ? 3 : 4;
+}
+// The same groups for one person's card (each offer has a card per person,
+// Isaiah, Dec 5).
+export function personGroup(o, r, p){
+  if(offerEnded(o)) return 6;
+  if(outOfState(o)) return 5;
+  const st = p == null ? 'ok' : eligibility(o, p).state;
+  if(st === 'ok') return r.missingTerms ? 1 : 0;
+  return st === 'wait' ? 2 : st === 'has' ? 3 : 4;
+}
+
+// Ignore is per person (Isaiah, Dec 5): ignoring an offer for one person keeps
+// the other's card. It's kept in config.ignored with the terms as they were;
+// when the money or a requirement changes, the offer comes back with a note.
+export function termsKey(o){
+  const f = (o && o.fee) || {};
+  const n = v => v == null || v === '' ? null : v;
+  return JSON.stringify([n(o.bonus), n(o.directDepositTotal), n(o.nbDeposits), n(o.minBalance), n(o.minBalDays),
+    n(o.daysToCompleteReq), n(o.keepOpenDays), o.additionalRequirements || '',
+    n(f.monthly), n(f.graceMonths), (f.avoid || []).map(w => JSON.stringify(Object.keys(w || {}).sort().map(k => [k, w[k]]))),
+    n(f.earlyCloseFee), n(f.earlyCloseDays)]);
+}
+export function ignoreKey(o, p){ return o.id + '|' + (p == null ? '' : p); }
+// null, {active, on} while the terms are the same, or {changed, on} once they moved.
+export function ignoreState(o, p){
+  const ig = (config.ignored || {})[ignoreKey(o, p)];
+  if(!ig) return null;
+  return ig.terms === termsKey(o) ? {active: true, on: ig.on} : {changed: true, on: ig.on};
+}
+export const isIgnored = (o, p) => !!(ignoreState(o, p) || {}).active;
+export async function ignoreOffer(offerId, person){
+  const o = offers.find(x => x.id === offerId);
+  if(!o) return;
+  config.ignored = {...(config.ignored || {}), [ignoreKey(o, person)]: {on: todayISO(), terms: termsKey(o)}};
+  await saveConfig('Ignore ' + o.institution + (person ? ' for ' + person : ''));
+  render_offers();
+  toast(o.institution + ' ignored' + (person ? ' for ' + person : ''));
+}
+export async function unignoreOffer(offerId, person){
+  const o = offers.find(x => x.id === offerId);
+  if(!o) return;
+  const ig = {...(config.ignored || {})};
+  delete ig[ignoreKey(o, person)];
+  config.ignored = ig;
+  await saveConfig('Bring back ' + o.institution + (person ? ' for ' + person : ''));
+  render_offers();
+  toast(o.institution + ' is back in your offers');
+}
+
+// --------- Opening plan (the recommendation engine, agreed Nov 26) ---------
+// Goes down the ranked offers and gives each the earliest opening date, within
+// the plan's horizon, where its deposits fit the paydays (what other accounts
+// already take is set aside) and the cash parked across all accounts stays
+// under the float limit on every day. Business offers aren't planned: they
+// don't run on your paycheck.
+export const PLAN_DEFAULTS = {horizonDays: 182, perPeriod: 3};
+export function planSettings(){ return {...PLAN_DEFAULTS, ...(config.plan || {})}; }
+export const isoDiff = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000);
+export function planPeople(){
+  const P = config.plan && Array.isArray(config.plan.people) ? config.plan.people : null;
+  return P || personalPeople();
+}
+// Cash an existing open or planned account holds on each day from `today`,
+// as an array indexed by days from today. Deposits stay until it closes; a
+// required balance is held from opening. With no close date, it closes when
+// the ranking expects it to, or within a pay period if that's already past.
+export function floatSchedule(today, days){
+  const F = new Float64Array(days);
+  const interval = (config.paycheck || {}).intervalDays || 14;
+  const clear = (config.paycheck || {}).ddClearDays;
+  accounts.forEach(a => {
+    if(!a || (a.status !== 'open' && a.status !== 'planned')) return;
+    const d = a.dates || {};
+    const start = d.opened || d.plannedOpen;
+    if(!start) return;
+    let end = d.closed || shiftISO(start, rankOffer(a).closeDay);
+    if(end < today) end = shiftISO(today, interval);
+    let deps = (a.ddPlan || []).filter(x => x.payrollDate).map(x => ({day: x.payrollDate, amt: x.amount || 0}));
+    if(!deps.length && (a.directDepositTotal || 0) > 0)
+      deps = [{day: d.firstDD || paycheckDates(shiftISO(start, clearDaysFor(a)) > today ? shiftISO(start, clearDaysFor(a)) : today, 1)[0], amt: a.directDepositTotal}];
+    const from = Math.max(0, isoDiff(today, start)), to = Math.min(days - 1, isoDiff(today, end));
+    for(let t = from; t <= to; t++){
+      const iso = shiftISO(today, t);
+      const inSoFar = deps.reduce((s, x) => s + (x.day <= iso ? x.amt : 0), 0);
+      F[t] += Math.max(inSoFar, a.minBalance || 0);
+    }
+  });
+  return F;
+}
+// The deposits an offer opened on `open` would take, under the same rules as
+// deposit planning: first payday at least ddClearDays after opening, last by
+// the requirement deadline, total split into its deposits, each no more than
+// what's left of that paycheck. Null if it can't reach its total in time.
+export function planDepositsFor(o, open, alloc){
+  const need = o.directDepositTotal || 0;
+  if(!need) return [];
+  const clear = (config.paycheck || {}).ddClearDays;
+  const first = paycheckDates(shiftISO(open, typeof clear === 'number' ? clear : 21), 1)[0];
+  const end = shiftISO(open, o.daysToCompleteReq || 90);
+  const n = o.nbDeposits > 1 ? Math.floor(o.nbDeposits) : (o.requiresMultipleDeposits ? 2 : 1);
+  const cents = v => Math.round(v * 100) / 100;
+  const per = cents(need / n);
+  const out = [];
+  let remaining = need;
+  for(const d of paycheckDates(first, 40)){
+    if(remaining <= 0 || d > end) break;
+    const free = cents(paycheckAmountOn(d) - (alloc.get(d) || 0));
+    const amt = cents(Math.min(remaining, free, out.length < n - 1 ? per : remaining));
+    if(amt <= 0) continue;
+    out.push({payrollDate: d, amount: amt});
+    remaining = cents(remaining - amt);
+  }
+  return remaining > 0 ? null : out;
+}
+// Cash a planned offer would hold each day after opening (index 0 = opening day).
+export function offerFloat(r, deps, open){
+  const len = r.closeDay + 1;
+  const f = new Float64Array(len);
+  const held = r.transferIn ? r.need : 0;
+  const days = deps.map(x => ({t: isoDiff(open, x.payrollDate), amt: x.amount})).sort((a, b) => a.t - b.t);
+  let arrived = 0, k = 0;
+  for(let t = 0; t < len; t++){
+    while(k < days.length && days[k].t <= t) arrived += days[k++].amt;
+    const kept = r.mode === 'sweep' ? Math.min(arrived, t <= r.balDays ? r.need : r.feeBal) : arrived;
+    f[t] = Math.max(kept, held);
+  }
+  return f;
+}
+export function planKey(o, p){ return o.id + '|' + p; }
+// Places candidates in the order given, each at the earliest payday that fits
+// its eligibility, the per-period limit, the paychecks left and the float limit,
+// and before its offer ends. Starts from copies of the float and paycheck use
+// that existing accounts already claim, so it can be run again in another order.
+export function placeInOrder(order, ctx){
+  const {today, H, span, interval, PS, S} = ctx;
+  const F = ctx.F0.slice(), alloc = new Map(ctx.alloc0);
+  const taken = [], items = [], notFit = [], notEligible = [];
+  for(const c of order){
+    const {o, r, p} = c;
+    if(taken.some(t => t.person === p && bankMatch(t.institution, o.institution))) continue;
+    let placed = null, everEligible = false;
+    for(let t0 = 0; t0 <= H && !placed; t0 += interval){
+      const open = shiftISO(today, t0);
+      if(o.expires && open > o.expires) break;   // must open before the offer ends
+      const e = eligibility(o, p, open);
+      if(e.state !== 'ok') continue;
+      everEligible = true;
+      // No more than perPeriod new accounts in one pay period.
+      if(items.filter(x => x.open === open).length >= PS.perPeriod) continue;
+      const deps = planDepositsFor(o, open, alloc);
+      if(!deps) continue;
+      const extra = (r.extraDeps || []).map(x => ({payrollDate: shiftISO(open, x.day), amount: x.amt}));
+      const f = offerFloat(r, deps.concat(extra), open);
+      let fits = true;
+      for(let t = 0; t < f.length && t0 + t < span; t++) if(F[t0 + t] + f[t] > S.floatLimit + 0.005){ fits = false; break; }
+      if(!fits) continue;
+      placed = {open, deps, f, t0};
+    }
+    if(!placed){ (everEligible ? notFit : notEligible).push(c); continue; }
+    placed.deps.forEach(x => alloc.set(x.payrollDate, (alloc.get(x.payrollDate) || 0) + x.amount));
+    for(let t = 0; t < placed.f.length && placed.t0 + t < span; t++) F[placed.t0 + t] += placed.f[t];
+    taken.push({person: p, institution: o.institution});
+    items.push({key: planKey(o, p), offer: o, person: p, r, open: placed.open, deps: placed.deps,
+      peak: placed.f.reduce((m, v) => Math.max(m, v), 0)});
+  }
+  return {items, notFit, notEligible, F, net: items.reduce((s, x) => s + x.r.net, 0)};
+}
+// The plan is the same until the data or the day changes, and it takes a moment
+// to work out, so the last one is kept.
+export let planMemo = null;
+export function buildPlan(today = todayISO(), H = planSettings().horizonDays){
+  const sig = today + '|' + H + '|' + JSON.stringify([config, accounts, offers]);
+  if(planMemo && planMemo.sig === sig) return planMemo.plan;
+  const plan = buildPlanNow(today, H);
+  planMemo = {sig, plan};
+  return plan;
+}
+export function buildPlanNow(today, H){
+  const S = rankSettings(), PS = planSettings();
+  const span = H + 800;   // room for the longest account to close
+  const alloc0 = new Map();
+  accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
+  const ctx = {today, H, span, PS, S, F0: floatSchedule(today, span), alloc0,
+    interval: (config.paycheck || {}).intervalDays || 14};
+  const people = planPeople();
+  const cands = [];
+  offers.filter(o => o.status === 'backlog').forEach(o => {
+    const r = rankOffer(o);
+    if(r.missingTerms || r.perHour <= 0 || outOfState(o) || offerEnded(o, today)) return;
+    (o.person ? [o.person] : people).forEach(p => {
+      if(!people.includes(p) || isIgnored(o, p)) return;
+      cands.push({o, r, p});
+    });
+  });
+  // Best $/hr first. An offer that would end before its turn then gets a chance
+  // to move ahead (his rule, Dec 4): it goes in the latest spot that still lets
+  // every offer in the plan that has an end date open before it. Offers with no
+  // end date can wait, even past this plan's horizon. When no spot keeps them
+  // all, the plan with more total dollars wins.
+  cands.sort((x, y) => y.r.perHour - x.r.perHour);
+  let order = cands.slice();
+  let best = placeInOrder(order, ctx);
+  const moved = new Set();
+  const keyOf = c => planKey(c.o, c.p);
+  const lastDay = shiftISO(today, H);
+  for(const c of best.notFit.filter(c => c.o.expires && c.o.expires >= today)){
+    if(best.items.some(x => x.key === keyOf(c))) continue;
+    if(!placeInOrder([c], ctx).items.length) continue;   // can't fit even alone
+    const pos = new Map(order.map((x, i) => [keyOf(x), i]));
+    const mine = pos.get(keyOf(c));
+    // Offers that must stay in the plan: those with an end date inside its horizon.
+    const mustKeep = best.items.filter(x => x.offer.expires && x.offer.expires <= lastDay).map(x => x.key);
+    // Spots to try: just ahead of each planned offer ranked above it that opens
+    // before it ends (those hold the paydays it needs), latest spot first.
+    const rest = order.filter(x => x !== c);
+    const spots = [];
+    best.items.forEach(x => { const i = pos.get(x.key); if(i < mine && x.open <= c.o.expires) spots.push(i); });
+    spots.sort((a, b) => b - a);
+    let keep = null, richer = null;
+    for(const i of spots.slice(0, 8)){
+      const tryOrder = rest.slice(0, i).concat([c], rest.slice(i));
+      const res = placeInOrder(tryOrder, ctx);
+      if(!res.items.some(x => x.key === keyOf(c))) continue;
+      if(mustKeep.every(k => res.items.some(x => x.key === k))){ keep = {order: tryOrder, res}; break; }
+      if(res.net > best.net + 0.005 && (!richer || res.net > richer.res.net)) richer = {order: tryOrder, res};
+    }
+    const pick = keep || richer;
+    if(pick){ order = pick.order; best = pick.res; moved.add(keyOf(c)); }
+  }
+  const {items, notFit, notEligible, F} = best;
+  items.forEach(x => { if(moved.has(x.key)) x.movedUp = true; });
+  items.sort((x, y) => x.open.localeCompare(y.open) || y.r.perHour - x.r.perHour);
+  let peak = 0, peakDay = 0;
+  for(let t = 0; t <= H; t++) if(F[t] > peak){ peak = F[t]; peakDay = t; }
+  return {items, notFit, notEligible, peak, peakOn: shiftISO(today, peakDay), horizon: H,
+    net: items.reduce((s, x) => s + x.r.net, 0), minutes: items.reduce((s, x) => s + x.r.minutes, 0)};
+}
+
+// The dates the plan covers (his ask, Dec 4): a few presets or any from/to,
+// kept in this browser. A preset moves with the calendar; the default is today
+// through the plan's months ahead (Settings).
+export const PLAN_RANGE_KEY = 'bb_plan_range';
+export function planRangePick(){
+  try { return JSON.parse(localStorage.getItem(PLAN_RANGE_KEY) || 'null'); } catch(_){ return null; }
+}
+export function planRange(today = todayISO()){
+  const p = planRangePick() || {}, y = +today.slice(0, 4);
+  const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+  if(p.kind === 'months' && p.n > 0) return {from: today, to: shiftISO(today, Math.round(p.n * 30.4)), kind: 'm' + p.n};
+  if(p.kind === 'year' && (p.y === 0 || p.y === 1)) return {from: (y + p.y) + '-01-01', to: (y + p.y) + '-12-31', kind: 'y' + p.y};
+  if(p.kind === 'custom' && isDate(p.from) && isDate(p.to) && p.from <= p.to) return {from: p.from, to: p.to, kind: 'custom'};
+  return {from: today, to: shiftISO(today, planSettings().horizonDays), kind: ''};
+}
+// What the accounts opened in those dates pay before tax, whether or not the
+// bonus has posted yet: ones already opened, planned ones and the plan's
+// suggestions. A fee the cheapest way of doing an offer pays comes off.
+export function bonusBeforeTax(x){
+  const r = rankOffer(x) || {};
+  return Math.max(0, (x.bonus || 0) - (r.feeCost || 0));
+}
+export function planWindow(today = todayISO()){
+  const R = planRange(today);
+  const inR = d => !!d && d >= R.from && d <= R.to;
+  const P = R.to > today ? buildPlan(today, Math.max(14, isoDiff(today, R.to))) : null;
+  const opened = accounts.filter(a => a && (a.status === 'open' || a.status === 'closed') && inR((a.dates || {}).opened))
+    .sort((a, b) => a.dates.opened.localeCompare(b.dates.opened));
+  const planned = accounts.filter(a => a && a.status === 'planned' && inR((a.dates || {}).plannedOpen))
+    .sort((a, b) => a.dates.plannedOpen.localeCompare(b.dates.plannedOpen));
+  const suggested = P ? P.items.filter(x => inR(x.open)) : [];
+  const sum = list => list.reduce((s, x) => s + x.earn, 0);
+  const wrap = (list, open) => list.map(a => ({a, earn: bonusBeforeTax(a), open: open(a)}));
+  const O = wrap(opened, a => a.dates.opened), L = wrap(planned, a => a.dates.plannedOpen);
+  const G = suggested.map(x => ({x, earn: bonusBeforeTax(x.offer), open: x.open}));
+  const paid = O.filter(o => o.a.dates.bonusPaidOut);
+  return {R, P, opened: O, planned: L, suggested: G, paid,
+    before: P ? P.items.filter(x => x.open < R.from).length : 0,
+    total: sum(O) + sum(L) + sum(G), sums: {opened: sum(O), paid: sum(paid), planned: sum(L), suggested: sum(G)},
+    minutes: suggested.reduce((s, x) => s + x.r.minutes, 0)};
+}
+export function planRangeLabel(R){
+  return `${fmtDate(R.from)} to ${fmtDate(R.to)}`;
+}
+export function planTotalsHTML(W){
+  const n = k => `${k} account${k === 1 ? '' : 's'}`;
+  const rows = [];
+  if(W.opened.length) rows.push(['Opened', `${dollars(W.sums.opened)} · ${n(W.opened.length)}, ${W.paid.length} paid`]);
+  if(W.planned.length) rows.push(['Planned', `${dollars(W.sums.planned)} · ${n(W.planned.length)}`]);
+  if(W.suggested.length) rows.push(['Suggested', `${dollars(W.sums.suggested)} · ${n(W.suggested.length)}`]);
+  return `<p class="plan-total"><span class="plan-total-amt">${dollars(W.total)}</span> before tax from accounts opened ${esc(planRangeLabel(W.R))}, paid or not</p>` +
+    (rows.length ? `<div class="plan-rows">${rows.map(([k, v]) => `<div class="plan-row"><span>${k}</span><span>${esc(v)}</span></div>`).join('')}</div>` : '');
+}
+// The plan's summary on the Offers tab; the list itself opens in a dialog so
+// accepting or skipping never moves anything on the page.
+export function planSummaryHTML(){
+  const W = planWindow(), P = W.P;
+  const S = rankSettings();
+  let html = `<div class="plan-card"><div class="card-header">Opening plan</div>${planTotalsHTML(W)}`;
+  if(!P) html += `<p class="plan-text">These dates are past, so there's nothing new to plan.</p>`;
+  else if(!W.suggested.length) html += `<p class="plan-text">No new account fits your paychecks and float in these dates.</p>`;
+  else {
+    const x = W.suggested[0];
+    html += `<p class="plan-text">The plan suggests ${W.suggested.length} new account${W.suggested.length === 1 ? '' : 's'} in these dates, in about ${Math.round(W.minutes / 60)} hours. Float peaks at ${dollars(P.peak)} on ${esc(fmtDate(P.peakOn))}${P.peak > S.floatLimit + 0.005 ? `, over your ${dollars(S.floatLimit)} limit from accounts you already have` : ''}.</p>
+    <p class="plan-text">Next: ${esc(x.x.offer.institution)} (${esc(x.x.person)}), open by ${esc(fmtDate(x.open))}.</p>`;
+  }
+  return html + `<button data-action="openPlan">See the plan</button></div>`;
+}

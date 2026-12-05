@@ -1,0 +1,161 @@
+// Bank Bonus Tracker: paycheck.js, one part of the app (app.js starts it).
+import { esc } from '/static/shared/text.js';
+import { accounts, config } from './store.js';
+import { $, money, shiftISO, todayISO } from './ui.js';
+import { isoDiff } from './rules.js';
+import { pct } from './hood.js';
+import { clearDaysFor } from './steps.js';
+import { calDay } from './calendar.js';
+
+// Generate `count` paycheck dates on/after fromISO, from the config schedule.
+export function paycheckDates(fromISO, count){
+  const pc = config.paycheck || {};
+  const interval = pc.intervalDays || 14;
+  let d = pc.firstDate || '2024-12-27';
+  const out = [];
+  let guard = 0;
+  // Jump straight to the first payday on or after fromISO (the plan asks often).
+  const gap = isoDiff(d, fromISO);
+  if(gap > 0){ guard = Math.min(2000, Math.ceil(gap / interval)); d = shiftISO(d, guard * interval); }
+  while(out.length < count && guard < 4000){ out.push(d); d = shiftISO(d, interval); guard++; }
+  return out;
+}
+
+// Total DD already allocated on a payroll date by all accounts except one
+// (every entry counts, also two from one account on the same payday).
+export function allocatedOn(date, exceptId){
+  return accounts.reduce((s, a) => {
+    if(a.id === exceptId) return s;
+    return (a.ddPlan || []).reduce((t, x) => t + (x.payrollDate === date ? (x.amount || 0) : 0), s);
+  }, 0);
+}
+export const isPayday = (iso) => paycheckDates(iso, 1)[0] === iso;
+
+// --------- Paycheck amount over time ---------
+// Stored as config.paycheck.amounts = [{from:'YYYY-MM-DD', amount}], sorted. This
+// lets the take-home change on a date (e.g. $2000 now, $3000 in 6 months) and have
+// the calendar / auto-suggest use the right amount for each payday. Migrates the
+// old single `amount` + `firstDate` automatically.
+export function pcAmounts(){
+  const pc = config.paycheck || (config.paycheck = {});
+  if(!Array.isArray(pc.amounts) || pc.amounts.length === 0){
+    pc.amounts = [{ from: pc.firstDate || '2000-01-01', amount: (pc.amount != null ? pc.amount : 1930) }];
+  }
+  pc.amounts.sort((a, b) => a.from.localeCompare(b.from));
+  return pc.amounts;
+}
+// The usual take-home paycheck in effect on a given date.
+export function usualPaycheckOn(dateISO){
+  const arr = pcAmounts();
+  let amt = arr[0].amount;
+  for(const e of arr){ if(e.from <= dateISO) amt = e.amount; else break; }
+  return amt;
+}
+// One payday whose paycheck differs from the usual (a bonus check, overtime),
+// set from that day on the Calendar: config.paycheck.bumps = {'YYYY-MM-DD': amount}.
+// A one-off only counts while its date is still a payday on the schedule.
+export function paycheckBump(dateISO){
+  const b = (config.paycheck || {}).bumps;
+  return b && typeof b[dateISO] === 'number' && isPayday(dateISO) ? b[dateISO] : null;
+}
+// How full a payday is, compared in cents so sums of cent amounts aren't "over".
+export function payState(alloc, cap){
+  const a = Math.round(alloc * 100), c = Math.round(cap * 100);
+  return a > c ? 'over' : a === c ? 'full' : 'partial';
+}
+// What a payday actually pays: its one-off amount if set, else the usual.
+export function paycheckAmountOn(dateISO){
+  const bump = paycheckBump(dateISO);
+  return bump != null ? bump : usualPaycheckOn(dateISO);
+}
+
+// ---- Direct deposit planning (issue #16) ----
+// Same rules as the old sheet's Calendar tab, with Isaiah's changes (2026-11-25):
+// one paycheck pays every account; the first deposit lands on the first payday
+// at least ddClearDays after opening, the last on or before the requirement
+// deadline; the earliest deadline gets first claim on each paycheck; "N deposits"
+// splits the total evenly (total / N); amounts set by hand stay put. Only
+// suggested entries (auto: true) on today or later are ever replaced.
+export function ddWindow(a){
+  const d = a.dates || {};
+  const open = d.opened || d.plannedOpen;
+  if(!open) return null;
+  const first = paycheckDates(shiftISO(open, clearDaysFor(a)), 1)[0];
+  const end = a.daysToCompleteReq > 0 ? shiftISO(open, a.daysToCompleteReq) : null;
+  return {first, end};
+}
+export const ddPlanned = (a) => (a.ddPlan || []).reduce((s, x) => s + (x.amount || 0), 0);
+
+// Re-plan the suggested deposits of `focus` and of every other account that
+// already has suggested deposits ahead, earliest deadline first. Returns
+// {short: [{account, amount}]} for accounts that can't reach their total in time.
+export function planDeposits(focus, today = todayISO()){
+  const live = a => (a.status === 'planned' || a.status === 'open') && (a.directDepositTotal || 0) > 0 &&
+    !(a.dates || {}).bonusPaidOut;
+  const group = accounts.filter(a => a && live(a) && ddWindow(a) &&
+    (a === focus || (a.ddPlan || []).some(x => x.auto && x.payrollDate >= today)));
+  group.forEach(a => { a.ddPlan = (a.ddPlan || []).filter(x => !(x.auto && x.payrollDate >= today)); });
+  const wins = new Map(group.map(a => [a, ddWindow(a)]));
+  const key = a => (wins.get(a) || {}).end || '9999-12-31';
+  group.sort((x, y) => key(x).localeCompare(key(y)) || ((wins.get(x) || {}).first || '').localeCompare((wins.get(y) || {}).first || ''));
+  const short = [];
+  const cents = v => Math.round(v * 100) / 100;
+  group.forEach(a => {
+    const w = wins.get(a);
+    const need = a.directDepositTotal;
+    const n = a.nbDeposits > 1 ? Math.floor(a.nbDeposits) : 1;
+    const per = cents(need / n);
+    let remaining = cents(need - ddPlanned(a));
+    let made = (a.ddPlan || []).length;
+    const start = w.first > today ? w.first : paycheckDates(today, 1)[0];
+    for(const d of paycheckDates(start, 60)){
+      if(remaining <= 0 || (w.end && d > w.end)) break;
+      if(a.ddPlan.some(x => x.payrollDate === d)) continue;   // one deposit per payday per account
+      const free = cents(paycheckAmountOn(d) - allocatedOn(d, null));
+      // The n-th deposit takes what's left, so rounding never adds an extra one.
+      const amt = cents(Math.min(remaining, free, made < n - 1 ? per : remaining));
+      if(amt <= 0) continue;
+      a.ddPlan.push({payrollDate: d, amount: amt, auto: true});
+      made++;
+      remaining = cents(remaining - amt);
+    }
+    a.ddPlan.sort((x, y) => x.payrollDate.localeCompare(y.payrollDate));
+    if(remaining > 0) short.push({account: a, amount: remaining});
+  });
+  return {short};
+}
+
+// Build one month's 7-column grid. Always renders 6 week-rows (42 day cells) so
+// the calendar is the SAME height every month — switching months never shifts
+// anything below it. Payroll days are colored and tappable for a breakdown.
+export function calMonthGrid(ym, allocByDate, today){
+  const [y, m] = ym.split('-').map(Number);
+  const startDow = new Date(Date.UTC(y, m-1, 1)).getUTCDay();
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const dows = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d => `<div class="cal-dow">${d}</div>`).join('');
+  let cells = '';
+  for(let i=0;i<startDow;i++) cells += '<div class="cal-cell cal-empty"></div>';
+  for(let d=1; d<=daysInMonth; d++){
+    const iso = `${ym}-${String(d).padStart(2,'0')}`;
+    const alloc = allocByDate[iso];
+    let cls = 'cal-cell cal-day-cell';
+    if(iso < today) cls += ' cal-past';
+    if(iso === today) cls += ' cal-today';
+    const bump = paycheckBump(iso);
+    if(bump != null) cls += ' cal-bump';
+    let inner = `<div class="cal-day">${d}</div>`;
+    if(alloc != null){
+      const cap = paycheckAmountOn(iso);
+      const st = payState(alloc, cap);
+      cls += ' cal-pay cal-' + st;
+      const pct = cap > 0 ? Math.min(100, Math.round(alloc / cap * 100)) : 100;
+      const fill = st === 'over' ? 'var(--danger)' : st === 'full' ? 'var(--open)' : 'var(--warn)';
+      inner += `<div class="cal-amt">${money(alloc)}</div><div class="cal-bar"><i style="width:${pct}%;background:${fill}"></i></div><span class="cal-dot"></span>`;
+    }
+    cells += `<div class="${cls}" data-action="calDay" data-a1="${esc(iso)}">${inner}</div>`;
+  }
+  // Pad trailing cells out to a full 6 rows (42 cells) for constant height.
+  const filled = startDow + daysInMonth;
+  for(let i=filled;i<42;i++) cells += '<div class="cal-cell cal-empty"></div>';
+  return `<div class="cal-grid">${dows}${cells}</div>`;
+}

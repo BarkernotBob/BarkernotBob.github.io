@@ -3,13 +3,24 @@ const fs = require('fs')
 const path = require('path')
 const { bootSynced } = require('./support/boot')
 
-const APP = path.join(__dirname, '..', '..', 'quartz', 'static', 'bank-bonus', 'app.js')
+const DIR = path.join(__dirname, '..', '..', 'quartz', 'static', 'bank-bonus')
+const read = (f) => fs.readFileSync(path.join(DIR, f), 'utf8')
+const MODULES = [...read('app.js').matchAll(/^import '\.\/([\w-]+\.js)';$/gm)].map((m) => m[1])
 
 test('the app has no regex lookbehind, which older iPhones cannot parse', () => {
   // Safari before 16.4 rejects (?<= and (?<! as a syntax error, and the whole
   // script then fails to load: an empty app with no message.
-  const src = fs.readFileSync(APP, 'utf8')
-  expect(src).not.toMatch(/\(\?<[=!]/)
+  for (const f of ['app.js', ...MODULES]) expect(read(f), f).not.toMatch(/\(\?<[=!]/)
+})
+
+test('every module is listed in app.js and cached for offline use', () => {
+  // app.js lists each module on its own line, in source order; the data repo's
+  // tools/app_loader.js joins them back up from that list. A module missing
+  // from the service worker's shell would stop the app launching offline.
+  const onDisk = fs.readdirSync(DIR).filter((f) => f.endsWith('.js') && !['app.js', 'sw.js', 'starter-offers.js'].includes(f)).sort()
+  expect([...MODULES].sort()).toEqual(onDisk)
+  const sw = read('sw.js')
+  for (const f of ['app.js', ...MODULES]) expect(sw, f).toContain(`'/static/bank-bonus/${f}'`)
 })
 
 test('a synced repo with no config stops at Settings instead of opening empty', async ({ page }) => {

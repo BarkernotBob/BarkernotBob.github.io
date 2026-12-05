@@ -1,0 +1,221 @@
+// Bank Bonus Tracker: ui.js, one part of the app (app.js starts it).
+import { esc } from '/static/shared/text.js';
+import { accounts, config, offers } from './store.js';
+import { show } from './load.js';
+import { addAccount } from './accounts.js';
+import { addOffer } from './offers.js';
+import { backFromDetail, saveAccountDetail } from './detail.js';
+
+// --------- UI helpers ---------
+export const $ = sel => document.querySelector(sel);
+export const $$ = sel => document.querySelectorAll(sel);
+export const el = (tag, attrs={}, html='') => {
+  const e = document.createElement(tag);
+  for(const k in attrs) e.setAttribute(k, attrs[k]);
+  if(html !== '') e.innerHTML = html;
+  return e;
+};
+export const money = n => (n == null || isNaN(n)) ? '—' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+// Money INPUT helpers: format with thousands separators (no forced decimals) for
+// display in a text field, and parse back to a number tolerating "$" and commas.
+export function parseMoney(str){
+  if(str == null) return null;
+  const c = String(str).replace(/[^0-9.\-]/g, '');
+  if(c === '' || c === '-' || c === '.') return null;
+  const n = parseFloat(c);
+  return isNaN(n) ? null : n;
+}
+export function fmtMoneyInput(v){
+  if(v == null || v === '') return '';
+  const n = Number(v);
+  if(isNaN(n)) return '';
+  return n.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 2});
+}
+export function reformatMoney(elm){ const n = parseMoney(elm.value); elm.value = (n == null ? '' : fmtMoneyInput(n)); }
+// "Today" in the user's configured timezone (not the browser/UTC day), so
+// date-based alerts don't roll over a day early/late.
+export function todayISO(){
+  const tz = (typeof config !== 'undefined' && config && config.timezone) || 'America/New_York';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {timeZone: tz, year:'numeric', month:'2-digit', day:'2-digit'}).format(new Date());
+  } catch(e) {
+    return new Date().toISOString().split('T')[0];
+  }
+}
+// Shift an ISO date by N days (anchored at noon UTC to dodge DST edges).
+export const shiftMemo = new Map();
+export function shiftISO(iso, days){
+  const k = iso + '|' + days;
+  let v = shiftMemo.get(k);
+  if(v === undefined){
+    const d = new Date(iso + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + days);
+    v = d.toISOString().split('T')[0];
+    if(shiftMemo.size > 50000) shiftMemo.clear();
+    shiftMemo.set(k, v);
+  }
+  return v;
+}
+// Format a stored ISO date (YYYY-MM-DD) for DISPLAY as MM/DD/YY. Storage and
+// all date math stay ISO; this only affects what the user sees. Returns ''
+// for empty/invalid input so callers can fall back to a placeholder.
+export function fmtDate(iso){
+  if(!iso) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if(!m) return iso;
+  return m[2] + '/' + m[3] + '/' + m[1].slice(2);
+}
+
+export function toast(msg, ms=2600){
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._t);
+  t._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// --------- Theme (light / dark) ---------
+export const THEME_ICON = {
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
+};
+export function applyTheme(){
+  const stored = localStorage.getItem('bb_theme');
+  const dark = stored ? stored === 'dark'
+    : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  const btn = $('#themeBtn');
+  if(btn){ btn.innerHTML = dark ? THEME_ICON.sun : THEME_ICON.moon; btn.setAttribute('aria-label', dark ? 'Use light theme' : 'Use dark theme'); }
+}
+export function toggleTheme(){
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  localStorage.setItem('bb_theme', dark ? 'light' : 'dark');
+  applyTheme();
+}
+
+// --------- Status pills & person tokens ---------
+export function statusPill(status){
+  const s = (status||'').toLowerCase();
+  const cls = s==='open'?'pill-open':s==='closed'||s==='declined'?'pill-closed':'pill-planned';
+  return `<span class="pill ${cls}">${esc(s||'—')}</span>`;
+}
+// Stable color per person name, so each person reads as the same chip everywhere.
+export const PERSON_PALETTE = ['#0969da','#1a7f37','#9a3fb0','#bc4c00','#0a7ea3','#a8431e','#6e40c9','#2d7d46'];
+export function personColor(name){
+  let h = 0; const s = String(name||'');
+  for(let i=0;i<s.length;i++) h = (h*31 + s.charCodeAt(i)) >>> 0;
+  return PERSON_PALETTE[h % PERSON_PALETTE.length];
+}
+export function personChip(name){
+  if(!name) return '';
+  const initial = String(name).trim().charAt(0).toUpperCase() || '?';
+  return `<span class="person-chip"><span class="person-dot" style="background:${personColor(name)}">${esc(initial)}</span>${esc(name)}</span>`;
+}
+
+// --------- Current visible tab helpers (for keyboard shortcuts) ---------
+export function currentTab(){
+  const s = document.querySelector('.section.active');
+  return s ? s.id.replace('section-','') : '';
+}
+export function modalOpen(){ return !!document.querySelector('.modal-ov:not([data-closing])'); }
+
+// --------- Keyboard shortcuts ---------
+export const TAB_KEYS = {'t':'today','a':'active','p':'planned','o':'offers','c':'calendar','r':'reports','s':'settings'};
+export function showShortcuts(){
+  modal(`<p><strong>Keyboard shortcuts</strong></p>
+    <table class="sc-table" style="width:100%;font-size:13px">
+      <tr><td><kbd>T</kbd><kbd>A</kbd><kbd>P</kbd><kbd>O</kbd><kbd>C</kbd><kbd>R</kbd><kbd>S</kbd></td><td>Go to Today, Accounts, Planned accounts, Offers, Calendar, Reports, Settings</td></tr>
+      <tr><td><kbd>n</kbd></td><td>New account (Accounts) or offer (Offers)</td></tr>
+      <tr><td><kbd>s</kbd></td><td>Save changes (while editing an account)</td></tr>
+      <tr><td><kbd>e</kbd></td><td>Edit — focus the first field (while editing an account)</td></tr>
+      <tr><td><kbd>/</kbd></td><td>Focus the search box (Accounts)</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>Exit a text field, close a dialog, or go back from an account</td></tr>
+      <tr><td><kbd>?</kbd></td><td>Show this help</td></tr>
+    </table>
+    <div class="row" style="margin-top:8px;justify-content:flex-end"><button data-mval="ok">Got it</button></div>`);
+}
+document.addEventListener('keydown', e => {
+  if(e.metaKey || e.ctrlKey || e.altKey) return;
+  const activeTag = (document.activeElement && document.activeElement.tagName) || '';
+  const inInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+  // Escape: blur focused input first; if nothing focused, close modal or go back.
+  if(e.key === 'Escape'){
+    if(inInput && !modalOpen()){ document.activeElement.blur(); return; }
+    if(modalOpen()){ const o = document.querySelector('.modal-ov:not([data-closing])'); if(o && o._esc) o._esc(); return; }
+    if(currentTab() === 'detail'){ backFromDetail(); }
+    return;
+  }
+  // Don't hijack keys while typing or while a dialog is open.
+  if(inInput || modalOpen()) return;
+
+  const tab = currentTab();
+  // Tab nav keys (TAPOCRS). In detail view, 's' means save — don't switch tabs.
+  if(TAB_KEYS[e.key] && !(tab === 'detail' && (e.key === 's' || e.key === 'e'))){ show(TAB_KEYS[e.key]); return; }
+  if(e.key === '?'){ showShortcuts(); return; }
+  if(e.key === 'n'){
+    if(tab === 'offers') addOffer();
+    else if(tab === 'active' || tab === 'planned') addAccount(tab === 'active' ? 'open' : 'planned');
+    return;
+  }
+  if(e.key === '/' && (tab === 'active' || tab === 'planned')){
+    const s = document.querySelector(`#section-${tab} .search-input`); if(s){ e.preventDefault(); s.focus(); }
+    return;
+  }
+  if(tab === 'detail'){
+    if(e.key === 's'){ e.preventDefault(); saveAccountDetail(); }
+    else if(e.key === 'e'){ const f = document.querySelector('#section-detail input, #section-detail select, #section-detail textarea'); if(f){ e.preventDefault(); f.focus(); } }
+  }
+});
+
+export function modal(innerHtml){
+  return new Promise(resolve => {
+    // A dialog chained straight after another: the closed one is still in the
+    // page for a macrotask (see close below). Its caller has already read it.
+    document.querySelectorAll('.modal-ov[data-closing]').forEach(x => x.remove());
+    const o = el('div', {class:'modal-ov'});
+    // Every dialog gets a close button that stays in view while its content
+    // scrolls: a tall one (the opening plan) leaves little backdrop to tap.
+    o.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true"><div class="modal-top"><button type="button" class="modal-x" aria-label="Close dialog" title="Close">×</button></div>${innerHtml}</div>`;
+    // Detach AFTER the caller has resumed, not before. Callers that collect
+    // input (addAccount, addOffer) read their fields on the line after
+    // `await modal(...)`; removing the overlay here left them reading `.value`
+    // off null, which threw and silently created nothing. Hide it now so the
+    // UI still responds instantly, resolve (the caller resumes as a microtask,
+    // fields still attached), then remove on the next macrotask.
+    const close = (val) => {
+      if(o._done) return;
+      o._done = true;
+      o.style.visibility = 'hidden';
+      o.style.pointerEvents = 'none';
+      // It stays in the DOM for one macrotask (above), so mark it: modalOpen()
+      // and the Esc handler must not find this closed overlay and treat a
+      // chained modal's Escape as already handled.
+      o.setAttribute('data-closing', '');
+      resolve(val);
+      setTimeout(() => o.remove(), 0);
+    };
+    o._esc = () => close(null);   // let the global Esc handler cancel this modal
+    o.addEventListener('click', e => { if(e.target===o) close(null); });
+    document.body.appendChild(o);
+    const focusEl = o.querySelector('[autofocus]') || o.querySelector('input, select, textarea');
+    // Only if focus hasn't already moved into the dialog: a late focus() would
+    // pull a fast typist (or a test) back to the first field mid-entry.
+    // Not on touch screens: focusing a field there pops the keyboard or a
+    // date picker over the dialog before you've read it.
+    const touch = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+    if(focusEl && !touch) setTimeout(() => { if(!o.contains(document.activeElement)) focusEl.focus(); }, 30);
+    o.querySelectorAll('[data-mval]').forEach(b => b.addEventListener('click', () => close(b.getAttribute('data-mval'))));
+    o.querySelectorAll('[data-mcancel]').forEach(b => b.addEventListener('click', () => close(null)));
+    o.querySelector('.modal-x').addEventListener('click', () => close(null));
+  });
+}
+
+export function confirmModal(message, okLabel='OK', danger=false){
+  return modal(`<p style="margin:0 0 14px">${esc(message)}</p>
+    <div class="row"><button class="sec" data-mcancel>Cancel</button><button class="${danger?'danger':''}" data-mval="yes">${esc(okLabel)}</button></div>`)
+    .then(v=>v==='yes');
+}
+
+export function uid(p){ return p + '_' + Math.floor(Date.now()/1000) + '_' + Math.random().toString(36).slice(2,6); }
+export function b64encode(str){ return btoa(unescape(encodeURIComponent(str))); }
+export function b64decode(b64){ return decodeURIComponent(escape(atob(b64))); }

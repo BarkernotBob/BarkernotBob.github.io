@@ -6,9 +6,9 @@ const { bootApp, goTab, fixture, approveOpen } = require('./support/boot')
 // Read from disk, not from the live page: counting a rendered document would
 // fold an injected attribute into the baseline and the assertion could never
 // fail.
-// The page and the module that renders the rest of the markup.
+// The page and the modules that render the rest of the markup.
 const APP_DIR = path.join(__dirname, '..', '..', 'quartz', 'static', 'bank-bonus')
-const APP_HTML = ['index.html', 'app.js']
+const APP_HTML = ['index.html', ...fs.readdirSync(APP_DIR).filter((f) => f.endsWith('.js') && f !== 'sw.js').sort()]
   .map((f) => fs.readFileSync(path.join(APP_DIR, f), 'utf8'))
   .join('\n')
 

@@ -1,0 +1,58 @@
+// Bank Bonus Tracker: store.js, one part of the app (app.js starts it).
+
+/* ---- Public-safe storage model ---------------------------------------------
+   This app is local-first: by default ALL data lives in this browser
+   (localStorage) and is never sent anywhere. There is no shared sign-in and no
+   third-party server in the loop — nothing routes through anyone else's
+   infrastructure.
+
+   Cross-device sync is OPTIONAL and "bring your own token": a user pastes a
+   GitHub fine-grained token scoped to their OWN private data repo. That token
+   is stored only in this browser and talks directly to api.github.com. No
+   Cloudflare Worker, no shared OAuth App, no operator who can see your token.
+   ----------------------------------------------------------------------------- */
+
+export const LS = {
+  get repo(){ return localStorage.getItem('bb_repo') || '' },
+  set repo(v){ localStorage.setItem('bb_repo', v) },
+  get token(){ return localStorage.getItem('bb_token') || '' },
+  set token(v){ localStorage.setItem('bb_token', v) },
+  get me(){ return localStorage.getItem('bb_me') || '' },
+  set me(v){ localStorage.setItem('bb_me', v) },
+  get login(){ return localStorage.getItem('bb_login') || '' },      // GitHub username (from OAuth)
+  set login(v){ localStorage.setItem('bb_login', v) },
+  get method(){ return localStorage.getItem('bb_method') || '' },    // 'token' (GitHub sync) or ''
+  set method(v){ localStorage.setItem('bb_method', v) },
+};
+
+/* Where data is read/written:
+     'local'  — this browser only (default; no account, no network)
+     'github' — synced to the user's own private repo via their own token
+   The token (when present) persists in localStorage indefinitely — a user
+   connects once per device and stays connected until they explicitly disconnect. */
+export const STORE = {
+  get mode(){
+    const m = localStorage.getItem('bb_store_mode');
+    if(m) return m;
+    // Migrate installs from before local-first: if this device already has a
+    // saved token + repo (an earlier connected version), keep syncing instead
+    // of silently flipping to a fresh local store.
+    if(localStorage.getItem('bb_token') && localStorage.getItem('bb_repo')) return 'github';
+    return 'local';
+  },
+  set mode(v){ localStorage.setItem('bb_store_mode', v) },
+};
+export const LKEY = path => 'bb_local_' + path;   // localStorage key for a data file
+
+export const API = 'https://api.github.com';
+export const DB = {};
+
+
+// The data every screen reads. Other modules replace it through these setters,
+// because a module can read a name it imports but not assign to it.
+export let config = {};
+export let accounts = [];
+export let offers = [];
+export function setConfig(v){ config = v; }
+export function setAccounts(v){ accounts = v; }
+export function setOffers(v){ offers = v; }

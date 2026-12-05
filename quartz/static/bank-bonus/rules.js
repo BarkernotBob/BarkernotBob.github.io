@@ -185,10 +185,13 @@ export function eligibilityLine(offer, only){
 // --------- Offer ranking (design agreed with Isaiah, Nov 2026) ---------
 // Offers are ordered by what they pay per hour of your time: the after-tax
 // bonus, less any fee paid and the after-tax savings interest the parked cash
-// gives up. Paycheck and float are limits, not costs. Direct deposits stay in
-// the account until it closes unless sweeping them out pays more per hour.
+// gives up. Paycheck and float are limits, not costs. With "move money out
+// early" on (Isaiah, Dec 5: "Yes that should be a setting"), deposits and any
+// balance moved in leave as soon as no term needs them, keeping only what
+// skips a monthly fee. Off, they stay until closing unless sweeping them out
+// pays more per hour.
 export const RANK_DEFAULTS = {minutes: {open: 30, close: 30, transfer: 15, upkeep: 30, purchase: 1, purchaseMin: 5},
-  floatLimit: 25000, savingsRate: 0.04, bonusPostDays: 30};
+  floatLimit: 25000, savingsRate: 0.04, bonusPostDays: 30, moveOutEarly: false};
 export function rankSettings(){
   const r = config.ranking || {};
   return {...RANK_DEFAULTS, ...r, minutes: {...RANK_DEFAULTS.minutes, ...(r.minutes || {})}};
@@ -317,7 +320,10 @@ export function rankOffer(o){
       sweepDays += Math.min(arrived, t <= d1 ? need : feeBal);
     }
     const modes = [{mode: 'leave', dDays: leaveDays, peak: totalDD, extra: 0}];
-    if(totalDD > need){
+    // A balance moved in only has to stay while the bonus balance runs.
+    if(S.moveOutEarly && totalDD <= need && transferIn && d1 < closeDay && feeBal < need){
+      modes.push({mode: 'sweep', dDays: sweepDays, peak: need - transferIn, extra: 0});
+    } else if(totalDD > need){
       modes.push({mode: 'sweep', dDays: sweepDays, peak: Math.min(totalDD, need), extra: deps.length * M.transfer});
     }
     for(const md of modes){
@@ -332,7 +338,10 @@ export function rankOffer(o){
       const r = {perHour: net / (Math.max(minutes, 1) / 60), net, minutes, parts, lost, paycheck: totalDD, float: md.peak + transferIn,
         transferIn, mode: md.mode, feeHow: c.how, feeAvoid: c.avoid || null, feeCost: c.cost || 0, feeUnknown: !!c.unknown, closeDay, need, feeBal, balDays: d1, extraDeps: deps.slice(bonusDeps.length)};
       ways.push(r);
-      if(!best || r.perHour > best.perHour) best = r;
+      const better = !best ? true
+        : S.moveOutEarly && r.mode !== best.mode ? r.mode === 'sweep'
+        : r.perHour > best.perHour;
+      if(better) best = r;
     }
   }
   best.ways = ways;
@@ -538,8 +547,11 @@ export function floatSchedule(today, days){
     const d = a.dates || {};
     const start = d.opened || d.plannedOpen;
     if(!start) return;
-    let end = d.closed || shiftISO(start, rankOffer(a).closeDay);
+    const r = rankOffer(a);
+    let end = d.closed || shiftISO(start, r.closeDay);
     if(end < today) end = shiftISO(today, interval);
+    // Swept: only what a term still needs stays in (see offerFloat).
+    const balEnd = r.mode === 'sweep' ? shiftISO(start, r.balDays) : null;
     let deps = (a.ddPlan || []).filter(x => x.payrollDate).map(x => ({day: x.payrollDate, amt: x.amount || 0}));
     if(!deps.length && (a.directDepositTotal || 0) > 0)
       deps = [{day: d.firstDD || paycheckDates(shiftISO(start, clearDaysFor(a)) > today ? shiftISO(start, clearDaysFor(a)) : today, 1)[0], amt: a.directDepositTotal}];
@@ -547,7 +559,10 @@ export function floatSchedule(today, days){
     for(let t = from; t <= to; t++){
       const iso = shiftISO(today, t);
       const inSoFar = deps.reduce((s, x) => s + (x.day <= iso ? x.amt : 0), 0);
-      F[t] += Math.max(inSoFar, a.minBalance || 0);
+      if(balEnd){
+        const during = iso <= balEnd;
+        F[t] += Math.max(Math.min(inSoFar, during ? r.need : r.feeBal), during ? (a.minBalance || 0) : Math.min(a.minBalance || 0, r.feeBal || 0));
+      } else F[t] += Math.max(inSoFar, a.minBalance || 0);
     }
   });
   return F;
@@ -643,7 +658,8 @@ export function offerFloat(r, deps, open){
   for(let t = 0; t < len; t++){
     while(k < days.length && days[k].t <= t) arrived += days[k++].amt;
     const kept = r.mode === 'sweep' ? Math.min(arrived, t <= r.balDays ? r.need : r.feeBal) : arrived;
-    f[t] = Math.max(kept, held);
+    // Swept, a balance moved in leaves once the bonus balance has run.
+    f[t] = Math.max(kept, r.mode === 'sweep' && t > r.balDays ? Math.min(held, r.feeBal || 0) : held);
   }
   return f;
 }

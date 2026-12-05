@@ -222,3 +222,49 @@ test('Reports follows a changed ranking time', async ({ page }) => {
   await goTab(page, 'reports')
   await expect(page.locator('#section-reports .summary-strip')).toContainText('4.5h invested')
 })
+
+// Move money out early (Isaiah, Dec 5): deposits and balances leave as soon as
+// no term needs them. Testbank's $2,500 in deposits only has to cover its
+// $1,500 balance, so $1,000 leaves as it lands and the rest after day 60:
+// float $1,500, $6 lost interest, two more transfers (120 minutes), $205/hr.
+test('move money out early is a setting that parks less cash and is saved', async ({ page }) => {
+  const { errors } = await boot(page)
+  await goTab(page, 'settings')
+  const card = page.locator('#section-settings .card', { hasText: 'Offer ranking' })
+  await expect(card.locator('#rk_early')).not.toBeChecked()
+  await card.locator('#rk_early').check()
+  await card.getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('.toast').last()).toContainText('Ranking settings saved')
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')).ranking)
+  expect(saved.moveOutEarly).toBe(true)
+  await goTab(page, 'offers')
+  const tb = page.locator('#section-offers .offer-card', { hasText: 'Testbank & Trust' }).first()
+  await expect(tb.locator('.rank-uses')).toHaveText('Paycheck $2,500 · Float $1,500 ($6 lost interest) · 120 min')
+  await expect(tb.locator('.rank-how')).toContainText('sweep deposits out')
+  await expect(tb.locator('.rank-line')).toContainText('$205/hr')
+  expect(errors).toEqual([])
+})
+
+test('with move money out early on, a balance moved in only counts as float while it has to stay', async ({ page }) => {
+  const offers = JSON.parse(fs.readFileSync(path.join(FIX, 'offers.json'), 'utf8'))
+  const tb = offers.find((o) => o.id === 'seed_test_02')
+  tb.directDepositTotal = 0
+  tb.minBalance = 1500
+  tb.minBalDays = 10
+  const config = JSON.parse(fs.readFileSync(path.join(FIX, 'config.json'), 'utf8'))
+  config.ranking = { moveOutEarly: true }
+  await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers), 'bb_local_db/config.json': JSON.stringify(config) })
+  // Held from opening to day 10, then gone: day 11 of the offer's float is $0.
+  const f = await page.evaluate(async () => {
+    const m = await import('/static/bank-bonus/rules.js')
+    const st = await import('/static/bank-bonus/store.js')
+    const o = st.offers.find((x) => x.id === 'seed_test_02')
+    const r = m.rankOffer(o)
+    const fl = m.offerFloat(r, [], '2026-12-01')
+    return { mode: r.mode, d0: fl[0], d10: fl[10], d11: fl[11], len: fl.length }
+  })
+  expect(f.mode).toBe('sweep')
+  expect(f.d0).toBe(1500)
+  expect(f.d10).toBe(1500)
+  expect(f.d11).toBe(0)
+})

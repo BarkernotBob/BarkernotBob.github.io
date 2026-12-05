@@ -6,7 +6,8 @@ const { bootApp, goTab } = require('./support/boot')
 // Fixtures on Nov 26, 2026: opened this year are Paid Out Bank ($400, paid),
 // Openbank One ($300) and Second Savings ($500); Planned Provident ($200) is
 // planned for Sep 4; the plan suggests Testbank & Trust for Me and Sam ($500
-// each) and Fixture FCU for Me and Sam ($300 each), all on Nov 26.
+// each) and Fixture FCU for Me and Sam ($300 each), all on Nov 26 except
+// Testbank for Sam, which waits for the Dec 18 paycheck and opens Dec 19.
 
 async function boot(page) {
   await page.clock.setFixedTime(new Date('2026-11-26T17:00:00Z'))
@@ -50,8 +51,8 @@ test('any from and to dates, past ones included', async ({ page }) => {
   await dlg.locator('#pl_from').fill('2026-01-01')
   await dlg.locator('#pl_to').fill('2026-11-30')
   await dlg.getByRole('button', { name: 'Show' }).click()
-  await expect(dlg).toContainText('$3,000 before tax from accounts opened 01/01/26 to 11/30/26, paid or not')
-  await expect(dlg.locator('.plan-item')).toHaveCount(4)
+  await expect(dlg).toContainText('$2,500 before tax from accounts opened 01/01/26 to 11/30/26, paid or not')
+  await expect(dlg.locator('.plan-item')).toHaveCount(3)
 
   // From after To is refused.
   await dlg.locator('#pl_from').fill('2026-12-01')

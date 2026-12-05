@@ -44,6 +44,9 @@ test('offers come back after they end, and no-wait terms reopen after the months
   const offers = [
     { ...base, id: 'o_a', institution: 'Alpha Bank', bonus: 300, directDepositTotal: 1000, keepOpenDays: 90, expires: '2026-12-10', reopenRule: 'wait', monthsTillReopen: 0, reopenFrom: 'closed' },
     { ...base, id: 'o_c', institution: 'Alpha Bank', bonus: 200, directDepositTotal: 500, keepOpenDays: 90, reopenRule: 'wait', monthsTillReopen: 12, reopenFrom: 'closed' },
+    // Already over today, so out of the plan even with offers coming back on.
+    { ...base, id: 'o_e', institution: 'Ended Bank', bonus: 900, directDepositTotal: 500, keepOpenDays: 90, ended: true, reopenRule: 'wait', monthsTillReopen: 0, reopenFrom: 'closed' },
+    { ...base, id: 'o_p', institution: 'Past Bank', bonus: 900, directDepositTotal: 500, keepOpenDays: 90, expires: '2026-10-01', reopenRule: 'wait', monthsTillReopen: 0, reopenFrom: 'closed' },
   ]
   const config = { ...load('config.json'), people: ['Me'], plan: { assumeReturn: true, minReopenMonths: 6 } }
   await page.clock.setFixedTime(new Date('2026-11-26T17:00:00Z'))
@@ -64,6 +67,8 @@ test('offers come back after they end, and no-wait terms reopen after the months
   await expect(items.nth(1)).toContainText('10/01/27 · Alpha Bank (Me)')
   await expect(items.nth(1)).toContainText('Counts on Alpha Bank bringing this offer back after 12/10/26')
   await expect(items.nth(1)).toContainText('Pencilled in')
+  await expect(dlg).not.toContainText('Ended Bank')
+  await expect(dlg).not.toContainText('Past Bank')
   expect(errors).toEqual([])
 })
 

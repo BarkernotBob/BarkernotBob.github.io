@@ -3,7 +3,7 @@
    holds the click table. The rest is in one module per part, listed below in
    source order: store (saved keys and the shared data), ui, sync (GitHub and
    saving), load (tabs and loading), rules (deadlines, ranking, the plan), hood
-   (under the hood and explainers), steps, opening, today, accounts, offers,
+   (the plan window and explainers), steps, opening, today, accounts, offers,
    paycheck (paychecks and direct deposit planning), calendar, settings
    (reports, settings, backup) and detail (the account screen).
    Keep the import './x.js' lines one to a line and in that order:
@@ -47,7 +47,7 @@ import { applyTheme, el, reformatMoney, showShortcuts, toggleTheme } from './ui.
 import { disconnectGitHub, reportSaveError } from './sync.js';
 import { init, show } from './load.js';
 import { ignoreOffer, showFloat, unignoreOffer } from './rules.js';
-import { openPlan, showHowItWorks, showUnderTheHood } from './hood.js';
+import { openPlan, showHowItWorks } from './hood.js';
 import { addPurchase, markDeclined, markStep, setDDMethod, undoStep } from './steps.js';
 import { approveApplied, declineApplied, futureReminders, openChecklist, snoozeStep } from './opening.js';
 import { dismissReopen, markReminderDone, nudgeOnOpen } from './today.js';
@@ -108,7 +108,6 @@ const ACTIONS = {
   openPlanned: (el, id) => openPlanned(id),
   promoteOffer: (el, id, status) => promoteOffer(id, status),
   openOffer: (el, id, person) => openChecklist(id, person || undefined),
-  showUnderTheHood: () => showUnderTheHood(),
   snoozeStep: (el, id, step) => snoozeStep(el, id, step),
   approveApplied: (el, id) => approveApplied(el, id),
   declineApplied: (el, id) => declineApplied(el, id),

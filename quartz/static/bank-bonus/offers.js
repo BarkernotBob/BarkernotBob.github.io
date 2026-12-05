@@ -4,7 +4,7 @@ import { accounts, offers } from './store.js';
 import { $, confirmModal, el, fmtDate, fmtMoneyInput, modal, money, parseMoney, personChip, reformatMoney, toast, todayISO, uid } from './ui.js';
 import { saveBatch } from './sync.js';
 import { afterAccountsSaved, saveOffers, show } from './load.js';
-import { REOPEN_FROM, WAIVER_TYPES, bonusPurchases, checkedLine, dollars, eligibility, eligibilityLine, endsLine, floatInUse, ignoreOffer, ignoreState, offerPeople, parseStates, personGroup, planSummaryHTML, rankOffer, rankSettings, reopenRule, showFloat, timeOverrides, unignoreOffer } from './rules.js';
+import { REOPEN_FROM, WAIVER_TYPES, bonusPurchases, checkedLine, dollars, eligibility, eligibilityLine, endsLine, floatInUse, ignoreOffer, ignoreState, inPlanByHand, isBusinessOffer, offerPeople, parseStates, personGroup, planSummaryHTML, rankOffer, rankSettings, reopenRule, showFloat, timeOverrides, unignoreOffer } from './rules.js';
 import { showHowItWorks } from './hood.js';
 import { render_today } from './today.js';
 import { render_planned } from './accounts.js';
@@ -68,10 +68,12 @@ export function render_offers(){
       ${g === 0 && !fits ? `<div class="rank-warn">Float full: needs ${dollars(r.float)}, ${dollars(Math.max(0, free))} free</div>` : ''}
       ${ig && ig.changed ? `<div class="rank-warn">Back from Ignored: the terms changed since ${esc(fmtDate(ig.on))}</div>` : ''}
       ${page ? '' : `<div class="offer-nolink">No link to the bank's terms yet</div>`}
+      ${isBusinessOffer(o) ? `<div class="rank-how biz-plan">${inPlanByHand(o) ? 'In the plan: you added it' : 'Business offer: not in the plan unless you add it'}</div>` : ''}
       ${eligibilityLine(o, p)}
       ${o.notes ? `<div class="offer-notes">${esc(o.notes)}</div>` : ''}
       <div class="action-bar offer-actions">
         ${canOpen ? `<button data-stop="1" data-action="openOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Open</button>` : ''}
+        ${isBusinessOffer(o) ? `<button class="sec" data-stop="1" data-action="togglePlanInclude" data-a1="${esc(o.id)}">${inPlanByHand(o) ? 'Take out of plan' : 'Add to plan'}</button>` : ''}
         <button class="sec" data-stop="1" data-action="ignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Ignore</button>
         ${page ? `<a class="btn sec" data-stop="1" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Terms</a>`
           : `<button class="sec" data-stop="1" data-action="addOfferLink" data-a1="${esc(o.id)}">Terms</button>`}
@@ -417,6 +419,7 @@ export async function editOffer(offerId, focus){
       <div class="row">${num('eo_nbdep', 'nbDeposits', 'Number of deposits', o.nbDeposits, 'deposits')}${num('eo_days', 'daysToCompleteReq', 'Days to meet the requirements', o.daysToCompleteReq, 'days')}</div>
       <div class="row">${mon('eo_minbal', 'minBalance', 'Minimum balance', o.minBalance)}${num('eo_minbaldays', 'minBalDays', 'Days to hold the balance', o.minBalDays, 'days')}</div>
       <div class="row">${num('eo_keepopen', 'keepOpenDays', 'Days to keep the account open', o.keepOpenDays, 'days')}</div>
+      <label class="ended-row"><input type="checkbox" id="eo_ended"${o.ended === true ? ' checked' : ''}> The offer has ended (gone from the bank's page)</label>
       <div class="row">${field('expires', 'Offer ends', `<input type="date" id="eo_expires" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(o.expires || '') ? o.expires : '')}" style="width:100%">`)}
       ${field('states', 'Open in states', `<input type="text" id="eo_states" value="${esc((o.states || []).join(', '))}" placeholder="e.g. IN, OH (blank = anywhere)" autocapitalize="characters" style="width:100%">`)}</div>
       <div class="label">Other requirements${quoteBtn(o, 'additionalRequirements')}</div>
@@ -517,6 +520,8 @@ export async function editOffer(offerId, focus){
   cur.checked = todayISO();
   const ends = gs('eo_expires');
   if(/^\d{4}-\d{2}-\d{2}$/.test(ends)) cur.expires = ends; else if(!ends) delete cur.expires;
+  const endedBox = $('#eo_ended');
+  if(endedBox){ if(endedBox.checked) cur.ended = true; else delete cur.ended; }
   const bank = gs('eo_bank');
   if(bank && !/^https:\/\/[^\s"'<>]+$/.test(bank)){ toast('The bank page must start with https://'); }
   else if(bank !== bankPage(cur)){

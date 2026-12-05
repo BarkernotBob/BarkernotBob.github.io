@@ -3,7 +3,7 @@ import { esc } from '/static/shared/text.js';
 import { accounts, offers } from './store.js';
 import { $, fmtDate, modal, money, toast, todayISO, uid } from './ui.js';
 import { saveAccounts, show } from './load.js';
-import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, ignoreOffer, planTotalsHTML, planWindow, rankSettings, timeOverrides } from './rules.js';
+import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, ignoreOffer, isBusinessOffer, planTotalsHTML, planWindow, rankSettings, timeOverrides } from './rules.js';
 import { render_today } from './today.js';
 import { addAccount, render_planned } from './accounts.js';
 import { fmtMinutes, render_offers } from './offers.js';
@@ -25,7 +25,7 @@ export function planItemHTML(x){
   return `<div class="plan-item">
     <div class="plan-when">${esc(fmtDate(x.open))} · ${esc(x.offer.institution)} (${esc(x.person)})</div>
     <div class="plan-sub">${dollars(bonusBeforeTax(x.offer))} before tax${fee > 0.005 ? ` (after ${dollars(fee)} in fees)` : ''} · ${dollars(x.r.perHour)}/hr${x.offer.needsVerification ? ' · verify terms first' : ''}</div>
-    <div class="plan-sub">Paycheck deposits: ${esc(deps)}</div>
+    <div class="plan-sub">${isBusinessOffer(x.offer) ? `Business deposit: ${x.offer.directDepositTotal ? dollars(x.offer.directDepositTotal) + ' moved in when you open it' : 'none'}` : `Paycheck deposits: ${esc(deps)}`}</div>
     <div class="plan-sub">${(t => `Time: ${esc(fmtMinutes(t.best))} best case${t.changes ? `, ${esc(fmtMinutes(t.now))} now: the deposit split changes ${t.changes === 1 ? 'once' : t.changes + ' times'}` : ''}`)(planTime(x))}</div>
     ${x.movedUp ? `<div class="plan-sub rank-ends">Moved up because it ends ${esc(fmtDate(x.offer.expires))}</div>` : ''}
     <div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="ignore:${esc(x.key)}">Ignore</button></div>

@@ -414,7 +414,10 @@ export function outOfState(o){
 }
 export function personalPeople(){ return (config.people || []).filter(p => !/business/i.test(p)); }
 // An offer whose end date (offer.expires) has passed can't be opened any more.
-export function offerEnded(o, today = todayISO()){ return !!(o && o.expires) && o.expires < today; }
+// An offer has ended when its end date is past, or when the bank's page no
+// longer shows it (ended: true, Isaiah Dec 5: "if any have fully ended mark
+// that as well"). Ended offers stay on file, marked.
+export function offerEnded(o, today = todayISO()){ return !!o && (o.ended === true || (!!o.expires && o.expires < today)); }
 // When the offer ends, on its card (Isaiah, Dec 4). Two weeks or less is a warning.
 // When an offer's terms were last checked on the bank's own page (his ask,
 // Dec 4): the checked date, else the date the scrape read the page, else the
@@ -439,6 +442,8 @@ export function checkedLine(o){
   return `<div class="rank-checked${recheckDue(o) ? ' rank-ends-soon' : ''}">${c ? `Terms checked ${esc(fmtDate(c))}` : 'Terms not checked yet'}${recheckDue(o) ? ' · due for a recheck' : ''}</div>`;
 }
 export function endsLine(o, today = todayISO()){
+  if(o && o.ended === true && !(o.expires && o.expires < today))
+    return `<div class="rank-ends rank-ends-soon">Ended: no longer on the bank's page${o.expires ? ` (was to end ${esc(fmtDate(o.expires))})` : ''}</div>`;
   if(!o || !o.expires) return `<div class="rank-ends">No end date on file</div>`;
   const left = isoDiff(today, o.expires);
   if(left < 0) return `<div class="rank-ends rank-ends-soon">Ended ${esc(fmtDate(o.expires))}</div>`;
@@ -508,13 +513,26 @@ export async function unignoreOffer(offerId, person){
 // Goes down the ranked offers and gives each the earliest opening date, within
 // the plan's horizon, where its deposits fit the paydays (what other accounts
 // already take is set aside) and the cash parked across all accounts stays
-// under the float limit on every day. Business offers aren't planned: they
-// don't run on your paycheck.
+// under the float limit on every day. Business offers stay out of the plan
+// until he adds one by hand (Isaiah, Dec 5: "auto excluded from the plan list
+// and have to be manually pulled in"). An added one doesn't use the paycheck:
+// its deposit is new money moved in on the opening day.
 // No cap on new accounts a pay period unless one is set (Isaiah, Dec 5: "3 at
 // most shouldn't be an assumption. As many as can fit is fine."). 0 = no cap.
 export const PLAN_DEFAULTS = {horizonDays: 182, perPeriod: 0};
 export function planSettings(){ return {...PLAN_DEFAULTS, ...(config.plan || {})}; }
 export const isoDiff = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000);
+export const isBusinessOffer = o => !!(o && o.person && /business/i.test(o.person));
+export function inPlanByHand(o){ return !!o && (config.planInclude || []).includes(o.id); }
+export async function togglePlanInclude(offerId){
+  const o = offers.find(x => x.id === offerId);
+  if(!o) return;
+  const on = inPlanByHand(o);
+  config.planInclude = on ? (config.planInclude || []).filter(id => id !== o.id) : [...(config.planInclude || []), o.id];
+  await saveConfig((on ? 'Take out of the plan: ' : 'Add to the plan: ') + o.institution);
+  render_offers();
+  toast(o.institution + (on ? ' is out of the plan' : ' is in the plan'));
+}
 export function planPeople(){
   const P = config.plan && Array.isArray(config.plan.people) ? config.plan.people : null;
   return P || personalPeople();
@@ -606,10 +624,12 @@ export function placeInOrder(order, ctx){
       everEligible = true;
       // No more than perPeriod new accounts in one pay period, when a cap is set.
       if(PS.perPeriod > 0 && items.filter(x => x.open === open).length >= PS.perPeriod) continue;
-      const deps = planDepositsFor(o, open, alloc);
+      const biz = isBusinessOffer(o);
+      const deps = biz ? [] : planDepositsFor(o, open, alloc);
       if(!deps) continue;
       const extra = (r.extraDeps || []).map(x => ({payrollDate: shiftISO(open, x.day), amount: x.amt}));
-      const f = offerFloat(r, deps.concat(extra), open);
+      const moved = biz && o.directDepositTotal ? [{payrollDate: open, amount: o.directDepositTotal}] : [];
+      const f = offerFloat(r, deps.concat(extra, moved), open);
       let fits = true;
       for(let t = 0; t < f.length && t0 + t < span; t++) if(F[t0 + t] + f[t] > S.floatLimit + 0.005){ fits = false; break; }
       if(!fits) continue;
@@ -646,8 +666,10 @@ export function buildPlanNow(today, H){
   offers.filter(o => o.status === 'backlog').forEach(o => {
     const r = rankOffer(o);
     if(r.missingTerms || r.perHour <= 0 || outOfState(o) || offerEnded(o, today)) return;
+    const biz = isBusinessOffer(o);
+    if(biz && !inPlanByHand(o)) return;
     (o.person ? [o.person] : people).forEach(p => {
-      if(!people.includes(p) || isIgnored(o, p)) return;
+      if((!biz && !people.includes(p)) || isIgnored(o, p)) return;
       cands.push({o, r, p});
     });
   });

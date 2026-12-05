@@ -75,6 +75,35 @@ test('a fee is paid or avoided, whichever pays more per hour, and a full float i
   await testInfo.attach('offers-ranked-mobile.png', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 })
 
+test('the waiver switch decides pay or avoid, and an offer can set its own minutes', async ({ page }) => {
+  const offers = JSON.parse(fs.readFileSync(path.join(FIX, 'offers.json'), 'utf8'))
+  const fcu = offers.find((o) => o.id === 'seed_test_01')
+  // As above, paying the $45 wins on its own ($195/hr). "I'll meet the waiver"
+  // keeps only the purchases: 30 more minutes, $160/hr. Opening set to 60
+  // minutes for this offer makes it 120 minutes, $120/hr.
+  fcu.fee = { monthly: 15, graceMonths: 1, avoid: [{ type: 'purchases', count: 10 }], expectAvoid: true }
+  fcu.time = { open: 60 }
+  const { errors } = await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
+  await goTab(page, 'offers')
+  const card = page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
+  await expect(card.locator('.rank-how')).toHaveText('avoid it: 10 purchases a month')
+  await expect(card.locator('.rank-line')).toContainText('$120/hr')
+  expect(errors).toEqual([])
+})
+
+test('older data is brought up to the current version on load and saved with it', async ({ page }) => {
+  const offers = JSON.parse(fs.readFileSync(path.join(FIX, 'offers.json'), 'utf8'))
+  const fcu = offers.find((o) => o.id === 'seed_test_01')
+  fcu.fee = { monthly: 15, avoid: [{ type: 'deposit', amount: 500 }, { type: 'balance', amount: 1500 }] }
+  await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
+  await goTab(page, 'settings')
+  const rk = page.locator('#section-settings .card', { hasText: 'Offer ranking' })
+  await rk.getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('.toast').last()).toContainText('Ranking settings saved')
+  const cfg = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')))
+  expect(cfg.dataVersion).toBe(2)
+})
+
 test('editing an offer saves its terms and fee and re-ranks it', async ({ page }) => {
   const { errors } = await boot(page)
   await goTab(page, 'offers')

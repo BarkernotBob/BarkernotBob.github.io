@@ -1168,7 +1168,7 @@ let offers = [];
 // A fresh, personal-data-free starting config.
 function defaultConfig(){
   return {owner:'Me', people:['Me'], paycheck:{amount:2000, firstDate:'2025-01-03', intervalDays:14, ddClearDays:21},
-    taxRate:0.1675, notify:[], timezone:'America/New_York'};
+    taxRate:0.1675, notify:[], timezone:'America/New_York', dataVersion: DATA_VERSION};
 }
 
 // First run on this device (local mode): pre-fill the browser store with a
@@ -1186,6 +1186,30 @@ function seedLocalIfNeeded(){
   localStorage.setItem('bb_seeded', '1');
 }
 
+// The shape of the saved data. config.dataVersion records which shape the
+// files are in; migrateData() brings older data up in memory, and the next
+// save writes it. Each step must be safe to run twice.
+//   1: before Dec 2026.
+//   2: fee waivers carry a kind ('total' for deposits, 'daily' for balances
+//      when none was set; a missing kind still reads as those everywhere);
+//      offers may set their own minutes (o.time) and fee.expectAvoid.
+const DATA_VERSION = 2;
+function migrateData(){
+  const from = (config && config.dataVersion) || 1;
+  if(from >= DATA_VERSION) return false;
+  if(from < 2){
+    (offers || []).forEach(o => {
+      ((o && o.fee && o.fee.avoid) || []).forEach(w => {
+        if(!w || w.kind) return;
+        if(w.type === 'deposit') w.kind = 'total';
+        if(w.type === 'balance') w.kind = 'daily';
+      });
+    });
+  }
+  config.dataVersion = DATA_VERSION;
+  return true;
+}
+
 let loadFailMsg = '';
 async function loadAll(){
   loadFailMsg = '';
@@ -1200,6 +1224,7 @@ async function loadAll(){
     }
     accounts = await loadJson('db/accounts.json', []);
     offers = await loadJson('db/offers.json', []);
+    migrateData();
     return true;
   } catch(e) {
     toast('Error loading data: ' + e.message);
@@ -1459,16 +1484,50 @@ function bonusPurchases(o){
   const min = /\$\s?\d+\s*(or more|\+|minimum|min\b)|(minimum of|at least|above|over|each of) \$/i.test(near) && !/balance/i.test(near);
   return {count: +m[2], min};
 }
+// The kinds of fee waiver the app understands (data version 2). Each has a
+// "counted as" choice so the data stays structured; anything else is 'other'
+// with free text. Ranking does the math for deposit, balance, purchases and
+// activity; the rest cost no money or time unless fee.minutes says otherwise.
+const WAIVER_TYPES = {
+  deposit: {label: 'Direct deposit', kinds: {total: 'Total for the month', single: 'One deposit of at least', count: 'Number of deposits'}},
+  balance: {label: 'Minimum balance', kinds: {daily: 'Lowest balance in the month', average: 'Average daily balance', statement: 'Balance at statement end'}},
+  purchases: {label: 'Debit card purchases', kinds: {count: 'Number a month'}},
+  activity: {label: 'Other account activity', kinds: {count: 'Number a month'}},
+  age: {label: 'Age', kinds: {under: 'Under this age', over: 'This age or over'}},
+  estatements: {label: 'E-statements', kinds: {}},
+  product: {label: 'Another product with the bank', kinds: {}},
+  other: {label: 'Other', kinds: {}},
+};
 function avoidLabel(w){
-  if(w.type === 'balance') return `keep ${dollars(w.amount)} ${w.kind === 'average' ? 'average' : 'daily'} balance`;
-  if(w.type === 'deposit') return `${dollars(w.amount)} deposit a month`;
+  if(w.type === 'balance'){
+    const k = {average: 'average', statement: 'statement-end'}[w.kind] || 'daily';
+    return `keep ${dollars(w.amount)} ${k} balance${w.combined ? ' across accounts' : ''}`;
+  }
+  if(w.type === 'deposit'){
+    if(w.kind === 'single') return `one ${dollars(w.amount)} deposit a month`;
+    if(w.kind === 'count') return `${w.count || 1} deposits a month${w.amount ? ' of ' + dollars(w.amount) : ''}`;
+    return `${dollars(w.amount)} deposit a month`;
+  }
   if(w.type === 'purchases') return `${w.count || 0} purchases a month`;
+  if(w.type === 'activity') return `${w.count || 0} ${w.text || 'transactions'} a month`;
+  if(w.type === 'age') return w.kind === 'over' ? `age ${w.age || '?'} or over` : `under age ${w.age || '?'}`;
+  if(w.type === 'estatements') return 'e-statements';
+  if(w.type === 'product') return w.text || 'another product with the bank';
   return w.text || 'other';
+}
+// An offer's own minutes (o.time), where set, in place of the Settings ones.
+const TIME_KEYS = ['open', 'close', 'transfer', 'upkeep', 'purchase', 'purchaseMin'];
+function timeOverrides(o){
+  const t = (o && o.time) || {}, out = {};
+  TIME_KEYS.forEach(k => { if(typeof t[k] === 'number' && t[k] >= 0) out[k] = t[k]; });
+  return out;
 }
 // Works out each way of doing an offer (pay or avoid the fee; leave deposits
 // in or sweep them out) and keeps whichever pays most per hour.
 function rankOffer(o){
-  const S = rankSettings(), M = S.minutes, tax = config.taxRate || 0;
+  const S = rankSettings(), tax = config.taxRate || 0;
+  // Minutes come from Settings unless this offer sets its own (o.time).
+  const M = {...S.minutes, ...timeOverrides(o)};
   const interval = (config.paycheck || {}).intervalDays || 14;
   const reqDays = o.daysToCompleteReq || 90;
   const fee = o.fee || {monthly: null, graceMonths: 0, avoid: []};
@@ -1486,8 +1545,12 @@ function rankOffer(o){
   const choices = [];
   if(fee.monthly === 0 || feeMonths === 0) choices.push({how: fee.monthly === 0 ? 'no fee' : 'no fee (grace months)', cost: 0});
   else {
-    if(fee.monthly != null) choices.push({how: `pay ${dollars(fee.monthly * feeMonths)} in fees`, cost: fee.monthly * feeMonths});
-    avoid.forEach(w => choices.push({how: 'avoid it: ' + avoidLabel(w), avoid: w, cost: 0}));
+    // "I'll meet the waiver" (fee.expectAvoid): on keeps only the ways to
+    // avoid it, off keeps only paying; unset lets the ranking pick.
+    const payOk = fee.expectAvoid !== true || !avoid.length;
+    const avoidOk = fee.expectAvoid !== false || fee.monthly == null;
+    if(fee.monthly != null && payOk) choices.push({how: `pay ${dollars(fee.monthly * feeMonths)} in fees`, cost: fee.monthly * feeMonths});
+    if(avoidOk) avoid.forEach(w => choices.push({how: 'avoid it: ' + avoidLabel(w), avoid: w, cost: 0}));
     if(!choices.length) choices.push({how: 'fee not on file', cost: 0, unknown: true});
   }
 
@@ -1498,14 +1561,16 @@ function rankOffer(o){
     let deps = bonusDeps.slice(), extraMin = 0;
     if(w.type === 'deposit'){
       // Each fee month (after the grace months) needs a deposit of at least the
-      // amount; a big enough bonus deposit that lands that month covers it.
-      const months = Math.ceil(closeDay / 30);
+      // amount (or that many deposits, for kind 'count'); bonus deposits that
+      // land that month count toward it.
+      const months = Math.ceil(closeDay / 30), need = w.kind === 'count' ? Math.max(1, w.count || 1) : 1;
       for(let m = fee.graceMonths || 0; m < months; m++){
-        const hit = bonusDeps.some(d => d.amt >= (w.amount || 0) && d.day > m * 30 && d.day <= (m + 1) * 30);
-        if(!hit) deps.push({day: Math.min((m + 1) * 30, closeDay), amt: w.amount || 0});
+        const hits = bonusDeps.filter(d => d.amt >= (w.amount || 0) && d.day > m * 30 && d.day <= (m + 1) * 30).length;
+        for(let k = hits; k < need; k++) deps.push({day: Math.min((m + 1) * 30, closeDay), amt: w.amount || 0});
       }
     }
     if(w.type === 'purchases') extraMin = Math.max(0, feeMonths * (w.count || 0) - purch.count) * (w.minAmount ? M.purchaseMin : M.purchase);
+    if(w.type === 'activity') extraMin = feeMonths * (w.count || 0) * M.purchaseMin;
     if(c.avoid && fee.minutes != null) extraMin = fee.minutes * feeMonths;
     const totalDD = deps.reduce((s, d) => s + d.amt, 0);
     // The balance needed: the larger of the two while the bonus balance runs,
@@ -1514,8 +1579,8 @@ function rankOffer(o){
     const need = Math.max(bal, feeBal);
     const transferIn = Math.max(0, need - totalDD);
     const inDays = transferIn * d1 + Math.max(0, feeBal - totalDD) * d2;
-    const base = M.open + M.close + (need ? M.upkeep : 0) + (transferIn ? M.transfer : 0)
-      + purch.count * (purch.min ? M.purchaseMin : M.purchase) + extraMin;
+    const purchMin = purch.count * (purch.min ? M.purchaseMin : M.purchase);
+    const base = M.open + M.close + (need ? M.upkeep : 0) + (transferIn ? M.transfer : 0) + purchMin + extraMin;
     // Day by day: leaving deposits in parks all that has arrived; sweeping
     // keeps only what has arrived up to the balance still needed that day.
     let leaveDays = 0, sweepDays = 0;
@@ -1533,7 +1598,11 @@ function rankOffer(o){
       const lost = dDays * lostPer;
       const minutes = base + md.extra;
       const net = atBonus - c.cost - lost;
-      const r = {perHour: net / (Math.max(minutes, 1) / 60), net, minutes, lost, paycheck: totalDD, float: md.peak + transferIn,
+      // What the minutes are made of, for the edit screen's breakdown.
+      const parts = [['open', M.open], ['transferIn', transferIn ? M.transfer : 0], ['upkeep', need ? M.upkeep : 0],
+        ['purchases', purchMin], ['waiver', extraMin], ['moveOut', md.extra], ['close', M.close]]
+        .filter(([, m]) => m > 0).map(([key, min]) => ({key, min}));
+      const r = {perHour: net / (Math.max(minutes, 1) / 60), net, minutes, parts, lost, paycheck: totalDD, float: md.peak + transferIn,
         transferIn, mode: md.mode, feeHow: c.how, feeCost: c.cost || 0, feeUnknown: !!c.unknown, closeDay, need, feeBal, balDays: d1, extraDeps: deps.slice(bonusDeps.length)};
       if(!best || r.perHour > best.perHour) best = r;
     }
@@ -3690,7 +3759,7 @@ async function enableNotifications(){
 
 // --------- Local backup / restore (works in local or synced mode) ---------
 function exportData(){
-  const blob = new Blob([JSON.stringify({ config, accounts, offers, exportedFrom: 'bank-bonus-tracker', version: 1 }, null, 2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify({ config, accounts, offers, exportedFrom: 'bank-bonus-tracker', version: DATA_VERSION }, null, 2)], {type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'bank-bonus-backup.json';
@@ -3710,6 +3779,7 @@ async function importData(input){
       throw new Error('Not a Bank Bonus Tracker backup file');
     }
     config = data.config; accounts = data.accounts; offers = data.offers;
+    migrateData();
     await saveBatch(['db/config.json', 'db/accounts.json', 'db/offers.json'], 'Import backup');
     toast('Backup imported ✓');
     init();

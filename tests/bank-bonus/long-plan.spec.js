@@ -38,8 +38,10 @@ test('a 12-months-after-closing offer kept 200 days opens twice in 36 months', a
   await expect(items).toHaveCount(2)
   await expect(items.nth(0)).toContainText('11/26/26 · Alpha Bank (Me)')
   await expect(items.nth(0).getByRole('button', { name: 'Accept' })).toBeVisible()
-  // Closes 6/14/27 (200 days), eligible 12 months later, opens the next payday.
-  await expect(items.nth(1)).toContainText('06/22/28 · Alpha Bank (Me)')
+  // Closes 6/14/27 (200 days), eligible 12 months later; opens the next day the
+  // plan tries, and its deposit joins the 07/14/28 paycheck.
+  await expect(items.nth(1)).toContainText('06/17/28 · Alpha Bank (Me)')
+  await expect(items.nth(1)).toContainText('Paycheck deposits: 07/14/28 $1,000')
   await expect(items.nth(1)).toContainText('Reopen 1: 12 months after closing')
   await expect(items.nth(1)).toContainText('Pencilled in')
   await expect(items.nth(1).getByRole('button', { name: 'Accept' })).toHaveCount(0)
@@ -62,7 +64,7 @@ test('a smaller offer that ends soon goes first when that lets both fit', async 
   const items = page.locator('.modal-card .plan-item')
   await expect(items).toHaveCount(5)
   await expect(items.nth(0)).toContainText('11/26/26 · Smallbank (Me)')
-  await expect(items.nth(1)).toContainText('03/18/27 · Bigbank (Me)')
+  await expect(items.nth(1)).toContainText('03/06/27 · Bigbank (Me)')
   await expect(items.nth(2)).toContainText('Counts on Smallbank bringing this offer back after 01/15/27')
   expect(errors).toEqual([])
 })

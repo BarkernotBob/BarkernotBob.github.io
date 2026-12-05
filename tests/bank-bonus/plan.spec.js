@@ -49,12 +49,12 @@ test('the plan suggests dated openings; accept adds a planned account, ignore hi
   await items.nth(0).getByRole('button', { name: 'Ignore' }).click()
   await expect(items).toHaveCount(2)
   const cfg = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')))
-  expect(Object.keys(cfg.ignored)).toEqual(['seed_test_02|Sam'])
+  expect(Object.keys(cfg.ignored)).toEqual(['seed_test_01|Me'])
   await dlg.getByRole('button', { name: 'Close', exact: true }).click()
   // It waits in Ignored on the Offers tab until brought back.
   const ignored = page.locator('#section-offers .offer-ignored')
   await expect(ignored).toHaveCount(1)
-  await expect(ignored).toContainText('Testbank & Trust')
+  await expect(ignored).toContainText('Fixture Federal Credit Union')
   await ignored.getByRole('button', { name: 'Bring back' }).click()
   await expect(ignored).toHaveCount(0)
   await page.locator('#section-offers .plan-card').getByRole('button', { name: 'See the plan' }).click()
@@ -68,7 +68,7 @@ test('the plan waits until the float has room', async ({ page }, testInfo) => {
   await boot(page, { 'bb_local_db/config.json': JSON.stringify(config) })
   await goTab(page, 'offers')
   // $2,200 is parked now; Testbank needs $2,500 until the open accounts close.
-  await expect(page.locator('#section-offers .plan-card')).toContainText('Next: Testbank & Trust (Me), open by 12/24/26.')
+  await expect(page.locator('#section-offers .plan-card')).toContainText('Next: Testbank & Trust (Me), open by 12/11/26.')
   // Accounts already open or planned take it over the limit before anything new opens.
   await expect(page.locator('#section-offers .plan-card')).toContainText('Float peaks at $4,450 on 12/04/26, over your $3,500 limit from accounts you already have.')
   await page.locator('#section-offers .plan-card').getByRole('button', { name: 'See the plan' }).click()
@@ -106,7 +106,9 @@ test('accounts a pay period have no limit unless one is set', async ({ page }) =
 // His rule (Dec 4, 2026): an offer that would end before its turn moves ahead
 // when the better offers it pushes back can still open later; offers with no
 // end date can wait. One account a period: Fixture FCU ends Nov 30, so it takes
-// Nov 26 and Testbank (no end date) shifts to Dec 10 and Dec 24.
+// Nov 26. Testbank (no end date) waits for that one's Dec 18 paycheck to post
+// (Dec 5 rule) and opens Dec 19 and Jan 16. Fixture FCU for Sam can't open in
+// the same pay period as Me's and ends first, so it's left out.
 test('an ending offer moves ahead when better ones can shift later', async ({ page }) => {
   const config = JSON.parse(fs.readFileSync(path.join(FIX, 'config.json'), 'utf8'))
   config.plan = { ...(config.plan || {}), perPeriod: 1 }
@@ -122,8 +124,8 @@ test('an ending offer moves ahead when better ones can shift later', async ({ pa
   await expect(items).toHaveCount(3)
   await expect(items.nth(0)).toContainText('11/26/26 · Fixture Federal Credit Union (Me)')
   await expect(items.nth(0)).toContainText('Moved up because it ends 11/30/26')
-  await expect(items.nth(1)).toContainText('12/10/26 · Testbank & Trust (Me)')
-  await expect(items.nth(2)).toContainText('12/24/26 · Testbank & Trust (Sam)')
+  await expect(items.nth(1)).toContainText('12/19/26 · Testbank & Trust (Me)')
+  await expect(items.nth(2)).toContainText('01/16/27 · Testbank & Trust (Sam)')
   await expect(items.nth(1)).not.toContainText('Moved up')
   expect(errors).toEqual([])
 })

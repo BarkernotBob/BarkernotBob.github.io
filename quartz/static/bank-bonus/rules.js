@@ -657,8 +657,13 @@ export function planKey(o, p){ return o.id + '|' + p; }
 export function fitAt(c, t0, F, alloc, items, ctx, late = false){
   const {o, r} = c, {today, span, PS, S} = ctx;
   const open = shiftISO(today, t0);
-  // No more than perPeriod new accounts in one pay period, when a cap is set.
-  if(PS.perPeriod > 0 && items.filter(x => x.open === open).length >= PS.perPeriod) return null;
+  // No more than perPeriod new accounts in one pay period (payday to payday),
+  // when a cap is set.
+  if(PS.perPeriod > 0){
+    const period = d => paycheckDates(shiftISO(d, 1 - ctx.interval), 1)[0];
+    const mine = period(open);
+    if(items.filter(x => period(x.open) === mine).length >= PS.perPeriod) return null;
+  }
   const biz = isBusinessOffer(o);
   const batch = !biz && (o.directDepositTotal || 0) > 0;
   if(batch && !late && !batchClear(open, items, ctx.pending)) return null;

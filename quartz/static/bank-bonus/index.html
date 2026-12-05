@@ -307,6 +307,20 @@
     .fr-row input[type=date] { flex: 0 0 auto; width: 160px; }
     .steps-head { display: flex; align-items: center; justify-content: space-between; }
     .applied-btns { display: flex; gap: 8px; }
+    /* Under the hood (Isaiah, Dec 5). */
+    .modal-card:has(.hood) { max-width: 760px; }
+    .hood-offer { border-top: 1px solid var(--border); padding: 8px 0; }
+    .hood-offer summary { display: flex; justify-content: space-between; gap: 12px; cursor: pointer; font-weight: 600; }
+    .hood-offer p { font-size: 13.5px; margin: 8px 0; }
+    .hood-small { font-size: 13px; color: var(--muted); }
+    .hood-table { overflow-x: auto; }
+    .hood-table table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    .hood-table th, .hood-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .hood-table th { color: var(--muted); font-weight: 600; }
+    .hood-pick td { background: var(--surface-2); }
+    .hood-now { color: var(--warn); font-size: 12px; }
+    .hood-totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+    @media (max-width: 520px) { .hood-totals { grid-template-columns: repeat(2, 1fr); } }
     .edit-banner { background: var(--warn-soft); color: var(--text); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13.5px; }
     .edit-btns { align-items: center; }
     .edit-gap { flex: 1; }

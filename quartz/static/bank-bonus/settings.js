@@ -268,10 +268,12 @@ export function render_settings(){
     <label class="row-item check-row" style="display:flex;gap:10px;align-items:flex-start;margin:4px 0 14px"><input type="checkbox" id="rk_early"${RS.moveOutEarly ? ' checked' : ''} style="width:auto;margin-top:3px"><span><span class="label" style="margin:0">Move money out early</span><span style="display:block;color:var(--muted);font-size:13px">Move deposits and balances back to your main bank as soon as no term needs them, keeping only what skips a monthly fee. Parks less cash, so more accounts fit, but takes more transfers.</span></span></label>
     <div class="label">Opening plan</div>
     <div class="row"><div class="row-item"><div class="label">Plan for</div><select id="pl_opt">
-      <option value="now"${planSettings().optimize === 'long' ? '' : ' selected'}>Most cash now</option>
-      <option value="long"${planSettings().optimize === 'long' ? ' selected' : ''}>Most over 36 months, reopens included</option>
+      <option value="now"${planSettings().optimize === 'long' ? '' : ' selected'}>Most cash now (best $/hr first)</option>
+      <option value="long"${planSettings().optimize === 'long' ? ' selected' : ''}>Most total (searches the order; 36 months unless you pick dates)</option>
     </select></div></div>
-    <div class="row">${rnum('pl_months', 'Months ahead', Math.round(planSettings().horizonDays / 30.4))}${rnum('pl_per', 'Most new accounts per pay period (blank for no limit)', planSettings().perPeriod || '')}</div>
+    <div class="row">${rnum('pl_months', 'Months ahead', planSettings().months || Math.round(planSettings().horizonDays / 30.4))}${rnum('pl_per', 'Most new accounts per pay period (blank for no limit)', planSettings().perPeriod || '')}</div>
+    <div class="row">${rnum('pl_reopen', 'When the terms set no wait, reopen this many months after closing', planSettings().minReopenMonths || 0)}</div>
+    <label class="row-item check-row" style="display:flex;gap:10px;align-items:flex-start;margin:4px 0 14px"><input type="checkbox" id="pl_back"${planSettings().assumeReturn ? ' checked' : ''} style="width:auto;margin-top:3px"><span><span class="label" style="margin:0">Plan as if offers come back after they end</span><span style="display:block;color:var(--muted);font-size:13px">Most offers run all year with small changes. With this on, an end date doesn't stop the plan, except on offers marked "Won't come back after it ends"; those openings say they count on the bank bringing the offer back.</span></span></label>
     <button data-action="saveRankingSettings">Save</button>
   </div>`;
 
@@ -387,8 +389,11 @@ export async function saveRankingSettings(){
   const tax = n('rk_tax', (config.taxRate || 0) * 100);
   config.taxRate = Math.min(tax, 100) / 100;
   const ps = planSettings();
-  config.plan = {...ps, horizonDays: Math.max(14, Math.round(n('pl_months', ps.horizonDays / 30.4) * 30.4)), perPeriod: (v => isNaN(v) || v < 1 ? 0 : Math.round(v))(parseFloat($('#pl_per').value)),
-    optimize: ($('#pl_opt') || {}).value === 'long' ? 'long' : 'now'};
+  const months = Math.max(1, Math.round(n('pl_months', ps.months || ps.horizonDays / 30.4)));
+  config.plan = {...ps, months, horizonDays: Math.max(14, Math.round(months * 30.4)), perPeriod: (v => isNaN(v) || v < 1 ? 0 : Math.round(v))(parseFloat($('#pl_per').value)),
+    optimize: ($('#pl_opt') || {}).value === 'long' ? 'long' : 'now',
+    minReopenMonths: Math.max(0, Math.round(n('pl_reopen', ps.minReopenMonths || 0))),
+    assumeReturn: !!($('#pl_back') || {}).checked};
   try {
     await saveConfig('Update offer ranking settings');
     toast('Ranking settings saved');

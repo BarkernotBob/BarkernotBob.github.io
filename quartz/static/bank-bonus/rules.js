@@ -49,10 +49,27 @@ export function deadlinesFor(a){
     reqDue: d.opened && n(a.daysToCompleteReq) ? shiftISO(d.opened, a.daysToCompleteReq) : null,
     // Minimum balance must be held this many days from the first deposit.
     minBalUntil: (d.firstDD || d.opened) && n(a.minBalDays) ? shiftISO(d.firstDD || d.opened, a.minBalDays) : null,
-    // Same convention as the old sheet: the reopen clock runs from the bonus
-    // payout (or the close date when no payout is recorded).
-    reopenFrom: (d.bonusPaidOut || d.closed) && n(a.monthsTillReopen) ? addMonthsISO(d.bonusPaidOut || d.closed, a.monthsTillReopen) : null,
+    // The reopen clock runs from what the terms count from (reopenFrom):
+    // the account's closing, its opening, or by default, as in the old sheet,
+    // the bonus payout (or the close date when no payout is recorded).
+    // A bonus you can get only once has no reopen date.
+    reopenFrom: (() => {
+      if(reopenRule(a) === 'once' || !n(a.monthsTillReopen)) return null;
+      const start = a.reopenFrom === 'closed' ? (d.closed || d.bonusPaidOut)
+        : a.reopenFrom === 'opened' ? d.opened : (d.bonusPaidOut || d.closed);
+      return start ? addMonthsISO(start, a.monthsTillReopen) : null;
+    })(),
   };
+}
+// Reopen details (Isaiah, Dec 5: the mockups had no place for them).
+// reopenRule: 'wait' (again after monthsTillReopen months), 'once' (only once,
+// ever), or unset (not on file). Older data with months on file counts as 'wait'.
+// reopenFrom: what the wait is counted from: 'paid' (default), 'closed', 'opened'.
+export const REOPEN_FROM = {paid: 'Bonus paid (or closed, if no payout date)', closed: 'Account closed', opened: 'Account opened'};
+export function reopenRule(x){
+  if(!x) return null;
+  if(x.reopenRule === 'once' || x.reopenRule === 'wait') return x.reopenRule;
+  return typeof x.monthsTillReopen === 'number' && x.monthsTillReopen > 0 ? 'wait' : null;
 }
 // Fill in a closed account's reopen date from its terms, unless it was typed in
 // by hand: a date this function set earlier (reopenAutoFrom) is kept up to date
@@ -132,7 +149,8 @@ export function bankMatch(x, y){
   return a.base === b.base && (a.kind === b.kind || !a.kind || !b.kind);
 }
 // {state, label}: 'has' (has one open or planned), 'wait' (eligible from a date),
-// 'check' (had one before and the reopen rule isn't known), 'ok'.
+// 'check' (had one before and the reopen rule isn't known), 'never' (the
+// bonus is once only and they've had it), 'ok'.
 export function eligibility(offer, person, today = todayISO()){
   const mine = accounts.filter(a => a && a.person === person &&
     (a.offerId === offer.id || bankMatch(a.institution, offer.institution)));
@@ -144,6 +162,11 @@ export function eligibility(offer, person, today = todayISO()){
   const ended = a => { const d = a.dates || {}; return d.closed || d.declined || d.bonusPaidOut || d.opened || ''; };
   const last = [...mine].sort((x, y) => ended(x).localeCompare(ended(y))).at(-1);
   const from = reopenDate(last);
+  // A bonus the terms give only once can't be had again (the offer's own terms
+  // decide, then the account's), unless a reopen date was typed on the account.
+  const ld = last.dates || {};
+  const typed = ld.reopenAfter && ld.reopenAfter !== last.reopenAutoFrom;
+  if(!typed && (reopenRule(offer) || reopenRule(last)) === 'once') return {state: 'never', label: 'once only, already had it'};
   if(from) return from > today ? {state: 'wait', label: (last.status === 'declined' ? 'declined, try again from ' : 'from ') + fmtDate(from)} : {state: 'ok', label: 'eligible again'};
   return {state: 'check', label: last.status === 'declined' ? 'declined before' : 'had one, check terms'};
 }
@@ -164,7 +187,7 @@ export function offerPeople(o){ return o && o.person ? [o.person] : personalPeop
 export function eligibilityLine(offer, only){
   const people = only === undefined ? offerPeople(offer) : only == null ? [] : [only];
   if(!people.length) return '';
-  const icon = {ok: '✓', has: '•', wait: '◷', check: '?'};
+  const icon = {ok: '✓', has: '•', wait: '◷', check: '?', never: '×'};
   return `<div class="elig">${people.map(p => {
     const e = eligibility(offer, p);
     return `<span class="elig-item elig-${e.state}">${icon[e.state]} ${esc(p)}: ${esc(e.label)}</span>`;
@@ -424,14 +447,14 @@ export function endsLine(o, today = todayISO()){
 }
 // 0 can open now · 1 terms missing · 2 waiting to reopen · 3 already have one
 // · 4 everyone has had one and no reopen date is known · 5 not in your state
-// · 6 the offer has ended.
+// · 6 the offer has ended · 7 once only, and everyone has had it.
 export function offerGroup(o, r){
   if(offerEnded(o)) return 6;
   if(outOfState(o)) return 5;
   const st = offerPeople(o).map(p => eligibility(o, p).state);
   if(!st.length || st.includes('ok')) return r.missingTerms ? 1 : 0;
   if(st.includes('wait')) return 2;
-  return st.includes('has') ? 3 : 4;
+  return st.includes('has') ? 3 : st.includes('check') ? 4 : 7;
 }
 // The same groups for one person's card (each offer has a card per person,
 // Isaiah, Dec 5).
@@ -440,7 +463,7 @@ export function personGroup(o, r, p){
   if(outOfState(o)) return 5;
   const st = p == null ? 'ok' : eligibility(o, p).state;
   if(st === 'ok') return r.missingTerms ? 1 : 0;
-  return st === 'wait' ? 2 : st === 'has' ? 3 : 4;
+  return st === 'wait' ? 2 : st === 'has' ? 3 : st === 'never' ? 7 : 4;
 }
 
 // Ignore is per person (Isaiah, Dec 5): ignoring an offer for one person keeps

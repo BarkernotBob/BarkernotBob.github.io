@@ -4,7 +4,7 @@ import { accounts, config, offers, setAccounts } from './store.js';
 import { $, confirmModal, fmtDate, fmtMoneyInput, modal, money, parseMoney, reformatMoney, toast, todayISO, uid } from './ui.js';
 import { reportSaveError, saveBatch } from './sync.js';
 import { afterAccountsSaved, lastTab, saveAccounts, show } from './load.js';
-import { deadlineLine, fillReopenAfter } from './rules.js';
+import { REOPEN_FROM, deadlineLine, fillReopenAfter, reopenRule } from './rules.js';
 import { declineCardHTML, markDeclined, stepsCardHTML } from './steps.js';
 import { bankPage } from './offers.js';
 import { ddWindow, planDeposits } from './paycheck.js';
@@ -39,6 +39,13 @@ export function captureFields(){
   if(gn('d_minBalDays') !== undefined) a.minBalDays = gn('d_minBalDays');
   if(gn('d_daysToCompleteReq') !== undefined) a.daysToCompleteReq = gn('d_daysToCompleteReq');
   if(gn('d_monthsTillReopen') !== undefined) a.monthsTillReopen = gn('d_monthsTillReopen');
+  if(gv('d_reopenRule') !== undefined){
+    const rule = gv('d_reopenRule');
+    if(rule) a.reopenRule = rule; else delete a.reopenRule;
+    if(rule === 'once') a.monthsTillReopen = null;
+    a.churnable = reopenRule(a) === 'wait';
+  }
+  if(gv('d_reopenFrom') !== undefined){ const f = gv('d_reopenFrom'); if(f && f !== 'paid') a.reopenFrom = f; else delete a.reopenFrom; }
   if(gs('d_bonusTiming') !== undefined) a.bonusTiming = gs('d_bonusTiming');
   if(gs('d_avoidFees') !== undefined) a.avoidFees = gs('d_avoidFees');
   if(gs('d_additionalRequirements') !== undefined) a.additionalRequirements = gs('d_additionalRequirements');
@@ -102,7 +109,12 @@ export function render_detail(){
       </div>
       <div class="row">${mon('d_bonus','Bonus', a.bonus)}${mon('d_referralValue','Referral', a.referralValue)}${mon('d_directDepositTotal','DD Total', a.directDepositTotal)}</div>
       <div class="row">${num('d_nbDeposits','# Deposits', a.nbDeposits)}${mon('d_minBalance','Min Balance', a.minBalance)}${num('d_minBalDays','Min Bal Days', a.minBalDays)}</div>
-      <div class="row">${num('d_daysToCompleteReq','Days to Complete Req', a.daysToCompleteReq)}${num('d_monthsTillReopen','Months till Reopen', a.monthsTillReopen)}${txt('d_bonusTiming','Bonus Timing', a.bonusTiming)}</div>
+      <div class="row">${num('d_daysToCompleteReq','Days to Complete Req', a.daysToCompleteReq)}${txt('d_bonusTiming','Bonus Timing', a.bonusTiming)}</div>
+      <div class="row">
+        <div class="row-item"><div class="label">Get it again?</div><select id="d_reopenRule">${[['', 'Not on file'], ['wait', 'Yes, after a wait'], ['once', 'No, only once']].map(([v, l]) => `<option value="${v}"${(reopenRule(a) || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+        ${num('d_monthsTillReopen','Months till Reopen', a.monthsTillReopen)}
+        <div class="row-item"><div class="label">Counted from</div><select id="d_reopenFrom">${Object.entries(REOPEN_FROM).map(([v, l]) => `<option value="${v}"${(a.reopenFrom || 'paid') === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+      </div>
       <div class="row">${txt('d_avoidFees','Avoid Fees', a.avoidFees)}</div>
       <div class="row"><div class="row-item"><div class="label">Additional Requirements</div><textarea id="d_additionalRequirements" rows="2" style="width:100%">${esc(a.additionalRequirements || '')}</textarea></div></div>
       <div class="row"><div class="row-item"><div class="label">Notes</div><textarea id="d_notes" rows="2" style="width:100%">${esc(a.notes || '')}</textarea></div></div>
@@ -322,7 +334,9 @@ export async function moveToOffers(){
     minBalance: a.minBalance, minBalDays: a.minBalDays, additionalRequirements: a.additionalRequirements,
     daysToCompleteReq: a.daysToCompleteReq, bonusTiming: a.bonusTiming, avoidFees: a.avoidFees,
     ...(a.fee ? {fee: JSON.parse(JSON.stringify(a.fee))} : {}), keepOpenDays: a.keepOpenDays ?? null,
-    churnable: a.churnable, monthsTillReopen: a.monthsTillReopen, notes: a.notes, status: 'backlog'
+    churnable: a.churnable, monthsTillReopen: a.monthsTillReopen,
+    ...(a.reopenRule ? {reopenRule: a.reopenRule} : {}), ...(a.reopenFrom ? {reopenFrom: a.reopenFrom} : {}),
+    notes: a.notes, status: 'backlog'
   });
   setAccounts(accounts.filter(x => x.id !== editingId));
   try {

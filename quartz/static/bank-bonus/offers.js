@@ -4,7 +4,7 @@ import { accounts, offers } from './store.js';
 import { $, confirmModal, el, fmtDate, fmtMoneyInput, modal, money, parseMoney, personChip, reformatMoney, toast, todayISO, uid } from './ui.js';
 import { saveBatch } from './sync.js';
 import { afterAccountsSaved, saveOffers, show } from './load.js';
-import { WAIVER_TYPES, bonusPurchases, checkedLine, dollars, eligibility, eligibilityLine, endsLine, floatInUse, ignoreOffer, ignoreState, offerPeople, parseStates, personGroup, planSummaryHTML, rankOffer, rankSettings, showFloat, timeOverrides, unignoreOffer } from './rules.js';
+import { REOPEN_FROM, WAIVER_TYPES, bonusPurchases, checkedLine, dollars, eligibility, eligibilityLine, endsLine, floatInUse, ignoreOffer, ignoreState, offerPeople, parseStates, personGroup, planSummaryHTML, rankOffer, rankSettings, reopenRule, showFloat, timeOverrides, unignoreOffer } from './rules.js';
 import { showHowItWorks } from './hood.js';
 import { render_today } from './today.js';
 import { render_planned } from './accounts.js';
@@ -25,7 +25,7 @@ export function render_offers(){
   }
   const S = rankSettings();
   const free = S.floatLimit - floatInUse();
-  const GROUP_LABEL = ['', 'Terms missing', 'Waiting to reopen', 'Already have one', 'Had one, no reopen date', 'Not in your state', 'Offer ended'];
+  const GROUP_LABEL = ['', 'Terms missing', 'Waiting to reopen', 'Already have one', 'Had one, no reopen date', 'Not in your state', 'Offer ended', 'Once only, already had it'];
   // One card for each person who could open it (Isaiah, Dec 5): Centra shows
   // twice for Me and Grace, and each can be opened or ignored on its own.
   const rows = [], ignored = [];
@@ -185,6 +185,8 @@ export async function promoteOffer(offerId, toStatus, who, extra, toastText, mut
     keepOpenDays: offer.keepOpenDays ?? null,
     churnable: offer.churnable,
     monthsTillReopen: offer.monthsTillReopen,
+    ...(offer.reopenRule ? {reopenRule: offer.reopenRule} : {}),
+    ...(offer.reopenFrom ? {reopenFrom: offer.reopenFrom} : {}),
     notes: offer.notes,
     source: offer.source ? JSON.parse(JSON.stringify(offer.source)) : undefined,
     dates: {
@@ -245,7 +247,7 @@ export function bankPage(o){
 // notes. A blank fee means "not on file"; 0 means no monthly fee. Every field
 // the user changes is listed in typedFields so the weekly review leaves it be.
 export const TERM_PATHS = ['institution', 'bonus', 'directDepositTotal', 'nbDeposits', 'daysToCompleteReq', 'minBalance',
-  'minBalDays', 'keepOpenDays', 'monthsTillReopen', 'expires', 'states', 'additionalRequirements', 'source.bank',
+  'minBalDays', 'keepOpenDays', 'monthsTillReopen', 'reopenRule', 'reopenFrom', 'expires', 'states', 'additionalRequirements', 'source.bank',
   'fee.monthly', 'fee.avoid', 'fee.expectAvoid', 'fee.graceMonths', 'fee.earlyCloseFee', 'fee.earlyCloseDays',
   'fee.minutes', 'avoidFees', 'time.open', 'time.transfer', 'time.upkeep', 'time.purchase', 'time.purchaseMin',
   'time.close', 'notes'];
@@ -309,6 +311,11 @@ export function addWaiverRow(){
 export function removeWaiverRow(i){
   const row = document.querySelector(`.modal-ov:not([data-closing]) .wv-row[data-i="${CSS.escape(String(i))}"]`);
   if(row) row.remove();
+}
+// The wait and what it's counted from only matter when the bonus can be had again.
+export function editReopenRule(sel){
+  const row = sel.closest('.reopen-card').querySelector('.reopen-wait');
+  if(row) row.hidden = sel.value !== 'wait';
 }
 export function waiverTypeChange(sel, i){
   const row = sel.closest('.wv-row');
@@ -409,11 +416,18 @@ export async function editOffer(offerId, focus){
       <div class="row">${mon('eo_bonus', 'bonus', 'Bonus', o.bonus)}${mon('eo_dd', 'directDepositTotal', 'Direct deposit required', o.directDepositTotal)}</div>
       <div class="row">${num('eo_nbdep', 'nbDeposits', 'Number of deposits', o.nbDeposits, 'deposits')}${num('eo_days', 'daysToCompleteReq', 'Days to meet the requirements', o.daysToCompleteReq, 'days')}</div>
       <div class="row">${mon('eo_minbal', 'minBalance', 'Minimum balance', o.minBalance)}${num('eo_minbaldays', 'minBalDays', 'Days to hold the balance', o.minBalDays, 'days')}</div>
-      <div class="row">${num('eo_keepopen', 'keepOpenDays', 'Days to keep the account open', o.keepOpenDays, 'days')}${num('eo_reopen', 'monthsTillReopen', 'Months before you can get it again', o.monthsTillReopen, 'months')}</div>
+      <div class="row">${num('eo_keepopen', 'keepOpenDays', 'Days to keep the account open', o.keepOpenDays, 'days')}</div>
       <div class="row">${field('expires', 'Offer ends', `<input type="date" id="eo_expires" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(o.expires || '') ? o.expires : '')}" style="width:100%">`)}
       ${field('states', 'Open in states', `<input type="text" id="eo_states" value="${esc((o.states || []).join(', '))}" placeholder="e.g. IN, OH (blank = anywhere)" autocapitalize="characters" style="width:100%">`)}</div>
       <div class="label">Other requirements${quoteBtn(o, 'additionalRequirements')}</div>
       <textarea id="eo_req" rows="2" style="width:100%">${esc(o.additionalRequirements || '')}</textarea>
+    </div>
+    <div class="edit-card reopen-card">
+      <div class="edit-sub">Getting it again</div>
+      <div class="row">${field('reopenRule', 'Can you get this bonus again?', `<select id="eo_rrule" data-change="editReopenRule" style="width:100%">${[['', 'Not on file'], ['wait', 'Yes, after a wait'], ['once', 'No, only once']].map(([v2, l]) => `<option value="${v2}"${(reopenRule(o) || '') === v2 ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}</div>
+      <div class="row reopen-wait"${reopenRule(o) === 'wait' ? '' : ' hidden'}>${num('eo_reopen', 'monthsTillReopen', 'Wait before you can get it again', o.monthsTillReopen, 'months')}
+      ${field('reopenFrom', 'Counted from', `<select id="eo_rfrom" style="width:100%">${Object.entries(REOPEN_FROM).map(([v2, l]) => `<option value="${v2}"${(o.reopenFrom || 'paid') === v2 ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}</div>
+      <p class="edit-hint">From the bank's eligibility terms, like "not for anyone who closed an account in the last 12 months". Each account you open keeps these, and its reopen date is worked out from them.</p>
     </div>
     <div class="edit-card fee-card">
       <div class="edit-sub">Fees</div>
@@ -477,7 +491,16 @@ export async function editOffer(offerId, focus){
     minBalance: gn('eo_minbal'),
     minBalDays: int('eo_minbaldays'),
     keepOpenDays: int('eo_keepopen'),
-    monthsTillReopen: int('eo_reopen'),
+    ...(() => {
+      // Only a changed answer is saved, so an untouched card leaves the terms
+      // (and the fields you typed) as they were.
+      const rule = $('#eo_rrule').value;
+      const out = {monthsTillReopen: rule === 'wait' ? int('eo_reopen') : null};
+      if(rule !== (reopenRule(cur) || '')){ out.reopenRule = rule || undefined; out.churnable = rule === 'wait'; }
+      const from = rule === 'wait' && $('#eo_rfrom').value !== 'paid' ? $('#eo_rfrom').value : undefined;
+      if(from !== (cur.reopenFrom || undefined)) out.reopenFrom = from;
+      return out;
+    })(),
     additionalRequirements: gs('eo_req'),
     avoidFees: gs('eo_feenotes'),
     notes: gs('eo_notes'),

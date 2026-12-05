@@ -3,7 +3,7 @@ import { esc } from '/static/shared/text.js';
 import { API, accounts } from './store.js';
 import { $, el, fmtDate, money, shiftISO, toast, todayISO } from './ui.js';
 import { saveAccounts, show } from './load.js';
-import { daysLate, floatCardHTML, reopenDate, reopenHandled, upcomingDeadlines } from './rules.js';
+import { daysLate, floatCardHTML, upcomingDeadlines } from './rules.js';
 import { getStartedHTML } from './hood.js';
 import { addPurchase, markStep, openSteps, stepWhen } from './steps.js';
 import { approveApplied, declineApplied, snoozeStep } from './opening.js';
@@ -16,8 +16,8 @@ export function computeDueToday(){
   const live = accounts.filter(a => a && a.dates);
   const toOpen = live.filter(a => a.status === 'planned' && due(a.dates.plannedOpen))
     .map(a => withLate(a, a.dates.plannedOpen));
-  const reopen = live.filter(a => due(reopenDate(a)) && !reopenHandled(a))
-    .map(a => ({...withLate(a, reopenDate(a)), reopenOn: reopenDate(a)}));
+  // A bank you can get again isn't a Today item (Isaiah, 12/5): it comes back
+  // as an ordinary offer in Offers once its wait is over.
   const toClose = live.filter(a => a.status === 'open' && due(a.dates.closed))
     .map(a => withLate(a, a.dates.closed));
   const reminders = [];
@@ -27,7 +27,7 @@ export function computeDueToday(){
     });
   });
   const byLate = (x, y) => y.late - x.late;
-  [toOpen, reopen, toClose, reminders].forEach(list => list.sort(byLate));
+  [toOpen, toClose, reminders].forEach(list => list.sort(byLate));
   const ddCleared = live.filter(a => a.dates.firstDD === shiftISO(today, -1) && a.status === 'open');
   const deadlines = upcomingDeadlines(today).map(x => ({...x, late: daysLate(x.date, today)}));
   // Only a deadline falling today counts toward the badge: one still ahead is a
@@ -37,8 +37,8 @@ export function computeDueToday(){
   const allSteps = openSteps();
   const steps = allSteps.filter(x => x.due <= today).map(x => ({...x, late: daysLate(x.due, today)}));
   const stepsSoon = allSteps.filter(x => x.due > today && x.due <= shiftISO(today, 7));
-  return { toOpen, reopen, toClose, reminders, ddCleared, deadlines, steps, stepsSoon,
-    count: toOpen.length + reopen.length + toClose.length + reminders.length + ddCleared.length + dueDeadlines + steps.length };
+  return { toOpen, toClose, reminders, ddCleared, deadlines, steps, stepsSoon,
+    count: toOpen.length + toClose.length + reminders.length + ddCleared.length + dueDeadlines + steps.length };
 }
 
 export function render_today_badge(){ setNavBadge(computeDueToday().count); }
@@ -91,7 +91,6 @@ export function nudgeOnOpen(){
   localStorage.setItem('bb_last_nudge', today);
   const parts = [];
   if(due.toOpen.length) parts.push(`${due.toOpen.length} to open`);
-  if(due.reopen.length) parts.push(`${due.reopen.length} eligible to reopen`);
   if(due.toClose.length) parts.push(`${due.toClose.length} to close`);
   if(due.reminders.length) parts.push(`${due.reminders.length} reminder${due.reminders.length>1?'s':''}`);
   if(due.ddCleared.length) parts.push(`${due.ddCleared.length} DD cleared`);
@@ -115,7 +114,7 @@ export function render_today(){
   const section = $('#section-today');
   let html = '';
 
-  const { toOpen, reopen, toClose, reminders, ddCleared, deadlines, steps, stepsSoon, count } = computeDueToday();
+  const { toOpen, toClose, reminders, ddCleared, deadlines, steps, stepsSoon, count } = computeDueToday();
 
   if(count === 0 && !deadlines.length && !stepsSoon.length) {
     if(accounts.length === 0){
@@ -173,17 +172,6 @@ export function render_today(){
       html += '</div>';
     }
 
-    if(reopen.length) {
-      html += '<div class="card"><div class="card-header">Eligible to reopen</div>';
-      reopen.forEach(a => {
-        const since = a.late ? `since ${fmtDate(a.reopenOn)}` : 'from today';
-        const note = a.status === 'open' ? `Eligible ${since}; this account is still open`
-          : a.status === 'declined' ? `Declined before; you can apply again ${since}` : `Eligible ${since}`;
-        html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})<br><span style="font-size:12px;color:var(--muted)">${note}</span></div><div style="display:flex;align-items:center;gap:8px"><button class="sec" data-stop="1" data-action="dismissReopen" data-a1="${esc(a.id)}">Dismiss</button><span style="color:var(--faint);font-size:18px">›</span></div></div>`;
-      });
-      html += '</div>';
-    }
-
     if(toClose.length) {
       html += '<div class="card"><div class="card-header">Accounts to close</div>';
       toClose.forEach(a => {
@@ -225,7 +213,6 @@ export function render_today(){
   section.innerHTML = html;
 }
 
-// Stop showing a passed reopen date on Today without opening a new account.
 // Settle a Today row in place rather than redrawing, so nothing below it jumps
 // under the user's finger. It drops off on the next visit to Today.
 export function settleRow(el, label){
@@ -235,15 +222,6 @@ export function settleRow(el, label){
   el.textContent = label;
   const row = el.closest('.list-item');
   if(row){ row.style.opacity = '0.5'; row.removeAttribute('data-action'); row.classList.remove('clickable'); }
-}
-
-export async function dismissReopen(el, accountId){
-  const acc = accounts.find(a => a.id === accountId);
-  if(!acc) return;
-  acc.reopenDismissedOn = todayISO();
-  await saveAccounts('Dismiss reopen: ' + acc.institution);
-  settleRow(el, 'Dismissed');
-  toast(acc.institution + ' dismissed');
 }
 
 export async function markReminderDone(el, accountId, reminderId){

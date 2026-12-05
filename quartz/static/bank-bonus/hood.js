@@ -3,7 +3,7 @@ import { esc } from '/static/shared/text.js';
 import { accounts, offers } from './store.js';
 import { $, fmtDate, modal, money, toast, todayISO, uid } from './ui.js';
 import { saveAccounts, show } from './load.js';
-import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, ignoreOffer, isBusinessOffer, planTotalsHTML, planWindow, rankSettings, timeOverrides } from './rules.js';
+import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, ignoreOffer, isBusinessOffer, planTotalsHTML, planWindow, rankSettings, reopenRule, timeOverrides } from './rules.js';
 import { render_today } from './today.js';
 import { addAccount, render_planned } from './accounts.js';
 import { fmtMinutes, render_offers } from './offers.js';
@@ -18,6 +18,12 @@ export function planTime(x){
   for(let i = 1; i < deps.length; i++) if(Math.abs(deps[i].amount - deps[i - 1].amount) > 0.005) changes++;
   return {best: x.r.minutes, now: x.r.minutes + changes * M.transfer, changes};
 }
+// Why a reopen can go where it is, from the offer's terms.
+export function reopenWhy(o){
+  const m = o.monthsTillReopen || 0;
+  const from = {closed: 'closing', opened: 'opening'}[o.reopenFrom] || 'the bonus paying';
+  return m ? `${m} month${m === 1 ? '' : 's'} after ${from}` : 'once the last one is closed';
+}
 export function pct(v){ return `${Math.round((v || 0) * 1000) / 10}%`; }
 export function planItemHTML(x){
   const deps = x.deps.length ? x.deps.map(d => `${fmtDate(d.payrollDate)} ${dollars(d.amount)}`).join(', ') : 'none';
@@ -28,7 +34,11 @@ export function planItemHTML(x){
     <div class="plan-sub">${isBusinessOffer(x.offer) ? `Business deposit: ${x.offer.directDepositTotal ? dollars(x.offer.directDepositTotal) + ' moved in when you open it' : 'none'}` : `Paycheck deposits: ${esc(deps)}`}</div>
     <div class="plan-sub">${(t => `Time: ${esc(fmtMinutes(t.best))} best case${t.changes ? `, ${esc(fmtMinutes(t.now))} now: the deposit split changes ${t.changes === 1 ? 'once' : t.changes + ' times'}` : ''}`)(planTime(x))}</div>
     ${x.movedUp ? `<div class="plan-sub rank-ends">Moved up because it ends ${esc(fmtDate(x.offer.expires))}</div>` : ''}
-    <div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="ignore:${esc(x.key)}">Ignore</button></div>
+    ${x.cycle > 1 ? `<div class="plan-sub">Reopen ${x.cycle - 1}: ${esc(reopenWhy(x.offer))}</div>` : ''}
+    ${x.comesBack ? `<div class="plan-sub rank-ends">Counts on ${esc(x.offer.institution)} bringing this offer back after ${esc(fmtDate(x.offer.expires))}</div>` : ''}
+    ${x.cycle === 1 && !reopenRule(x.offer) && x.firm !== undefined ? `<div class="plan-sub">No reopen rule on file, so it counts once</div>` : ''}
+    ${x.firm === false ? `<div class="plan-sub">Pencilled in: worked out again as the date gets closer</div>`
+      : `<div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="ignore:${esc(x.key)}">Ignore</button></div>`}
   </div>`;
 }
 // Accounts already opened or planned in the dates, one line each.
@@ -40,7 +50,7 @@ export function planRangeHTML(R){
   const chip = (k, label) => `<button class="chip${R.kind === k ? ' active' : ''}" data-mval="range:${k}">${label}</button>`;
   const y = +todayISO().slice(0, 4);
   return `<div class="plan-range">
-    <div class="plan-chips">${chip('m3', '3 months')}${chip('m6', '6 months')}${chip('m12', '12 months')}${chip('y0', String(y))}${chip('y1', String(y + 1))}</div>
+    <div class="plan-chips">${chip('m3', '3 months')}${chip('m6', '6 months')}${chip('m12', '12 months')}${chip('m36', '36 months')}${chip('y0', String(y))}${chip('y1', String(y + 1))}</div>
     <div class="plan-dates"><label>From <input type="date" id="pl_from" value="${esc(R.from)}"></label><label>To <input type="date" id="pl_to" value="${esc(R.to)}"></label><button class="sec" data-mval="range:custom">Show</button></div>
   </div>`;
 }
@@ -59,7 +69,9 @@ export async function openPlan(){
       ${sec('Opened', W.opened.map(o => planAcctHTML(o, paidLabel)).join(''))}
       ${sec('Planned', W.planned.map(o => planAcctHTML(o)).join(''))}
       ${P ? `<div class="plan-sec">Suggested</div>
-      <p class="plan-text">Earliest dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds it to Planned with its deposits.</p>
+      <p class="plan-text">${P.long ? `The order that makes the most over 36 months, reopens included, on dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds one in the next 3 months to Planned with its deposits.`
+        : `Earliest dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds it to Planned with its deposits.`}</p>
+      ${P.long && P.noRule.length ? `<p class="plan-text">No reopen rule on file, counted once: ${esc(P.noRule.map(c => c.offer.institution + ' (' + c.person + ')').join(', '))}.</p>` : ''}
       ${W.suggested.map(o => planItemHTML(o.x)).join('') || '<p class="plan-text">Nothing new fits in these dates.</p>'}` : ''}
       ${more.length ? `<p class="plan-text">${esc(more.join(' '))}</p>` : ''}
       <div class="row" style="justify-content:flex-end">

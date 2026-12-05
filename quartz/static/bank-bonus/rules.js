@@ -487,7 +487,9 @@ export async function unignoreOffer(offerId, person){
 // already take is set aside) and the cash parked across all accounts stays
 // under the float limit on every day. Business offers aren't planned: they
 // don't run on your paycheck.
-export const PLAN_DEFAULTS = {horizonDays: 182, perPeriod: 3};
+// No cap on new accounts a pay period unless one is set (Isaiah, Dec 5: "3 at
+// most shouldn't be an assumption. As many as can fit is fine."). 0 = no cap.
+export const PLAN_DEFAULTS = {horizonDays: 182, perPeriod: 0};
 export function planSettings(){ return {...PLAN_DEFAULTS, ...(config.plan || {})}; }
 export const isoDiff = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000);
 export function planPeople(){
@@ -579,8 +581,8 @@ export function placeInOrder(order, ctx){
       const e = eligibility(o, p, open);
       if(e.state !== 'ok') continue;
       everEligible = true;
-      // No more than perPeriod new accounts in one pay period.
-      if(items.filter(x => x.open === open).length >= PS.perPeriod) continue;
+      // No more than perPeriod new accounts in one pay period, when a cap is set.
+      if(PS.perPeriod > 0 && items.filter(x => x.open === open).length >= PS.perPeriod) continue;
       const deps = planDepositsFor(o, open, alloc);
       if(!deps) continue;
       const extra = (r.extraDeps || []).map(x => ({payrollDate: shiftISO(open, x.day), amount: x.amt}));

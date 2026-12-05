@@ -266,7 +266,7 @@ export function render_settings(){
     </div>
     <div class="row">${rnum('rk_tax', 'Tax rate on bonuses (%)', +((config.taxRate || 0) * 100).toFixed(2), '0.01')}</div>
     <div class="label">Opening plan</div>
-    <div class="row">${rnum('pl_months', 'Months ahead', Math.round(planSettings().horizonDays / 30.4))}${rnum('pl_per', 'Most new accounts per pay period', planSettings().perPeriod)}</div>
+    <div class="row">${rnum('pl_months', 'Months ahead', Math.round(planSettings().horizonDays / 30.4))}${rnum('pl_per', 'Most new accounts per pay period (blank for no limit)', planSettings().perPeriod || '')}</div>
     <button data-action="saveRankingSettings">Save</button>
   </div>`;
 
@@ -381,7 +381,7 @@ export async function saveRankingSettings(){
   const tax = n('rk_tax', (config.taxRate || 0) * 100);
   config.taxRate = Math.min(tax, 100) / 100;
   const ps = planSettings();
-  config.plan = {...ps, horizonDays: Math.max(14, Math.round(n('pl_months', ps.horizonDays / 30.4) * 30.4)), perPeriod: Math.max(1, Math.round(n('pl_per', ps.perPeriod)))};
+  config.plan = {...ps, horizonDays: Math.max(14, Math.round(n('pl_months', ps.horizonDays / 30.4) * 30.4)), perPeriod: (v => isNaN(v) || v < 1 ? 0 : Math.round(v))(parseFloat($('#pl_per').value))};
   try {
     await saveConfig('Update offer ranking settings');
     toast('Ranking settings saved');

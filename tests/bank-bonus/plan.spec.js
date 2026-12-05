@@ -5,10 +5,10 @@ const { bootApp, goTab } = require('./support/boot')
 
 // Opening plan (agreed Nov 26, 2026): ranked offers get the earliest date where
 // their deposits fit the paydays and the parked cash stays under the float limit
-// every day, at most 3 new accounts a pay period. Worked out for the fixtures
-// (paydays $2,000 every 14 days, 21 days for a deposit to clear, float $25,000):
-// - Testbank & Trust for Me and Sam and Fixture FCU for Me open Nov 26 (3 that period);
-//   Fixture FCU for Sam waits for the next period, Dec 10.
+// every day. No cap on new accounts a pay period unless one is set (Isaiah,
+// Dec 5). Worked out for the fixtures (paydays $2,000 every 14 days, 21 days
+// for a deposit to clear, float $25,000):
+// - Testbank & Trust and Fixture FCU, for Me and for Sam, all open Nov 26.
 // - Testbank for Me: $1,250 on Dec 18 and Jan 1. Sam gets what's left of those paydays.
 
 const FIX = path.join(__dirname, 'fixtures', 'db')
@@ -31,7 +31,7 @@ test('the plan suggests dated openings; accept adds a planned account, ignore hi
   await expect(items).toHaveCount(4)
   await expect(items.nth(0)).toContainText('11/26/26 · Testbank & Trust (Me)')
   await expect(items.nth(0)).toContainText('Paycheck deposits: 12/18/26 $1,250, 01/01/27 $1,250')
-  await expect(items.nth(3)).toContainText('12/10/26 · Fixture Federal Credit Union (Sam)')
+  await expect(items.nth(3)).toContainText('11/26/26 · Fixture Federal Credit Union (Sam)')
 
   await items.nth(0).getByRole('button', { name: 'Accept' }).click()
   await expect(page.locator('.toast').last()).toContainText('Testbank & Trust added to Planned for 11/26/26')
@@ -85,6 +85,21 @@ test('plan settings are saved with the ranking settings', async ({ page }) => {
   const plan = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')).plan)
   expect(plan.perPeriod).toBe(1)
   expect(plan.horizonDays).toBe(91)
+})
+
+test('accounts a pay period have no limit unless one is set', async ({ page }) => {
+  await boot(page)
+  await goTab(page, 'settings')
+  const card = page.locator('#section-settings .card', { hasText: 'Offer ranking' })
+  await expect(card).toContainText('Most new accounts per pay period (blank for no limit)')
+  await expect(card.locator('#pl_per')).toHaveValue('')
+  await card.locator('#pl_per').fill('2')
+  await card.getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('.toast').last()).toContainText('Ranking settings saved')
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')).plan.perPeriod)).toBe(2)
+  await card.locator('#pl_per').fill('')
+  await card.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')).plan.perPeriod)).toBe(0)
 })
 
 // His rule (Dec 4, 2026): an offer that would end before its turn moves ahead

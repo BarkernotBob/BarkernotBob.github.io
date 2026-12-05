@@ -167,6 +167,7 @@ const ACTIONS = {
   calToday: () => calToday(),
   backToCalendar: () => backToCalendar(),
   backFromDetail: () => backFromDetail(),
+  reloadApp: () => location.reload(),
 };
 
 // One listener per event type the markup uses. `data-stop` and `data-prevent`
@@ -198,7 +199,27 @@ document.addEventListener('blur', (e) => dispatch('data-blur', e), true);
 
 // Offline support. Was its own inline script; it lives here now so the page
 // can run with a content policy that allows no inline script at all.
+// A page that was already running under a service worker gets a new one when
+// a new version is deployed (each deploy changes sw.js). The new worker takes
+// over at once, so say so and offer a reload instead of leaving the old code
+// on screen until the next open. The first visit also changes controller,
+// which is why it only counts when there was one before.
 if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) showUpdateReady();
+  });
   navigator.serviceWorker.register('/static/bank-bonus/sw.js', { scope: '/static/bank-bonus/' })
+    .then(reg => {
+      // An app left open for days still finds a new version when it comes back.
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') reg.update().catch(() => {});
+      });
+    })
     .catch(() => {});
+}
+
+function showUpdateReady(){
+  const bar = document.getElementById('updateBar');
+  if (bar) bar.hidden = false;
 }

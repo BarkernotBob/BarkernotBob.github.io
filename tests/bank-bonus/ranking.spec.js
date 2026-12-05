@@ -91,6 +91,21 @@ test('the waiver switch decides pay or avoid, and an offer can set its own minut
   expect(errors).toEqual([])
 })
 
+test("a waiver the app can't check (age, another product) only counts once you say you'll meet it", async ({ page }) => {
+  const offers = JSON.parse(fs.readFileSync(path.join(FIX, 'offers.json'), 'utf8'))
+  const fcu = offers.find((o) => o.id === 'seed_test_01')
+  fcu.fee = { monthly: 15, graceMonths: 1, avoid: [{ type: 'age', kind: 'under', age: 25 }, { type: 'product', text: 'a car loan' }] }
+  await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
+  await goTab(page, 'offers')
+  const card = page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
+  await expect(card.locator('.rank-how')).toContainText('pay $')
+  fcu.fee.expectAvoid = true
+  await page.evaluate((o) => localStorage.setItem('bb_local_db/offers.json', o), JSON.stringify(offers))
+  await page.reload()
+  await goTab(page, 'offers')
+  await expect(card.locator('.rank-how')).toContainText('avoid it:')
+})
+
 test('older data is brought up to the current version on load and saved with it', async ({ page }) => {
   const offers = JSON.parse(fs.readFileSync(path.join(FIX, 'offers.json'), 'utf8'))
   const fcu = offers.find((o) => o.id === 'seed_test_01')

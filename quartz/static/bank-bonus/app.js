@@ -1142,6 +1142,7 @@ function timeOverrides(o){
 }
 // Works out each way of doing an offer (pay or avoid the fee; leave deposits
 // in or sweep them out) and keeps whichever pays most per hour.
+const WAIVER_UNKNOWN = new Set(['age', 'product', 'other']);
 function rankOffer(o){
   const S = rankSettings(), tax = config.taxRate || 0;
   // Minutes come from Settings unless this offer sets its own (o.time).
@@ -1168,7 +1169,10 @@ function rankOffer(o){
     const payOk = fee.expectAvoid !== true || !avoid.length;
     const avoidOk = fee.expectAvoid !== false || fee.monthly == null;
     if(fee.monthly != null && payOk) choices.push({how: `pay ${dollars(fee.monthly * feeMonths)} in fees`, cost: fee.monthly * feeMonths});
-    if(avoidOk) avoid.forEach(w => choices.push({how: 'avoid it: ' + avoidLabel(w), avoid: w, cost: 0}));
+    // Age, another product or anything else is a waiver the app can't tell
+    // you qualify for, so it only counts once you've said you'll meet it.
+    const reachable = w => fee.expectAvoid === true || !WAIVER_UNKNOWN.has(w.type);
+    if(avoidOk) avoid.filter(reachable).forEach(w => choices.push({how: 'avoid it: ' + avoidLabel(w), avoid: w, cost: 0}));
     if(!choices.length) choices.push({how: 'fee not on file', cost: 0, unknown: true});
   }
 

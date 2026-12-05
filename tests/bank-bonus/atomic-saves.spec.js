@@ -14,9 +14,9 @@ const strict = { strictContentsSha: true }
 const remote = (mock, p) => JSON.parse(mock.readFile(p))
 const promotedRemotely = (mock) => remote(mock, ACCOUNTS).filter((a) => a.offerId === OFFER_ID).length
 
-async function promote(page) {
+async function promote(page, opts) {
   await goTab(page, 'offers')
-  await approveOpen(page, offerCard(page, OFFER_NAME, 'Sam'), { close: false })
+  await approveOpen(page, offerCard(page, OFFER_NAME, 'Sam'), opts)
 }
 
 test('opening an offer writes the account and the offer in one commit', async ({ page }) => {
@@ -42,7 +42,7 @@ test('if the commit fails, neither file changes and the screen shows what is sav
     failed = true
     return route.fulfill({ status: 500, json: { message: 'Server Error' } })
   })
-  await promote(page)
+  await promote(page, { close: false })
   await expect(page.locator('.toast')).toContainText("Couldn't save")
   expect(mock.readFile(ACCOUNTS)).toBe(accountsBefore)
   expect(mock.readFile(OFFERS)).toBe(offersBefore)

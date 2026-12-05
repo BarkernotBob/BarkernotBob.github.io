@@ -8,8 +8,8 @@ const { bootApp, goTab, offerCard, fixture } = require('./support/boot')
 const store = (page, f) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) || 'null'), 'bb_local_db/' + f)
 const live = (page) => page.locator('.modal-ov:not([data-closing])')
 
-async function boot(page, seed) {
-  await page.clock.setFixedTime(new Date('2026-11-26T17:00:00Z'))
+async function boot(page, seed, now = '2026-11-26T17:00:00Z') {
+  await page.clock.setFixedTime(new Date(now))
   return bootApp(page, seed ? { seed } : {})
 }
 
@@ -37,13 +37,14 @@ test('an application from 3 days ago: Approved opens it and walks the checklist'
   const base = accounts.find((x) => x.status === 'planned')
   accounts.push({ ...base, ddMethod: undefined, id: 'a_applied', institution: 'Applied Bank', person: 'Me', directDepositTotal: 1000, minBalance: 0,
     additionalRequirements: '', ddPlan: [], reminders: [],
-    dates: { plannedOpen: '2026-11-26', applied: '2026-11-23', opened: null, firstDD: null, bonusPaidOut: null, closed: null, reopenAfter: null } })
-  const { errors } = await boot(page, { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
+    dates: { plannedOpen: '2026-12-12', applied: '2026-12-09', opened: null, firstDD: null, bonusPaidOut: null, closed: null, reopenAfter: null } })
+  // Today lists steps from Dec 4, 2026 on (STEPS_FROM), so this runs after that.
+  const { errors } = await boot(page, { 'bb_local_db/accounts.json': JSON.stringify(accounts) }, '2026-12-12T17:00:00Z')
   const row = page.locator('#section-today .applied-item', { hasText: 'Applied Bank' })
-  await expect(row).toContainText('Applied 11/23/26. Did they approve you?')
+  await expect(row).toContainText('Applied 12/09/26. Did they approve you?')
   await row.getByRole('button', { name: 'Approved' }).click()
   const dlg = live(page)
-  await expect(dlg.locator('#oc_opened')).toHaveValue('2026-11-26')
+  await expect(dlg.locator('#oc_opened')).toHaveValue('2026-12-12')
   await expect(dlg.locator('.oc-item')).toHaveText(['Turn on e-statements', 'Turn on alerts for deposits, transfers and sign-ins',
     'Set up direct deposit with payroll', 'Enter all notes and terms', 'Set the reminders you need', 'Link your main bank account for transfers'])
   // Save is orange while any opening step is open.
@@ -65,8 +66,8 @@ test('an application from 3 days ago: Approved opens it and walks the checklist'
   await expect(page.locator('.toast').last()).toContainText('Reminders set for Applied Bank')
   const a = (await store(page, 'accounts.json')).find((x) => x.id === 'a_applied')
   expect(a.status).toBe('open')
-  expect(a.dates.opened).toBe('2026-11-26')
-  expect(a.stepsDone).toEqual({ estatements: '2026-11-26' })
+  expect(a.dates.opened).toBe('2026-12-12')
+  expect(a.stepsDone).toEqual({ estatements: '2026-12-12' })
   // The open steps wait on Today.
   await expect(page.locator('#section-today')).toContainText('Link your main bank account for transfers')
   expect(errors).toEqual([])
@@ -130,13 +131,13 @@ test('Later on a Today step brings it back on the day picked', async ({ page }) 
   const base = accounts.find((x) => x.status === 'open')
   accounts.push({ ...base, id: 'a_snooze', institution: 'Snooze Bank', person: 'Me', status: 'open', directDepositTotal: 0, minBalance: 0,
     additionalRequirements: '', ddPlan: [], reminders: [], tasks: {}, stepsDone: {},
-    dates: { plannedOpen: null, opened: '2026-11-20', firstDD: null, bonusPaidOut: null, closed: null, reopenAfter: null } })
-  const { errors } = await boot(page, { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
+    dates: { plannedOpen: null, opened: '2026-12-06', firstDD: null, bonusPaidOut: null, closed: null, reopenAfter: null } })
+  const { errors } = await boot(page, { 'bb_local_db/accounts.json': JSON.stringify(accounts) }, '2026-12-12T17:00:00Z')
   const card = page.locator('#section-today .card').filter({ has: page.locator('.card-header', { hasText: /^Steps$/ }) })
   const row = card.locator('.list-item:not(.step-soon)', { hasText: 'Turn on e-statements' }).filter({ hasText: 'Snooze Bank' })
   await row.getByRole('button', { name: 'Later' }).click()
   await live(page).getByRole('button', { name: 'Next week' }).click()
-  await expect.poll(async () => (await store(page, 'accounts.json')).find((x) => x.id === 'a_snooze').snoozed).toEqual({ estatements: '2026-12-03' })
+  await expect.poll(async () => (await store(page, 'accounts.json')).find((x) => x.id === 'a_snooze').snoozed).toEqual({ estatements: '2026-12-19' })
   await expect(row).toHaveCount(0)
   expect(errors).toEqual([])
 })

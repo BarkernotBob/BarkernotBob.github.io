@@ -3,7 +3,7 @@ import { esc } from '/static/shared/text.js';
 import { accounts, offers } from './store.js';
 import { $, fmtDate, modal, money, toast, todayISO, uid } from './ui.js';
 import { saveAccounts, show } from './load.js';
-import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, ignoreOffer, isBusinessOffer, planTotalsHTML, planWindow, rankSettings, reopenRule, timeOverrides } from './rules.js';
+import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, ignoreOffer, isBusinessOffer, planSpan, planTotalsHTML, planWindow, rankSettings, reopenRule, timeOverrides } from './rules.js';
 import { render_today } from './today.js';
 import { addAccount, render_planned } from './accounts.js';
 import { fmtMinutes, render_offers } from './offers.js';
@@ -54,7 +54,7 @@ export function planItemHTML(x){
     ${x.movedUp ? `<div class="plan-sub rank-ends">Moved up because it ends ${esc(fmtDate(x.offer.expires))}</div>` : ''}
     ${x.early ? `<div class="plan-sub rank-ends">${esc(earlyWhy(x))}</div>` : ''}
     ${x.cycle > 1 ? `<div class="plan-sub">Reopen ${x.cycle - 1}: ${esc(reopenWhy(x.offer))}</div>` : ''}
-    ${x.comesBack ? `<div class="plan-sub rank-ends">Counts on ${esc(x.offer.institution)} bringing this offer back after ${esc(fmtDate(x.offer.expires))}</div>` : ''}
+    ${x.comesBack ? `<div class="plan-sub rank-ends">Counts on ${esc(x.offer.institution)} bringing this offer back${x.offer.expires ? ` after ${esc(fmtDate(x.offer.expires))}` : ''}</div>` : ''}
     ${x.cycle === 1 && !reopenRule(x.offer) && x.firm !== undefined ? `<div class="plan-sub">No reopen rule on file, so it counts once</div>` : ''}
     ${x.firm === false ? `<div class="plan-sub">Pencilled in: worked out again as the date gets closer</div>`
       : `<div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="ignore:${esc(x.key)}">Ignore</button></div>`}
@@ -88,8 +88,8 @@ export async function openPlan(){
       ${sec('Opened', W.opened.map(o => planAcctHTML(o, paidLabel)).join(''))}
       ${sec('Planned', W.planned.map(o => planAcctHTML(o)).join(''))}
       ${P ? `<div class="plan-sec">Suggested</div>
-      <p class="plan-text">${P.long ? `The order that makes the most over 36 months, reopens included, on dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds one in the next 3 months to Planned with its deposits.`
-        : `Earliest dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds it to Planned with its deposits.`}</p>
+      <p class="plan-text">${P.long ? `The order that makes the most over ${planSpan(P)}, reopens included, on dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds one in the next 3 months to Planned with its deposits.`
+        : `Best $/hr first, reopens included, on the earliest dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds it to Planned with its deposits.`}</p>
       ${P.long && P.noRule.length ? `<p class="plan-text">No reopen rule on file, counted once: ${esc(P.noRule.map(c => c.offer.institution + ' (' + c.person + ')').join(', '))}.</p>` : ''}
       ${W.suggested.map(o => planItemHTML(o.x)).join('') || '<p class="plan-text">Nothing new fits in these dates.</p>'}` : ''}
       ${more.length ? `<p class="plan-text">${esc(more.join(' '))}</p>` : ''}

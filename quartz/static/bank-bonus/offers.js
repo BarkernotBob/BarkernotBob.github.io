@@ -420,6 +420,7 @@ export async function editOffer(offerId, focus){
       <div class="row">${mon('eo_minbal', 'minBalance', 'Minimum balance', o.minBalance)}${num('eo_minbaldays', 'minBalDays', 'Days to hold the balance', o.minBalDays, 'days')}</div>
       <div class="row">${num('eo_keepopen', 'keepOpenDays', 'Days to keep the account open', o.keepOpenDays, 'days')}</div>
       <label class="ended-row"><input type="checkbox" id="eo_ended"${o.ended === true ? ' checked' : ''}> The offer has ended (gone from the bank's page)</label>
+      <label class="ended-row"><input type="checkbox" id="eo_noreturn"${o.noReturn === true ? ' checked' : ''}> Won't come back after it ends (the plan won't count on it)</label>
       <div class="row">${field('expires', 'Offer ends', `<input type="date" id="eo_expires" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(o.expires || '') ? o.expires : '')}" style="width:100%">`)}
       ${field('states', 'Open in states', `<input type="text" id="eo_states" value="${esc((o.states || []).join(', '))}" placeholder="e.g. IN, OH (blank = anywhere)" autocapitalize="characters" style="width:100%">`)}</div>
       <div class="label">Other requirements${quoteBtn(o, 'additionalRequirements')}</div>
@@ -522,6 +523,8 @@ export async function editOffer(offerId, focus){
   if(/^\d{4}-\d{2}-\d{2}$/.test(ends)) cur.expires = ends; else if(!ends) delete cur.expires;
   const endedBox = $('#eo_ended');
   if(endedBox){ if(endedBox.checked) cur.ended = true; else delete cur.ended; }
+  const noBack = $('#eo_noreturn');
+  if(noBack){ if(noBack.checked) cur.noReturn = true; else delete cur.noReturn; }
   const bank = gs('eo_bank');
   if(bank && !/^https:\/\/[^\s"'<>]+$/.test(bank)){ toast('The bank page must start with https://'); }
   else if(bank !== bankPage(cur)){

@@ -492,11 +492,14 @@ export async function editOffer(offerId, focus){
     minBalDays: int('eo_minbaldays'),
     keepOpenDays: int('eo_keepopen'),
     ...(() => {
+      // Only a changed answer is saved, so an untouched card leaves the terms
+      // (and the fields you typed) as they were.
       const rule = $('#eo_rrule').value;
-      const months = rule === 'wait' ? int('eo_reopen') : null;
-      const from = $('#eo_rfrom').value;
-      return {reopenRule: rule || undefined, monthsTillReopen: months, churnable: rule === 'wait',
-        reopenFrom: rule === 'wait' && from !== 'paid' ? from : undefined};
+      const out = {monthsTillReopen: rule === 'wait' ? int('eo_reopen') : null};
+      if(rule !== (reopenRule(cur) || '')){ out.reopenRule = rule || undefined; out.churnable = rule === 'wait'; }
+      const from = rule === 'wait' && $('#eo_rfrom').value !== 'paid' ? $('#eo_rfrom').value : undefined;
+      if(from !== (cur.reopenFrom || undefined)) out.reopenFrom = from;
+      return out;
     })(),
     additionalRequirements: gs('eo_req'),
     avoidFees: gs('eo_feenotes'),

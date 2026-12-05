@@ -265,6 +265,7 @@ export function render_settings(){
       ${rnum('rk_post', 'Days for a bonus to post', RS.bonusPostDays)}
     </div>
     <div class="row">${rnum('rk_tax', 'Tax rate on bonuses (%)', +((config.taxRate || 0) * 100).toFixed(2), '0.01')}</div>
+    <label class="row-item check-row" style="display:flex;gap:10px;align-items:flex-start;margin:4px 0 14px"><input type="checkbox" id="rk_early"${RS.moveOutEarly ? ' checked' : ''} style="width:auto;margin-top:3px"><span><span class="label" style="margin:0">Move money out early</span><span style="display:block;color:var(--muted);font-size:13px">Move deposits and balances back to your main bank as soon as no term needs them, keeping only what skips a monthly fee. Parks less cash, so more accounts fit, but takes more transfers.</span></span></label>
     <div class="label">Opening plan</div>
     <div class="row"><div class="row-item"><div class="label">Plan for</div><select id="pl_opt">
       <option value="now"${planSettings().optimize === 'long' ? '' : ' selected'}>Most cash now</option>
@@ -381,6 +382,7 @@ export async function saveRankingSettings(){
     floatLimit: float == null || float < 0 ? D.floatLimit : float,
     savingsRate: n('rk_rate', D.savingsRate * 100) / 100,
     bonusPostDays: n('rk_post', D.bonusPostDays),
+    moveOutEarly: !!($('#rk_early') || {}).checked,
   };
   const tax = n('rk_tax', (config.taxRate || 0) * 100);
   config.taxRate = Math.min(tax, 100) / 100;

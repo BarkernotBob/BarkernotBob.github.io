@@ -532,7 +532,7 @@ export function planHorizon(today = todayISO()){
 // stops the plan, except on an offer marked as not coming back; an opening after
 // it counts on the bank bringing the offer back, and the plan says so.
 export function hardEnd(o){ return planSettings().assumeReturn && !o.noReturn ? null : (o.expires || null); }
-export function comesBack(o, open){ return !!((o.expires && open > o.expires) || o.ended === true); }
+export function comesBack(o, open){ return !!(o.expires && open > o.expires); }
 export const isoDiff = (a, b) => dayNum(b) - dayNum(a);
 export const isBusinessOffer = o => !!(o && o.person && /business/i.test(o.person));
 export function inPlanByHand(o){ return !!o && (config.planInclude || []).includes(o.id); }
@@ -775,7 +775,7 @@ export function planCandidates(today){
   const cands = [];
   offers.filter(o => o.status === 'backlog').forEach(o => {
     const r = rankOffer(o);
-    if(r.missingTerms || r.perHour <= 0 || outOfState(o) || (offerEnded(o, today) && !(planSettings().assumeReturn && !o.noReturn))) return;
+    if(r.missingTerms || r.perHour <= 0 || outOfState(o) || offerEnded(o)) return;   // already over today (the real today, not the window start): out of the plan (his ask, Dec 5); only future end dates are assumed to roll on
     const biz = isBusinessOffer(o);
     if(biz && !inPlanByHand(o)) return;
     (o.person ? [o.person] : people).forEach(p => {

@@ -118,20 +118,18 @@ test('a hostile person name renders as text and never executes', async ({ page }
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('a hostile person name is inert in the "who is opening this?" chooser', async ({ page }) => {
-  // The chooser is built by promoteOffer() and only exists while that modal is
-  // open, so walking the tabs never reaches it. It rendered names into both a
-  // data-mval attribute and the button label with no escaping — found by review
-  // after the handler rewrite, since taking values out of executable positions
-  // does nothing about values injected as markup.
+test('a hostile person name is inert on offer cards and when opening for them', async ({ page }) => {
+  // Each person has an offer card (Dec 5), so a name lands in the card, its
+  // buttons' data attributes and the account made by Open.
   const { errors } = await bootApp(page, {
     seed: { 'bb_local_db/config.json': configWith(HOSTILE) },
   })
   const baselineScripts = await page.evaluate(() => document.querySelectorAll('script').length)
 
   await goTab(page, 'offers')
-  await page.getByRole('button', { name: 'Move to Planned' }).first().click()
-  await expect(page.locator('.modal-ov')).toBeVisible()
+  const hostileCard = page.locator('#section-offers .offer-card').filter({ has: page.locator('.person-chip', { hasText: 'img' }) }).first()
+  await hostileCard.getByRole('button', { name: 'Open', exact: true }).click()
+  await expect(page.locator('.toast').last()).toContainText('opened for')
 
   expect(await page.evaluate(() => window.__pwned), 'payload executed').toBeFalsy()
   expect(await page.locator('img[src="x"]').count(), 'payload became a real element').toBe(0)
@@ -311,10 +309,15 @@ test("a scraped offer links its bank page, but only a plain https address", asyn
   const { errors } = await bootApp(page, { seed: { 'bb_local_db/offers.json': JSON.stringify(offers) } })
   await goTab(page, 'offers')
 
-  const links = page.locator('#section-offers a', { hasText: "Bank's offer page" })
-  await expect(links).toHaveCount(1)
-  await expect(links.first()).toHaveAttribute('href', 'https://bank.example/offer?a=1')
-  await expect(links.first()).toHaveAttribute('rel', 'noopener noreferrer')
+  // Each person's card for the first offer gets a Terms link; the bad addresses get none.
+  const links = page.locator('#section-offers a.btn', { hasText: 'Terms' })
+  await expect(links.first()).toBeVisible()
+  const hrefs = await links.evaluateAll((as) => as.map((a) => [a.getAttribute('href'), a.getAttribute('rel')]))
+  expect(hrefs.length).toBeGreaterThan(0)
+  for (const [href, rel] of hrefs) {
+    expect(href).toBe('https://bank.example/offer?a=1')
+    expect(rel).toBe('noopener noreferrer')
+  }
   expect(await page.locator('a[href^="javascript:"]').count()).toBe(0)
   expect(await page.locator('img[src="x"]').count()).toBe(0)
   expect(await page.evaluate(() => window.__pwned)).toBeFalsy()

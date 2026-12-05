@@ -111,18 +111,18 @@ test("an account made from the plan keeps the offer's bank page", async ({ page 
 
 // His ask (Dec 4): track when each offer's terms were last checked, so the
 // weekly run can recheck the top offers not checked in two months.
-test('offers show when their terms were checked, and Mark checked records it', async ({ page }) => {
+test('offers show when their terms were checked, and Confirm in Edit records it', async ({ page }) => {
   const offers = JSON.parse(fixture('offers.json'))
   offers[0].checked = '2026-11-01'
   delete offers[1].checked
   const { errors } = await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  const fresh = page.locator('#section-offers .card', { hasText: offers[0].institution }).first()
+  const fresh = page.locator('#section-offers .offer-card', { hasText: offers[0].institution }).first()
   await expect(fresh.locator('.rank-checked')).toHaveText('Terms checked 11/01/26')
-  await expect(fresh.getByRole('button', { name: 'Mark checked' })).toHaveCount(0)
-  const stale = page.locator('#section-offers .card', { hasText: offers[1].institution }).first()
+  const stale = page.locator('#section-offers .offer-card', { hasText: offers[1].institution }).first()
   await expect(stale.locator('.rank-checked')).toHaveText('Terms not checked yet · due for a recheck')
-  await stale.getByRole('button', { name: 'Mark checked' }).click()
+  await stale.locator('.card-title').click()
+  await page.locator('.modal-ov').getByRole('button', { name: 'Confirm' }).click()
   await expect(stale.locator('.rank-checked')).toHaveText('Terms checked 12/12/26')
   await expect.poll(async () => (await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/offers.json'))))[1].checked).toBe('2026-12-12')
   expect(errors, errors.join('\n')).toEqual([])

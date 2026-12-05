@@ -18,7 +18,7 @@ async function boot(page, seed) {
   return bootApp(page, seed ? { seed } : {})
 }
 
-test('the plan suggests dated openings; accept adds a planned account, skip hides one', async ({ page }) => {
+test('the plan suggests dated openings; accept adds a planned account, ignore hides one', async ({ page }) => {
   const { errors } = await boot(page)
   await goTab(page, 'offers')
   const card = page.locator('#section-offers .plan-card')
@@ -45,12 +45,19 @@ test('the plan suggests dated openings; accept adds a planned account, skip hide
   ])
   // The dialog comes back without the accepted one.
   await expect(items).toHaveCount(3)
-  await items.nth(0).getByRole('button', { name: 'Skip' }).click()
+  await items.nth(0).getByRole('button', { name: 'Ignore' }).click()
   await expect(items).toHaveCount(2)
-  const plan = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')).plan)
-  expect(plan.skipped).toEqual(['seed_test_02|Sam'])
-  await dlg.getByRole('button', { name: 'Bring back 1 skipped' }).click()
-  await expect(items).toHaveCount(3)
+  const cfg = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')))
+  expect(Object.keys(cfg.ignored)).toEqual(['seed_test_02|Sam'])
+  await dlg.getByRole('button', { name: 'Close', exact: true }).click()
+  // It waits in Ignored on the Offers tab until brought back.
+  const ignored = page.locator('#section-offers .offer-ignored')
+  await expect(ignored).toHaveCount(1)
+  await expect(ignored).toContainText('Testbank & Trust')
+  await ignored.getByRole('button', { name: 'Bring back' }).click()
+  await expect(ignored).toHaveCount(0)
+  await page.locator('#section-offers .plan-card').getByRole('button', { name: 'See the plan' }).click()
+  await expect(page.locator('.modal-ov:not([data-closing]) .plan-item')).toHaveCount(3)
   expect(errors).toEqual([])
 })
 

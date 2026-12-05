@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test')
 const fs = require('fs')
 const path = require('path')
-const { bootApp, goTab } = require('./support/boot')
+const { bootApp, goTab, offerCard } = require('./support/boot')
 
 // Issue #14: deadlines worked out from each account's terms, a reopen date set
 // when an account is closed, and per-person eligibility on Offers.
@@ -140,7 +140,7 @@ test('a reopen date typed in by hand is kept', async ({ page }) => {
   expect((await accountsInStore(page)).find((x) => x.id === 'a_paid_1').dates.reopenAfter).toBe('2027-01-15')
 })
 
-test('Offers show who is eligible, and the promote dialog says so', async ({ page }, testInfo) => {
+test('each person gets a card that says whether they can open it', async ({ page }, testInfo) => {
   const offers = load('offers.json')
   const base = offers[0]
   offers.push(
@@ -157,23 +157,22 @@ test('Offers show who is eligible, and the promote dialog says so', async ({ pag
     'bb_local_db/accounts.json': JSON.stringify(accounts),
   })
   await goTab(page, 'offers')
-  const elig = (name) => page.locator('#section-offers .card', { hasText: name }).locator('.elig')
-  await expect(elig('Fixture Federal Credit Union')).toHaveText('✓ Me: eligible✓ Sam: eligible')
-  await expect(elig('Closed Cooperative')).toContainText('◷ Sam: from 11/01/26')
-  await expect(elig('Closed Cooperative')).toContainText('✓ Me: eligible')
-  await expect(elig('Paid Out Bank')).toContainText('• Me: has one open')
-  await expect(elig('Second Savings Bank')).toContainText('• Sam: has one open')
-  await expect(elig('Second Savings Bank')).toContainText('? Me: had one, check terms')
-  await page.locator('#section-offers .card', { hasText: 'Closed Cooperative' }).screenshot({
+  const elig = (name, who) => offerCard(page, name, who).locator('.elig')
+  await expect(elig('Fixture Federal Credit Union', 'Me')).toHaveText('✓ Me: eligible')
+  await expect(elig('Fixture Federal Credit Union', 'Sam')).toHaveText('✓ Sam: eligible')
+  await expect(elig('Closed Cooperative', 'Sam')).toContainText('◷ Sam: from 11/01/26')
+  await expect(elig('Closed Cooperative', 'Me')).toContainText('✓ Me: eligible')
+  await expect(elig('Paid Out Bank', 'Me')).toContainText('• Me: has one open')
+  await expect(elig('Second Savings Bank', 'Sam')).toContainText('• Sam: has one open')
+  await expect(elig('Second Savings Bank', 'Me')).toContainText('? Me: had one, check terms')
+  // Only someone who can open it now gets an Open button.
+  await expect(offerCard(page, 'Closed Cooperative', 'Me').getByRole('button', { name: 'Open', exact: true })).toBeVisible()
+  await expect(offerCard(page, 'Closed Cooperative', 'Sam').getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
+  await offerCard(page, 'Closed Cooperative', 'Sam').screenshot({
     path: path.join(__dirname, 'screenshots', 'offers-eligibility.png'),
   })
   await testInfo.attach('offers-eligibility', { path: path.join(__dirname, 'screenshots', 'offers-eligibility.png'), contentType: 'image/png' })
 
-  await page.locator('#section-offers .card', { hasText: 'Closed Cooperative' })
-    .getByRole('button', { name: 'Move to Planned' }).click()
-  const dialog = page.locator('.modal-ov')
-  await expect(dialog.getByRole('button', { name: /^Sam/ })).toContainText('(from 11/01/26)')
-  await expect(dialog.getByRole('button', { name: 'Me', exact: true })).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -182,7 +181,7 @@ test('after the reopen date, a past account makes the person eligible again', as
   offers.push({ ...offers[0], id: 'o_coop', institution: 'Closed Cooperative', notes: '' })
   await bootAt(page, '2026-11-25', { 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  await expect(page.locator('#section-offers .card', { hasText: 'Closed Cooperative' }).locator('.elig'))
+  await expect(offerCard(page, 'Closed Cooperative', 'Sam').locator('.elig'))
     .toContainText('✓ Sam: eligible again')
 })
 
@@ -198,7 +197,7 @@ test('a newer account with no reopen rule outweighs an older reopen date', async
     'bb_local_db/accounts.json': JSON.stringify(accounts),
   })
   await goTab(page, 'offers')
-  await expect(page.locator('#section-offers .card', { hasText: 'Closed Cooperative' }).locator('.elig'))
+  await expect(offerCard(page, 'Closed Cooperative', 'Sam').locator('.elig'))
     .toContainText('? Sam: had one, check terms')
 })
 
@@ -215,7 +214,7 @@ test('bank names match their short forms, but a bank and a credit union stay apa
     'bb_local_db/accounts.json': JSON.stringify(accounts),
   })
   await goTab(page, 'offers')
-  const elig = (name) => page.locator('#section-offers .card', { hasText: name }).locator('.elig')
+  const elig = (name) => offerCard(page, name, 'Me').locator('.elig')
   await expect(elig('Navy Federal Credit Union')).toContainText('• Me: has one open')
   await expect(elig('Alliant Credit Union')).toContainText('• Me: has one open')
   await expect(elig('Citizens FCU')).toContainText('✓ Me: eligible')

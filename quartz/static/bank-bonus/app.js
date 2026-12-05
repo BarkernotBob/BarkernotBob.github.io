@@ -820,7 +820,10 @@ function seedLocalIfNeeded(){
 //   2: fee waivers carry a kind ('total' for deposits, 'daily' for balances
 //      when none was set; a missing kind still reads as those everywhere);
 //      offers may set their own minutes (o.time) and fee.expectAvoid.
-const DATA_VERSION = 2;
+//   3: config.ignored holds per-person ignores ("<offer id>|<person>":
+//      {on, terms}); the plan's old skip list (config.plan.skipped) moves there.
+//      An offer may have status 'deleted' (kept so the deal scrape knows it).
+const DATA_VERSION = 3;
 function migrateData(){
   const from = (config && config.dataVersion) || 1;
   if(from >= DATA_VERSION) return false;
@@ -832,6 +835,18 @@ function migrateData(){
         if(w.type === 'balance') w.kind = 'daily';
       });
     });
+  }
+  if(from < 3){
+    const sk = (config.plan && config.plan.skipped) || [];
+    if(sk.length){
+      const ig = {...(config.ignored || {})};
+      sk.forEach(k => {
+        const o = (offers || []).find(x => x && x.id === String(k).split('|')[0]);
+        if(o && !ig[k]) ig[k] = {on: todayISO(), terms: termsKey(o)};
+      });
+      config.ignored = ig;
+    }
+    if(config.plan) delete config.plan.skipped;
   }
   config.dataVersion = DATA_VERSION;
   return true;
@@ -1077,8 +1092,8 @@ function deadlineLine(a){
 // Who an offer is for: a business offer only for its business, a personal offer
 // for everyone but a business (Isaiah, Dec 4).
 function offerPeople(o){ return o && o.person ? [o.person] : personalPeople(); }
-function eligibilityLine(offer){
-  const people = offerPeople(offer);
+function eligibilityLine(offer, only){
+  const people = only === undefined ? offerPeople(offer) : only == null ? [] : [only];
   if(!people.length) return '';
   const icon = {ok: '✓', has: '•', wait: '◷', check: '?'};
   return `<div class="elig">${people.map(p => {
@@ -1346,6 +1361,53 @@ function offerGroup(o, r){
   if(st.includes('wait')) return 2;
   return st.includes('has') ? 3 : 4;
 }
+// The same groups for one person's card (each offer has a card per person,
+// Isaiah, Dec 5).
+function personGroup(o, r, p){
+  if(offerEnded(o)) return 6;
+  if(outOfState(o)) return 5;
+  const st = p == null ? 'ok' : eligibility(o, p).state;
+  if(st === 'ok') return r.missingTerms ? 1 : 0;
+  return st === 'wait' ? 2 : st === 'has' ? 3 : 4;
+}
+
+// Ignore is per person (Isaiah, Dec 5): ignoring an offer for one person keeps
+// the other's card. It's kept in config.ignored with the terms as they were;
+// when the money or a requirement changes, the offer comes back with a note.
+function termsKey(o){
+  const f = (o && o.fee) || {};
+  const n = v => v == null || v === '' ? null : v;
+  return JSON.stringify([n(o.bonus), n(o.directDepositTotal), n(o.nbDeposits), n(o.minBalance), n(o.minBalDays),
+    n(o.daysToCompleteReq), n(o.keepOpenDays), o.additionalRequirements || '',
+    n(f.monthly), n(f.graceMonths), (f.avoid || []).map(w => JSON.stringify(Object.keys(w || {}).sort().map(k => [k, w[k]]))),
+    n(f.earlyCloseFee), n(f.earlyCloseDays)]);
+}
+function ignoreKey(o, p){ return o.id + '|' + (p == null ? '' : p); }
+// null, {active, on} while the terms are the same, or {changed, on} once they moved.
+function ignoreState(o, p){
+  const ig = (config.ignored || {})[ignoreKey(o, p)];
+  if(!ig) return null;
+  return ig.terms === termsKey(o) ? {active: true, on: ig.on} : {changed: true, on: ig.on};
+}
+const isIgnored = (o, p) => !!(ignoreState(o, p) || {}).active;
+async function ignoreOffer(offerId, person){
+  const o = offers.find(x => x.id === offerId);
+  if(!o) return;
+  config.ignored = {...(config.ignored || {}), [ignoreKey(o, person)]: {on: todayISO(), terms: termsKey(o)}};
+  await saveConfig('Ignore ' + o.institution + (person ? ' for ' + person : ''));
+  render_offers();
+  toast(o.institution + ' ignored' + (person ? ' for ' + person : ''));
+}
+async function unignoreOffer(offerId, person){
+  const o = offers.find(x => x.id === offerId);
+  if(!o) return;
+  const ig = {...(config.ignored || {})};
+  delete ig[ignoreKey(o, person)];
+  config.ignored = ig;
+  await saveConfig('Bring back ' + o.institution + (person ? ' for ' + person : ''));
+  render_offers();
+  toast(o.institution + ' is back in your offers');
+}
 
 // --------- Opening plan (the recommendation engine, agreed Nov 26) ---------
 // Goes down the ranked offers and gives each the earliest opening date, within
@@ -1353,7 +1415,7 @@ function offerGroup(o, r){
 // already take is set aside) and the cash parked across all accounts stays
 // under the float limit on every day. Business offers aren't planned: they
 // don't run on your paycheck.
-const PLAN_DEFAULTS = {horizonDays: 182, perPeriod: 3, skipped: []};
+const PLAN_DEFAULTS = {horizonDays: 182, perPeriod: 3};
 function planSettings(){ return {...PLAN_DEFAULTS, ...(config.plan || {})}; }
 const isoDiff = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000);
 function planPeople(){
@@ -1482,14 +1544,13 @@ function buildPlanNow(today, H){
   accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
   const ctx = {today, H, span, PS, S, F0: floatSchedule(today, span), alloc0,
     interval: (config.paycheck || {}).intervalDays || 14};
-  const skipped = new Set(PS.skipped || []);
   const people = planPeople();
   const cands = [];
   offers.filter(o => o.status === 'backlog').forEach(o => {
     const r = rankOffer(o);
     if(r.missingTerms || r.perHour <= 0 || outOfState(o) || offerEnded(o, today)) return;
     (o.person ? [o.person] : people).forEach(p => {
-      if(!people.includes(p) || skipped.has(planKey(o, p))) return;
+      if(!people.includes(p) || isIgnored(o, p)) return;
       cands.push({o, r, p});
     });
   });
@@ -1613,7 +1674,7 @@ function planItemHTML(x){
     <div class="plan-sub">${dollars(bonusBeforeTax(x.offer))} before tax${fee > 0.005 ? ` (after ${dollars(fee)} in fees)` : ''} · ${dollars(x.r.perHour)}/hr${x.offer.needsVerification ? ' · verify terms first' : ''}</div>
     <div class="plan-sub">Paycheck deposits: ${esc(deps)}</div>
     ${x.movedUp ? `<div class="plan-sub rank-ends">Moved up because it ends ${esc(fmtDate(x.offer.expires))}</div>` : ''}
-    <div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="skip:${esc(x.key)}">Skip</button></div>
+    <div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="ignore:${esc(x.key)}">Ignore</button></div>
   </div>`;
 }
 // Accounts already opened or planned in the dates, one line each.
@@ -1632,7 +1693,6 @@ function planRangeHTML(R){
 async function openPlan(){
   for(;;){
     const W = planWindow(), P = W.P;
-    const skippedN = (planSettings().skipped || []).length;
     const more = [];
     if(W.before) more.push(`${W.before} more open before ${fmtDate(W.R.from)}.`);
     if(P && P.notFit.length) more.push(`${P.notFit.length} more don't fit your paychecks or float in this time.`);
@@ -1649,7 +1709,6 @@ async function openPlan(){
       ${W.suggested.map(o => planItemHTML(o.x)).join('') || '<p class="plan-text">Nothing new fits in these dates.</p>'}` : ''}
       ${more.length ? `<p class="plan-text">${esc(more.join(' '))}</p>` : ''}
       <div class="row" style="justify-content:flex-end">
-        ${skippedN ? `<button class="sec" data-mval="unskip">Bring back ${skippedN} skipped</button>` : ''}
         <button class="sec" data-mcancel>Close</button>
       </div>`);
     if(!v) return;
@@ -1666,19 +1725,11 @@ async function openPlan(){
       if(pick){ localStorage.setItem(PLAN_RANGE_KEY, JSON.stringify(pick)); render_offers(); }
       continue;
     }
-    if(v === 'unskip'){ config.plan = {...planSettings(), skipped: []}; await saveConfig('Plan: bring back skipped offers'); render_offers(); continue; }
     const [act, ...rest] = v.split(':');
     const key = rest.join(':');
     const x = P && P.items.find(i => i.key === key);
     if(!x) continue;
-    if(act === 'skip'){
-      const ps = planSettings();
-      config.plan = {...ps, skipped: [...(ps.skipped || []), key]};
-      await saveConfig('Plan: skip ' + x.offer.institution);
-      render_offers();
-      toast(x.offer.institution + ' skipped in the plan');
-      continue;
-    }
+    if(act === 'ignore'){ await ignoreOffer(x.offer.id, x.person); continue; }
     if(act === 'accept'){ await acceptPlanItem(x); continue; }
   }
 }
@@ -1733,8 +1784,8 @@ function showHowItWorks(){
     ${item('Direct deposit (DD)', 'Part of your paycheck sent to the new account. Each paycheck can only be split so far, so the app keeps track of what every account takes from each payday.')}
     ${item('Float', "Cash sitting in bonus accounts instead of your savings. It's capped by the float you can park (Settings), and the interest it would have earned counts as a cost.")}
     ${item('$/hr', 'What an offer pays per hour of your time: the bonus after tax, minus fees and lost interest, divided by the minutes it takes to open, move money, keep it up and close.')}
-    ${item('Opening plan', "The best offers placed on the earliest dates that fit your paydays and keep float under your limit every day. Accept adds one to Planned; Skip hides it from the plan.")}
-    ${item('Fees', 'A monthly fee is either paid or avoided, whichever leaves more per hour. "Fee not on file" means the ranking assumes no fee; Edit the offer to add it.')}
+    ${item('Opening plan', "The best offers placed on the earliest dates that fit your paydays and keep float under your limit every day. Accept adds one to Planned; Ignore takes it out of the plan for that person.")}
+    ${item('Fees', 'A monthly fee is either paid or avoided, whichever leaves more per hour. "Fee not on file" means the ranking assumes no fee; tap the offer to add it.')}
     ${item('Reopen', 'Banks only pay a bonus again after some months. Offers you or everyone already had sit lower in the list until you can open them again.')}
     <div class="row" style="justify-content:flex-end"><button class="sec" data-mcancel>Close</button></div>`);
 }
@@ -2383,52 +2434,77 @@ function render_offers(){
   if(backlog.length === 0) {
     html += `<div class="empty">No offers in your backlog yet.
       <div class="empty-cta"><button data-action="addOffer">+ Add Offer</button></div></div>`;
-  } else {
-    const S = rankSettings();
-    const free = S.floatLimit - floatInUse();
-    const GROUP_LABEL = ['', 'Terms missing', 'Waiting to reopen', 'Already have one', 'Had one, no reopen date', 'Not in your state', 'Offer ended'];
-    const ranked = backlog.map(o => { const r = rankOffer(o); return {o, r, g: offerGroup(o, r)}; })
-      .sort((x, y) => x.g - y.g || y.r.perHour - x.r.perHour);
-    html += planSummaryHTML();
-    html += `<div class="rank-summary">Ranked by after-tax dollars per hour of your time. <button class="rank-how-btn" data-action="showFloat">Float in use: ${dollars(S.floatLimit - free)} of ${dollars(S.floatLimit)}</button>. <button class="rank-how-btn" data-action="showHowItWorks">How it works</button></div>`;
-    let n = 0;
-    ranked.forEach(({o, r, g}) => {
-      const fits = r.float <= free;
-      const rankTag = g === 0 ? `<span class="rank-no">#${++n}</span>` : `<span class="pill rank-group">${GROUP_LABEL[g]}</span>`;
-      const uses = [
-        `Paycheck ${r.paycheck ? dollars(r.paycheck) : 'none'}`,
-        `Float ${r.float ? dollars(r.float) + (r.lost >= 0.5 ? ` (${dollars(r.lost)} lost interest)` : '') : 'none'}`,
-        `${Math.round(r.minutes)} min`,
-      ].join(' · ');
-      const how = [r.feeHow, r.mode === 'sweep' ? 'sweep deposits out' : '', r.transferIn ? `move in ${dollars(r.transferIn)}` : ''].filter(Boolean).join(' · ');
-      const rankBlock = `<div class="rank-line">${rankTag} <span class="rank-rate">${r.missingTerms ? '—' : dollars(r.perHour) + '/hr'}</span></div>
-        <div class="rank-uses">${esc(uses)}</div>
-        <div class="rank-how">${esc(how)}</div>
-        ${endsLine(o)}
-        ${checkedLine(o)}
-        ${(o.states || []).length ? `<div class="rank-how">${esc(o.states.length > 6 ? o.states.length + ' states' : o.states.join(', ') + ' only')}</div>` : ''}
-        ${g === 0 && !fits ? `<div class="rank-warn">Float full: needs ${dollars(r.float)}, ${dollars(Math.max(0, free))} free</div>` : ''}`;
-      html += `<div class="card${g ? ' rank-dim' : ''}">
-        <div class="card-header"><span class="card-title">${bankPage(o) ? `<a href="${esc(bankPage(o))}" target="_blank" rel="noopener noreferrer">${esc(o.institution)}</a>` : esc(o.institution)}${o.person ? ' ' + personChip(o.person) : ''}</span>${o.needsVerification ? `<span class="pill pill-verify" data-verify-pill="${esc(o.id)}">Verify terms</span>` : ''}</div>
-        <div class="row">
-          <div class="row-item"><div class="label">Bonus</div><div class="value money">${money(o.bonus)}</div></div>
-          <div class="row-item"><div class="label">DD Required</div><div class="value money">${money(o.directDepositTotal)}</div></div>
-        </div>
-        ${rankBlock}
-        ${eligibilityLine(o)}
-        ${o.notes ? `<div class="offer-notes">${esc(o.notes)}</div>` : ''}
-        ${bankPage(o) ? `<div class="offer-notes"><a href="${esc(bankPage(o))}" target="_blank" rel="noopener noreferrer">Bank's offer page</a></div>` : ''}
-        <div class="action-bar">
-          ${o.needsVerification ? `<button class="sec" data-action="markOfferVerified" data-a1="${esc(o.id)}">Mark verified</button>` : recheckDue(o) ? `<button class="sec" data-action="markOfferVerified" data-a1="${esc(o.id)}">Mark checked</button>` : ''}
-          <button data-action="promoteOffer" data-a1="${esc(o.id)}" data-a2="planned">Move to Planned</button>
-          <button class="sec" data-action="promoteOffer" data-a1="${esc(o.id)}" data-a2="open">Open now</button>
-          <button class="sec" data-action="editOffer" data-a1="${esc(o.id)}">Edit</button>
-          <button class="danger" data-action="deleteOffer" data-a1="${esc(o.id)}">Delete</button>
+    section.innerHTML = html;
+    return;
+  }
+  const S = rankSettings();
+  const free = S.floatLimit - floatInUse();
+  const GROUP_LABEL = ['', 'Terms missing', 'Waiting to reopen', 'Already have one', 'Had one, no reopen date', 'Not in your state', 'Offer ended'];
+  // One card for each person who could open it (Isaiah, Dec 5): Centra shows
+  // twice for Me and Grace, and each can be opened or ignored on its own.
+  const rows = [], ignored = [];
+  backlog.forEach(o => {
+    const r = rankOffer(o);
+    const people = offerPeople(o);
+    (people.length ? people : [null]).forEach(p => {
+      const ig = ignoreState(o, p);
+      if(ig && ig.active) ignored.push({o, p, ig});
+      else rows.push({o, r, p, ig, g: personGroup(o, r, p)});
+    });
+  });
+  rows.sort((x, y) => x.g - y.g || y.r.perHour - x.r.perHour);
+  html += planSummaryHTML();
+  html += `<div class="rank-summary">Ranked by after-tax dollars per hour of your time. <button class="rank-how-btn" data-action="showFloat">Float in use: ${dollars(S.floatLimit - free)} of ${dollars(S.floatLimit)}</button>. <button class="rank-how-btn" data-action="showHowItWorks">How it works</button></div>`;
+  let n = 0;
+  rows.forEach(({o, r, p, ig, g}) => {
+    const fits = r.float <= free;
+    const rankTag = g === 0 ? `<span class="rank-no">#${++n}</span>` : `<span class="pill rank-group">${GROUP_LABEL[g]}</span>`;
+    const uses = [
+      `Paycheck ${r.paycheck ? dollars(r.paycheck) : 'none'}`,
+      `Float ${r.float ? dollars(r.float) + (r.lost >= 0.5 ? ` (${dollars(r.lost)} lost interest)` : '') : 'none'}`,
+      `${Math.round(r.minutes)} min`,
+    ].join(' · ');
+    const how = [r.feeHow, r.mode === 'sweep' ? 'sweep deposits out' : '', r.transferIn ? `move in ${dollars(r.transferIn)}` : ''].filter(Boolean).join(' · ');
+    const canOpen = g === 0 || g === 1;
+    const page = bankPage(o);
+    html += `<div class="card clickable offer-card${g ? ' rank-dim' : ''}" data-action="editOffer" data-a1="${esc(o.id)}" data-person="${esc(p || '')}">
+      <div class="card-header"><span class="card-title">${esc(o.institution)}${p ? ' ' + personChip(p) : ''}</span>${o.needsVerification ? `<span class="pill pill-verify" data-verify-pill="${esc(o.id)}">Verify terms</span>` : ''}</div>
+      <div class="row">
+        <div class="row-item"><div class="label">Bonus</div><div class="value money">${money(o.bonus)}</div></div>
+        <div class="row-item"><div class="label">DD required</div><div class="value money">${money(o.directDepositTotal)}</div></div>
+      </div>
+      <div class="rank-line">${rankTag} <span class="rank-rate">${r.missingTerms ? '—' : dollars(r.perHour) + '/hr'}</span></div>
+      <div class="rank-uses">${esc(uses)}</div>
+      <div class="rank-how">${esc(how)}</div>
+      ${endsLine(o)}
+      ${checkedLine(o)}
+      ${(o.states || []).length ? `<div class="rank-how">${esc(o.states.length > 6 ? o.states.length + ' states' : o.states.join(', ') + ' only')}</div>` : ''}
+      ${g === 0 && !fits ? `<div class="rank-warn">Float full: needs ${dollars(r.float)}, ${dollars(Math.max(0, free))} free</div>` : ''}
+      ${ig && ig.changed ? `<div class="rank-warn">Back from Ignored: the terms changed since ${esc(fmtDate(ig.on))}</div>` : ''}
+      ${page ? '' : `<div class="offer-nolink">No link to the bank's terms yet</div>`}
+      ${eligibilityLine(o, p)}
+      ${o.notes ? `<div class="offer-notes">${esc(o.notes)}</div>` : ''}
+      <div class="action-bar offer-actions">
+        ${canOpen ? `<button data-stop="1" data-action="openOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Open</button>` : ''}
+        <button class="sec" data-stop="1" data-action="ignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Ignore</button>
+        ${page ? `<a class="btn sec" data-stop="1" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Terms</a>`
+          : `<button class="sec" data-stop="1" data-action="addOfferLink" data-a1="${esc(o.id)}">Terms</button>`}
+      </div>
+    </div>`;
+  });
+  if(ignored.length){
+    ignored.sort((x, y) => (x.o.institution || '').localeCompare(y.o.institution || ''));
+    html += `<div class="offers-sec">Ignored</div>`;
+    ignored.forEach(({o, p, ig}) => {
+      html += `<div class="card offer-ignored">
+        <div class="card-header"><span class="card-title">${esc(o.institution)}${p ? ' ' + personChip(p) : ''}</span><span class="rank-how">${money(o.bonus)}</span></div>
+        <div class="rank-how">Ignored ${esc(fmtDate(ig.on))}. It comes back here if its terms change.</div>
+        <div class="action-bar offer-actions">
+          <button class="sec" data-action="unignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Bring back</button>
         </div>
       </div>`;
     });
   }
-
   section.innerHTML = html;
 }
 
@@ -2480,7 +2556,7 @@ async function addOffer(){
   }
 }
 
-async function promoteOffer(offerId, toStatus){
+async function promoteOffer(offerId, toStatus, who){
   const offer = offers.find(o => o.id === offerId);
   if(!offer) return;
 
@@ -2492,7 +2568,7 @@ async function promoteOffer(offerId, toStatus){
     .map(p => { const e = eligibility(offer, p);
       return `<button ${e.state === 'ok' ? '' : 'class="sec" '}data-mval="${esc(p)}">${esc(p)}${e.state === 'ok' ? '' : ` <span style="font-size:11px">(${esc(e.label)})</span>`}</button>`; })
     .join('');
-  const result = await modal(`
+  const result = who || await modal(`
     <p><strong>Who is opening ${esc(offer.institution)}?</strong></p>
     ${offer.needsVerification ? '<p class="offer-notes">These terms haven\'t been verified. Check the bank\'s current offer first.</p>' : ''}
     <div class="row">${personList}</div>
@@ -2545,14 +2621,17 @@ async function promoteOffer(offerId, toStatus){
   };
 
   accounts.push(acc);
-  offer.status = 'archived';
+  // The offer stays for anyone else who could still open it (Isaiah, Dec 5:
+  // one person's deal doesn't take the offer from the other).
+  const others = offerPeople(offer).filter(q => q !== person);
+  if(others.every(q => eligibility(offer, q).state === 'has')) offer.status = 'archived';
 
   await saveBatch(['db/accounts.json', 'db/offers.json'], 'Promote offer: ' + offer.institution);
   afterAccountsSaved();
   render_offers();
   render_planned();
   render_today();
-  toast(offer.institution + ' promoted to ' + toStatus);
+  toast(toStatus === 'open' ? `${offer.institution} opened for ${person}` : `${offer.institution} added to Planned for ${person}`);
 }
 
 // The bank's offer page that a scraped offer's terms came from (deal scraping,
@@ -2563,30 +2642,16 @@ function bankPage(o){
 }
 
 // Offers brought over from the old spreadsheet, and offers the deal-scraping
-// run couldn't settle, carry needsVerification until Isaiah has rechecked the
-// bank's current terms.
-// Updates the card in place rather than re-rendering, so nothing below it moves.
-async function markOfferVerified(el, offerId){
-  const offer = offers.find(o => o.id === offerId);
-  if(!offer) return;
-  const was = !!offer.needsVerification;
-  delete offer.needsVerification;
-  offer.checked = todayISO();
-  await saveOffers('Verify offer: ' + offer.institution);
-  const pill = document.querySelector(`[data-verify-pill="${CSS.escape(offerId)}"]`);
-  if(pill) pill.style.visibility = 'hidden';
-  if(el){ el.disabled = true; el.textContent = was ? 'Verified' : 'Checked'; }
-  const line = el && el.closest('.card') && el.closest('.card').querySelector('.rank-checked');
-  if(line){ line.textContent = 'Terms checked ' + fmtDate(offer.checked); line.classList.remove('rank-ends-soon'); }
-  toast(offer.institution + (was ? ' marked verified' : ' marked checked'));
-}
+// run couldn't settle, carry needsVerification until the terms are confirmed
+// in Edit or the weekly review checks them on the bank's page.
 
 // Edit an offer's terms and its structured fee (the fields the ranking reads).
 // A blank fee means "not on file"; 0 means no monthly fee. Each way to avoid
 // the fee is one row: leave it blank if that way doesn't apply.
-async function editOffer(offerId){
+async function editOffer(offerId, focus){
   const o = offers.find(x => x.id === offerId);
   if(!o) return;
+  const askLink = focus === 'link' && !bankPage(o);
   const fee = o.fee || {};
   // The form shows the first way of each type; anything else is kept as it is.
   const way = t => (fee.avoid || []).find(w => w && w.type === t) || {};
@@ -2596,6 +2661,7 @@ async function editOffer(offerId){
   const num = (id, label, val) => `<div class="row-item"><div class="label">${label}</div><input type="number" inputmode="numeric" min="0" id="${id}" value="${v(val)}"></div>`;
   const result = await modal(`
     <p><strong>Edit ${esc(o.institution)}</strong></p>
+    ${askLink ? `<p class="edit-banner">There's no link to this bank's terms yet. Add the bank's offer page below, or type the terms in yourself.</p>` : ''}
     <div class="label">Institution</div>
     <input type="text" id="eo_inst" value="${esc(o.institution || '')}">
     <div class="row">${mon('eo_bonus', 'Bonus', o.bonus)}${mon('eo_dd', 'DD required', o.directDepositTotal)}</div>
@@ -2605,7 +2671,7 @@ async function editOffer(offerId){
     <div class="label">Offer ends</div>
     <input type="date" id="eo_expires" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(o.expires || '') ? o.expires : '')}" style="width:100%;margin-bottom:12px">
     <div class="label">Bank's offer page</div>
-    <input type="url" id="eo_bank" value="${esc(bankPage(o))}" placeholder="https://" style="width:100%;margin-bottom:12px">
+    <input type="url" id="eo_bank" value="${esc(bankPage(o))}" placeholder="https://" style="width:100%;margin-bottom:12px"${askLink ? ' autofocus' : ''}>
     <div class="label">Open in states</div>
     <input type="text" id="eo_states" value="${esc((o.states || []).join(', '))}" placeholder="e.g. IN, OH (blank = anywhere)" autocapitalize="characters" style="width:100%;margin-bottom:12px">
     <div class="label">Other requirements</div>
@@ -2627,11 +2693,14 @@ async function editOffer(offerId){
     <input type="text" id="eo_feenotes" value="${esc(o.avoidFees || '')}">
     <div class="label">Notes</div>
     <textarea id="eo_notes" rows="2" style="width:100%;margin-bottom:12px">${esc(o.notes || '')}</textarea>
-    <div class="row" style="justify-content:flex-end">
+    <div class="row edit-btns">
+      <button class="danger" data-mval="delete">Delete</button>
+      <span class="edit-gap"></span>
       <button class="sec" data-mcancel>Cancel</button>
-      <button data-mval="save">Save</button>
+      <button data-mval="save">Confirm</button>
     </div>
   `);
+  if(result === 'delete'){ await deleteOffer(offerId); return; }
   if(result !== 'save') return;
   const gs = id => ($('#' + id).value || '').trim();
   const gn = id => { const n = parseMoney($('#' + id).value); return n == null ? null : Math.max(0, n); };
@@ -2668,6 +2737,10 @@ async function editOffer(offerId){
       earlyCloseFee: gn('eo_ecfee'), earlyCloseDays: int('eo_ecdays'), minutes: gn('eo_feemin')},
   });
   cur.requiresMultipleDeposits = (cur.nbDeposits || 0) > 1;
+  // Confirm is a review of the terms (Isaiah, Dec 5): it replaces Mark verified.
+  const wasFlagged = !!cur.needsVerification;
+  delete cur.needsVerification;
+  cur.checked = todayISO();
   const ends = gs('eo_expires');
   if(/^\d{4}-\d{2}-\d{2}$/.test(ends)) cur.expires = ends; else if(!ends) delete cur.expires;
   const bank = gs('eo_bank');
@@ -2682,14 +2755,18 @@ async function editOffer(offerId){
   // Its rank may have changed: bring the edited card back into view.
   const btn = document.querySelector(`#section-offers [data-action="editOffer"][data-a1="${CSS.escape(offerId)}"]`);
   if(btn) btn.closest('.card').scrollIntoView({block: 'nearest'});
-  toast(inst + ' saved');
+  toast(inst + (wasFlagged ? ' marked verified' : ' saved'));
 }
 
 async function deleteOffer(offerId){
   const offer = offers.find(o => o.id === offerId);
-  if(!await confirmModal(`Delete "${offer ? offer.institution : 'this offer'}"? This cannot be undone.`, 'Delete', true)) return;
-  offers = offers.filter(o => o.id !== offerId);
-  await saveOffers('Delete offer');
+  if(!offer) return;
+  if(!await confirmModal(`Delete "${offer.institution}" for everyone? It won't come back from the weekly deal check unless its terms change.`, 'Delete', true)) return;
+  // Kept on file as deleted, so the weekly deal check can tell it from a new
+  // post (Isaiah, Dec 5).
+  offer.status = 'deleted';
+  offer.deleted = todayISO();
+  await saveOffers('Delete offer: ' + offer.institution);
   render_offers();
   toast('Offer deleted');
 }
@@ -3816,7 +3893,9 @@ async function moveToOffers(){
   captureFields();
   const a = accounts.find(x => x.id === editingId);
   if(!a) return;
-  offers.push({
+  const orig = a.offerId && offers.find(o => o.id === a.offerId);
+  if(orig) orig.status = 'backlog';
+  else offers.push({
     id: uid('o'), institution: a.institution, person: a.person, bonus: a.bonus,
     referralValue: a.referralValue, directDepositTotal: a.directDepositTotal,
     requiresMultipleDeposits: a.requiresMultipleDeposits, nbDeposits: a.nbDeposits,
@@ -3904,12 +3983,15 @@ const ACTIONS = {
   addAccount: (el, status) => addAccount(status),
   openPlanned: (el, id) => openPlanned(id),
   promoteOffer: (el, id, status) => promoteOffer(id, status),
+  openOffer: (el, id, person) => promoteOffer(id, 'open', person || undefined),
+  ignoreOffer: (el, id, person) => ignoreOffer(id, person || null),
+  unignoreOffer: (el, id, person) => unignoreOffer(id, person || null),
+  addOfferLink: (el, id) => editOffer(id, 'link'),
   deleteOffer: (el, id) => deleteOffer(id),
   editOffer: (el, id) => editOffer(id),
   openPlan: () => openPlan(),
   showHowItWorks: () => showHowItWorks(),
   showFloat: () => showFloat(),
-  markOfferVerified: (el, id) => markOfferVerified(el, id),
   markReminderDone: (el, accountId, id) => markReminderDone(el, accountId, id),
   dismissReopen: (el, id) => dismissReopen(el, id),
   setPersonFilter: (el, tab, person) => setPersonFilter(tab, person),

@@ -54,5 +54,5 @@ test('the tax rate is set in Settings and changes the ranking', async ({ page })
   expect(cfg.taxRate).toBe(0.3)
   await goTab(page, 'offers')
   // Testbank: $500 × 0.7 = $350, less $13 after-tax lost interest, over 90 minutes = $224/hr.
-  await expect(page.locator('#section-offers .card', { hasText: 'Testbank & Trust' }).locator('.rank-line')).toHaveText(/\$224\/hr/)
+  await expect(page.locator('#section-offers .offer-card', { hasText: 'Testbank & Trust' }).first().locator('.rank-line')).toHaveText(/\$224\/hr/)
 })

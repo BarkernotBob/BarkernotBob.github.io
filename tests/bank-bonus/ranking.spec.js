@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test')
 const fs = require('fs')
 const path = require('path')
-const { bootApp, goTab } = require('./support/boot')
+const { bootApp, goTab, offerCard } = require('./support/boot')
 
 // Offer ranking (design agreed Nov 2026): after-tax dollars per hour of time,
 // less lost savings interest and fees; deposits stay until closing.
@@ -27,13 +27,16 @@ test('Offers are ranked by dollars per hour, with what each uses', async ({ page
   await goTab(page, 'offers')
   const section = page.locator('#section-offers')
   await expect(section.locator('.rank-summary')).toContainText('Float in use: $2,200 of $25,000')
-  const cards = section.locator('.card')
+  // A card for each person: Testbank for Me and Sam, then Fixture FCU.
+  const cards = section.locator('.offer-card')
+  await expect(cards).toHaveCount(4)
   await expect(cards.nth(0)).toContainText('Testbank & Trust')
   await expect(cards.nth(0).locator('.rank-line')).toHaveText(/#1\s+\$267\/hr/)
   await expect(cards.nth(0).locator('.rank-uses')).toHaveText('Paycheck $2,500 · Float $2,500 ($16 lost interest) · 90 min')
-  await expect(cards.nth(1)).toContainText('Fixture Federal Credit Union')
-  await expect(cards.nth(1).locator('.rank-line')).toHaveText(/#2\s+\$240\/hr/)
-  await expect(cards.nth(1).locator('.rank-how')).toHaveText('fee not on file')
+  await expect(cards.nth(1)).toContainText('Testbank & Trust')
+  await expect(cards.nth(2)).toContainText('Fixture Federal Credit Union')
+  await expect(cards.nth(2).locator('.rank-line')).toHaveText(/#3\s+\$240\/hr/)
+  await expect(cards.nth(2).locator('.rank-how')).toHaveText('fee not on file')
   expect(errors).toEqual([])
 })
 
@@ -49,9 +52,10 @@ test('changing the ranking settings re-orders the offers and is saved', async ({
   expect(saved.floatLimit).toBe(25000)
   await goTab(page, 'offers')
   // Testbank now takes 180 minutes ($133/hr), so Fixture FCU moves ahead.
-  const cards = page.locator('#section-offers .card')
+  const cards = page.locator('#section-offers .offer-card')
   await expect(cards.nth(0)).toContainText('Fixture Federal Credit Union')
-  await expect(cards.nth(1).locator('.rank-line')).toHaveText(/#2\s+\$133\/hr/)
+  await expect(cards.nth(2)).toContainText('Testbank & Trust')
+  await expect(cards.nth(2).locator('.rank-line')).toHaveText(/#3\s+\$133\/hr/)
 })
 
 test('a fee is paid or avoided, whichever pays more per hour, and a full float is flagged', async ({ page }, testInfo) => {
@@ -66,10 +70,10 @@ test('a fee is paid or avoided, whichever pays more per hour, and a full float i
   const config = JSON.parse(fs.readFileSync(path.join(FIX, 'config.json'), 'utf8'))
   await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers), 'bb_local_db/config.json': JSON.stringify(config) })
   await goTab(page, 'offers')
-  const fcuCard = page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
+  const fcuCard = page.locator('#section-offers .offer-card', { hasText: 'Fixture Federal Credit Union' }).first()
   await expect(fcuCard.locator('.rank-how')).toHaveText('pay $45 in fees')
   await expect(fcuCard.locator('.rank-line')).toContainText('$195/hr')
-  const tbCard = page.locator('#section-offers .card', { hasText: 'Testbank & Trust' })
+  const tbCard = page.locator('#section-offers .offer-card', { hasText: 'Testbank & Trust' }).first()
   await expect(tbCard.locator('.rank-how')).toContainText('move in $27,500')
   await expect(tbCard.locator('.rank-warn')).toHaveText('Float full: needs $30,000, $22,800 free')
   await testInfo.attach('offers-ranked-mobile.png', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
@@ -85,7 +89,7 @@ test('the waiver switch decides pay or avoid, and an offer can set its own minut
   fcu.time = { open: 60 }
   const { errors } = await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  const card = page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
+  const card = page.locator('#section-offers .offer-card', { hasText: 'Fixture Federal Credit Union' }).first()
   await expect(card.locator('.rank-how')).toHaveText('avoid it: 10 purchases a month')
   await expect(card.locator('.rank-line')).toContainText('$120/hr')
   expect(errors).toEqual([])
@@ -97,7 +101,7 @@ test("a waiver the app can't check (age, another product) only counts once you s
   fcu.fee = { monthly: 15, graceMonths: 1, avoid: [{ type: 'age', kind: 'under', age: 25 }, { type: 'product', text: 'a car loan' }] }
   await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  const card = page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
+  const card = page.locator('#section-offers .offer-card', { hasText: 'Fixture Federal Credit Union' }).first()
   await expect(card.locator('.rank-how')).toContainText('pay $')
   fcu.fee.expectAvoid = true
   await page.evaluate((o) => localStorage.setItem('bb_local_db/offers.json', o), JSON.stringify(offers))
@@ -116,14 +120,14 @@ test('older data is brought up to the current version on load and saved with it'
   await rk.getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('.toast').last()).toContainText('Ranking settings saved')
   const cfg = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')))
-  expect(cfg.dataVersion).toBe(2)
+  expect(cfg.dataVersion).toBe(3)
 })
 
 test('editing an offer saves its terms and fee and re-ranks it', async ({ page }) => {
   const { errors } = await boot(page)
   await goTab(page, 'offers')
-  const fcuCard = page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
-  await fcuCard.getByRole('button', { name: 'Edit' }).click()
+  const fcuCard = page.locator('#section-offers .offer-card', { hasText: 'Fixture Federal Credit Union' }).first()
+  await fcuCard.locator('.card-title').click()
   const dlg = page.locator('.modal-card')
   await expect(dlg).toContainText('Edit Fixture Federal Credit Union')
   // $15 a month, 1 free month, avoidable by 10 purchases a month: paying wins at $195/hr.
@@ -133,24 +137,24 @@ test('editing an offer saves its terms and fee and re-ranks it', async ({ page }
   await dlg.locator('#eo_av_bal').fill('5000')
   await dlg.locator('#eo_av_balkind').selectOption('average')
   await dlg.locator('#eo_keepopen').fill('180')
-  await dlg.getByRole('button', { name: 'Save' }).click()
+  await dlg.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.locator('.toast').last()).toContainText('Fixture Federal Credit Union saved')
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/offers.json')).find((o) => o.id === 'seed_test_01'))
   expect(saved.keepOpenDays).toBe(180)
   expect(saved.fee).toEqual({ monthly: 15, graceMonths: 1, earlyCloseFee: null, earlyCloseDays: null, minutes: null,
     avoid: [{ type: 'balance', amount: 5000, kind: 'average' }, { type: 'purchases', count: 10 }] })
   // Open 180 days is 6 months, 5 with the fee: paying $75 beats 50 purchases or parking $5,000.
-  const card = page.locator('#section-offers .card', { hasText: 'Fixture Federal Credit Union' })
+  const card = page.locator('#section-offers .offer-card', { hasText: 'Fixture Federal Credit Union' }).first()
   await expect(card.locator('.rank-how')).toHaveText('pay $75 in fees')
 
   // A blank fee means "not on file"; the form opens with what was saved.
-  await card.getByRole('button', { name: 'Edit' }).click()
+  await card.locator('.card-title').click()
   await expect(dlg.locator('#eo_fee')).toHaveValue('15')
   await expect(dlg.locator('#eo_av_balkind')).toHaveValue('average')
   await dlg.locator('#eo_fee').fill('')
   await dlg.locator('#eo_av_bal').fill('')
   await dlg.locator('#eo_av_pur').fill('')
-  await dlg.getByRole('button', { name: 'Save' }).click()
+  await dlg.getByRole('button', { name: 'Confirm' }).click()
   await expect(card.locator('.rank-how')).toHaveText('fee not on file')
   expect(errors).toEqual([])
 })
@@ -175,13 +179,16 @@ test("offers nobody can reopen go last, and a business doesn't count for persona
     'bb_local_db/accounts.json': JSON.stringify(accounts),
   })
   await goTab(page, 'offers')
-  const cards = page.locator('#section-offers .card')
-  await expect(cards).toHaveCount(4)
-  await expect(cards.nth(2)).toContainText('Half Bank')
-  await expect(cards.nth(2).locator('.rank-group')).toHaveText('Already have one')
-  await expect(cards.nth(3)).toContainText('Gone Bank')
-  await expect(cards.nth(3).locator('.rank-group')).toHaveText('Had one, no reopen date')
-  await expect(cards.nth(3).locator('.elig')).toContainText('? Me: had one, check terms')
+  // Each person's card is grouped on its own: Sam has Half Bank open, Me had
+  // one with no reopen date. No card for Business.
+  const cards = page.locator('#section-offers .offer-card')
+  await expect(cards).toHaveCount(8)
+  await expect(cards.nth(4)).toContainText('Half Bank')
+  await expect(cards.nth(4).locator('.rank-group')).toHaveText('Already have one')
+  await expect(cards.nth(5)).toContainText('Gone Bank')
+  await expect(cards.nth(5).locator('.rank-group')).toHaveText('Had one, no reopen date')
+  await expect(cards.nth(5).locator('.elig')).toContainText('? Me: had one, check terms')
+  await expect(offerCard(page, 'Half Bank', 'Me').locator('.rank-group')).toHaveText('Had one, no reopen date')
   // Neither is in the opening plan.
   await expect(page.locator('#section-offers .plan-card')).not.toContainText('Gone Bank')
   await page.locator('#section-offers .plan-card').getByRole('button', { name: 'See the plan' }).click()

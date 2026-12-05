@@ -64,3 +64,40 @@ test('the calendar shows the plan: openings, deposits and each dated step', asyn
   await expect(dlg).toContainText('Can close')
   expect(errors).toEqual([])
 })
+
+// Isaiah, Dec 5 ("This req due is spilling out"): on a phone, a day's
+// "Requirements due" row ran its Suggested pill and › past the card's edge.
+// Every row now wraps inside the card.
+test('on a narrow phone, every row in a day popup stays inside the card', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  const { errors } = await boot(page)
+  await goTab(page, 'calendar')
+  const overflow = () => page.evaluate(() => {
+    const card = document.querySelector('.modal-ov:not([data-closing]) .modal-card')
+    const edge = card.getBoundingClientRect().right
+    const bad = []
+    card.querySelectorAll('.reminder-item, .reminder-item *').forEach((el) => {
+      const r = el.getBoundingClientRect()
+      if (r.width && r.right > edge - 1) bad.push(el.className + ' ' + el.textContent.trim().slice(0, 30))
+    })
+    return bad
+  })
+  const dlg = page.locator('.modal-ov:not([data-closing])')
+  for (const [iso, months] of [['2026-11-26', 0], ['2026-12-18', 1], ['2027-01-25', 1]]) {
+    for (let i = 0; i < months; i++) await page.getByRole('button', { name: 'Next month' }).click()
+    await day(page, iso).click()
+    await expect(dlg.locator('.reminder-item').first()).toBeVisible()
+    expect(await overflow(), iso).toEqual([])
+    // and the popup never scrolls sideways
+    const side = await page.evaluate(() => {
+      const c = document.querySelector('.modal-ov:not([data-closing]) .modal-card')
+      c.scrollLeft = 200
+      return { x: getComputedStyle(c).overflowX, wide: c.scrollWidth - c.clientWidth, left: c.scrollLeft }
+    })
+    expect(side.x).toBe('hidden')
+    expect(side.wide, iso).toBeLessThanOrEqual(0)
+    await dlg.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(dlg).toHaveCount(0)
+  }
+  expect(errors, errors.join('\n')).toEqual([])
+})

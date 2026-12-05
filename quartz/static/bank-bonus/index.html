@@ -144,8 +144,20 @@
     .update-bar { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); padding: 10px 14px; border-radius: 10px; box-shadow: var(--shadow-md); z-index: 1001; font-size: 14px; max-width: calc(100vw - 32px); }
     .update-bar[hidden] { display: none; }
 
-    .modal-ov { position: fixed; inset: 0; background: rgba(10,12,16,0.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; z-index: 999; padding: 16px; animation: fadeIn .15s ease; }
-    .modal-card { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; padding: 24px; max-width: 520px; width: 100%; box-shadow: var(--shadow-md); max-height: 90vh; overflow: auto; }
+    /* No backdrop-filter on the overlay: on iPhone, saved to the Home Screen,
+       WebKit drew the overlay's blur (and the sticky header's) over the card,
+       hazing its title and close button. A plain dim does the same job. The
+       card also stays clear of the status bar and home indicator. */
+    .modal-ov { position: fixed; inset: 0; background: rgba(10,12,16,0.6); display: flex; align-items: center; justify-content: center; z-index: 999;
+      padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+      overscroll-behavior: contain; animation: fadeIn .15s ease; }
+    .modal-card { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; padding: 24px; max-width: 520px; width: 100%; box-shadow: var(--shadow-md);
+      max-height: 90vh; max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px)) - max(16px, env(safe-area-inset-bottom, 0px))); overflow-x: hidden; overflow-y: auto;
+      overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+      position: relative; isolation: isolate; transform: translateZ(0); }
+    /* While a dialog is open, the blurred header and tab bar stop blurring, so
+       no blur layer can be composited above the dialog. */
+    body:has(.modal-ov:not([data-closing])) #appbar, body:has(.modal-ov:not([data-closing])) nav { backdrop-filter: none; -webkit-backdrop-filter: none; }
     .modal-top { position: sticky; top: 0; height: 0; display: flex; justify-content: flex-end; z-index: 2; }
     .modal-x { width: 40px; height: 40px; min-height: 40px; padding: 0; margin: -16px -14px 0 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 22px; line-height: 1; background: var(--surface); color: var(--muted); border: 1px solid var(--border); box-shadow: var(--shadow-sm); flex: none; }
     .modal-x:hover, .modal-x:active { background: var(--surface-2); color: var(--text); }
@@ -401,6 +413,11 @@
     .reminder-list { margin-top: 12px; }
     .reminder-item { background: var(--surface-2); padding: 11px 12px; border-radius: var(--radius-sm); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13.5px; }
     .reminder-item[data-mval] { cursor: pointer; }
+    /* Calendar day rows wrap inside the card on a phone instead of spilling past its edge. */
+    .cal-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; flex: 1 1 auto; }
+    .cal-row-main strong { overflow-wrap: anywhere; }
+    .cal-row-end { display: flex; align-items: center; gap: 8px; flex: none; }
+    .cal-row-chev { color: var(--faint); font-size: 18px; flex: none; }
     .reminder-item[data-mval]:hover { background: var(--surface-3); }
     .reminder-date { color: var(--muted); font-size: 12px; }
     kbd { background: var(--surface-2); border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }

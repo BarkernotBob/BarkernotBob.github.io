@@ -95,3 +95,60 @@ test('a tall dialog on a phone keeps its × in view and it closes the dialog', a
   await expect(page.locator('.modal-ov')).toHaveCount(0)
   expect(errors, errors.join('\n')).toEqual([])
 })
+
+// iPhone Home Screen app: the page behind a dialog kept scrolling, and the
+// overlay's blur (and the header's) was drawn over the dialog's top, hazing its
+// title and ×. The page is now pinned while any dialog is open and put back
+// where it was on close, and no blur layer sits behind a dialog.
+test('an open dialog pins the page behind it and puts it back on close', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 500 })
+  const { errors } = await bootApp(page)
+  await goTab(page, 'offers')
+  const y0 = await page.evaluate(() => { window.scrollTo(0, 400); return window.scrollY })
+  expect(y0).toBeGreaterThan(100)
+  await page.evaluate(() => import('/static/bank-bonus/ui.js').then((m) => { window.__p = m.confirmModal('Test?', 'OK') }))
+  await expect(page.locator('.modal-card')).toBeVisible()
+  const locked = await page.evaluate(() => ({
+    pos: getComputedStyle(document.body).position,
+    top: document.body.style.top,
+    ovBlur: getComputedStyle(document.querySelector('.modal-ov')).backdropFilter,
+    barBlur: getComputedStyle(document.querySelector('#appbar')).backdropFilter,
+  }))
+  expect(locked.pos).toBe('fixed')
+  expect(locked.top).toBe(`-${y0}px`)
+  expect(locked.ovBlur).toBe('none')
+  expect(locked.barBlur).toBe('none')
+  // The page under the dialog stays where it was on screen while you scroll.
+  const heading = page.locator('#section-offers').first()
+  const before = await heading.boundingBox()
+  await page.mouse.move(20, 20)
+  await page.mouse.wheel(0, 300)
+  await page.waitForTimeout(100)
+  expect((await heading.boundingBox()).y).toBe(before.y)
+  await page.locator('.modal-card button[data-mcancel]').click()
+  await expect(page.locator('.modal-ov')).toHaveCount(0)
+  const after = await page.evaluate(() => ({ y: window.scrollY, pos: getComputedStyle(document.body).position }))
+  expect(after.pos).toBe('static')
+  expect(after.y).toBe(y0)
+  expect(errors, errors.join('\n')).toEqual([])
+})
+
+test('two dialogs in a row leave the page unpinned at its old place', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 500 })
+  const { errors } = await bootApp(page)
+  await goTab(page, 'offers')
+  const y0 = await page.evaluate(() => { window.scrollTo(0, 300); return window.scrollY })
+  await page.evaluate(() => import('/static/bank-bonus/ui.js').then(async (m) => {
+    const p1 = m.confirmModal('One?', 'OK')
+    document.querySelector('.modal-ov [data-mval="yes"]').click()
+    await p1
+    const p2 = m.confirmModal('Two?', 'OK')
+    document.querySelector('.modal-ov:not([data-closing]) [data-mval="yes"]').click()
+    await p2
+  }))
+  await expect(page.locator('.modal-ov')).toHaveCount(0)
+  const after = await page.evaluate(() => ({ y: window.scrollY, pos: getComputedStyle(document.body).position }))
+  expect(after.pos).toBe('static')
+  expect(after.y).toBe(y0)
+  expect(errors, errors.join('\n')).toEqual([])
+})

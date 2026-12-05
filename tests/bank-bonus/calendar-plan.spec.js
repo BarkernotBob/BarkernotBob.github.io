@@ -88,6 +88,14 @@ test('on a narrow phone, every row in a day popup stays inside the card', async 
     await day(page, iso).click()
     await expect(dlg.locator('.reminder-item').first()).toBeVisible()
     expect(await overflow(), iso).toEqual([])
+    // and the popup never scrolls sideways
+    const side = await page.evaluate(() => {
+      const c = document.querySelector('.modal-ov:not([data-closing]) .modal-card')
+      c.scrollLeft = 200
+      return { x: getComputedStyle(c).overflowX, wide: c.scrollWidth - c.clientWidth, left: c.scrollLeft }
+    })
+    expect(side.x).toBe('hidden')
+    expect(side.wide, iso).toBeLessThanOrEqual(0)
     await dlg.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(dlg).toHaveCount(0)
   }

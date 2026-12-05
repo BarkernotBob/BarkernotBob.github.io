@@ -3,7 +3,7 @@ const fs = require('fs')
 const path = require('path')
 const { bootSynced } = require('./support/boot')
 
-const APP = path.join(__dirname, '..', '..', 'quartz', 'static', 'bank-bonus', 'index.html')
+const APP = path.join(__dirname, '..', '..', 'quartz', 'static', 'bank-bonus', 'app.js')
 
 test('the app has no regex lookbehind, which older iPhones cannot parse', () => {
   // Safari before 16.4 rejects (?<= and (?<! as a syntax error, and the whole

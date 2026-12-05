@@ -73,6 +73,13 @@ jobs:
         run: npx tsx --test quartz/components/scripts/*.test.ts
       - name: Build
         run: npx quartz build
+      - name: Stamp the bank bonus build
+        # The app's Settings footer shows this, so a phone on a cached old copy
+        # is easy to spot. Fails the deploy if the placeholder ever moves.
+        run: |
+          f=public/static/bank-bonus/app.js
+          sed -i "s/^const BUILD = 'dev';/const BUILD = '$(date -u +%F) · ${GITHUB_SHA::7}';/" "$f"
+          grep -q "^const BUILD = '20" "$f"
       - name: Check RSS feed is readable (no double-escaped HTML, relative links, empty items)
         run: node tests/workflow/rss-feed.check.mjs
       # Blocking: a page that would show visitors placeholder text, a dead link,

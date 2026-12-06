@@ -41,7 +41,7 @@ test('the account page opens on To do with the summary and the two main buttons'
   await expect(sum).toContainText('$300 bonus')
   await expect(sum).toContainText('$500 of $1,000 · by 01/30/27')
   await expect(sum).toContainText('Close from')
-  await expect(d.getByRole('button', { name: 'Transfer money' })).toBeVisible()
+  await expect(d.getByRole('button', { name: 'Transfer money', exact: true })).toBeVisible()
   await expect(d.getByRole('button', { name: 'Close account' })).toBeVisible()
   // No Save button: fields save as they change.
   await expect(d.getByRole('button', { name: /^Save/ })).toHaveCount(0)
@@ -106,7 +106,7 @@ test('More holds the rare actions; Transfer money records the money as moved', a
   await expect(sheet.getByRole('button')).toHaveText(['Edit terms', 'Change step dates', 'Move back to Offers', 'Delete this account'])
   await page.locator('.modal-ov:not([data-closing]) .modal-x').click()
 
-  await d.getByRole('button', { name: 'Transfer money' }).click()
+  await d.getByRole('button', { name: 'Transfer money', exact: true }).click()
   await expect.poll(async () => (await stored(page)).find((a) => a.id === 'a_new').stepsDone).toEqual({ moveOut: '2026-12-12' })
   await expect(d.locator('.acct-moved')).toHaveText('Money moved 12/12/26')
   // Closing is then just closing.

@@ -2,7 +2,7 @@
 import { esc } from '/static/shared/text.js';
 import { accounts, config } from './store.js';
 import { $, currentTab, fmtDate, modal, money, parseMoney, personChip, reformatMoney, statusPill, toast, todayISO, uid } from './ui.js';
-import { rerenderCurrent } from './sync.js';
+import { background, rerenderCurrent } from './sync.js';
 import { RENDERERS, saveAccounts, show } from './load.js';
 import { deadlineLine } from './rules.js';
 import { DECLINE_REASONS } from './steps.js';
@@ -137,8 +137,10 @@ export async function quickUpdateDate(accountId, field, iso){
   if(!a) return;
   a.dates[field] = iso || null;
   // Redraw the tab the edit came from too: its card shows deadlines worked out from these dates.
-  try { await saveAccounts('Update ' + field); if(currentTab() !== 'today') render_today(); rerenderCurrent(); toast('Date updated'); }
-  catch(e){ toast('Save error: ' + e.message); }
+  if(currentTab() !== 'today') render_today();
+  rerenderCurrent();
+  toast('Date updated');
+  background(saveAccounts('Update ' + field));
 }
 
 // Create a fresh account directly (no offer detour).
@@ -173,12 +175,10 @@ export async function addAccount(defaultStatus='planned'){
     reminders: [], ddPlan: []
   };
   accounts.push(acc);
-  try {
-    await saveAccounts('Add account: ' + inst);
-    show(status==='open' ? 'active' : 'planned');
-    render_today();
-    toast(inst + ' added');
-  } catch(e){ toast('Save error: ' + e.message); }
+  show(status==='open' ? 'active' : 'planned');
+  render_today();
+  toast(inst + ' added');
+  background(saveAccounts('Add account: ' + inst));
 }
 
 export async function openPlanned(accountId){
@@ -186,9 +186,9 @@ export async function openPlanned(accountId){
   if(acc && acc.status === 'planned') {
     acc.status = 'open';
     acc.dates.opened = todayISO();
-    await saveAccounts('Open planned account: ' + acc.institution);
     render_planned();
     render_today();
     toast(acc.institution + ' marked as open');
+    background(saveAccounts('Open planned account: ' + acc.institution));
   }
 }

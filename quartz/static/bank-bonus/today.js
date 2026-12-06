@@ -3,6 +3,7 @@ import { esc } from '/static/shared/text.js';
 import { API, accounts } from './store.js';
 import { $, el, fmtDate, money, shiftISO, toast, todayISO } from './ui.js';
 import { saveAccounts, show } from './load.js';
+import { background } from './sync.js';
 import { daysLate, floatCardHTML, upcomingDeadlines } from './rules.js';
 import { getStartedHTML } from './hood.js';
 import { addPurchase, markStep, openSteps, stepWhen } from './steps.js';
@@ -230,9 +231,9 @@ export async function markReminderDone(el, accountId, reminderId){
     const rem = acc.reminders.find(r => r.id === reminderId);
     if(rem) {
       rem.done = true;
-      await saveAccounts('Mark reminder done');
       settleRow(el, 'Done ✓');
       toast('Reminder marked done');
+      background(saveAccounts('Mark reminder done'));
     }
   }
 }

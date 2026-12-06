@@ -2,7 +2,7 @@
 import { esc } from '/static/shared/text.js';
 import { accounts, offers } from './store.js';
 import { $, confirmModal, el, fmtDate, fmtMoneyInput, modal, money, parseMoney, personChip, reformatMoney, toast, todayISO, uid } from './ui.js';
-import { saveBatch } from './sync.js';
+import { background, saveBatch } from './sync.js';
 import { afterAccountsSaved, saveOffers, show } from './load.js';
 import { REOPEN_FROM, WAIVER_TYPES, bonusPurchases, checkedLine, dollars, eligibility, eligibilityLine, endsLine, floatInUse, ignoreOffer, ignoreState, inPlanByHand, isBusinessOffer, offerPeople, parseStates, personGroup, planSummaryHTML, rankOffer, rankSettings, reopenRule, showFloat, timeOverrides, unignoreOffer } from './rules.js';
 import { showHowItWorks } from './hood.js';
@@ -138,9 +138,9 @@ export async function addOffer(){
       status: 'backlog'
     });
 
-    await saveOffers('Add offer: ' + inst);
     render_offers();
     toast(inst + ' added to backlog');
+    background(saveOffers('Add offer: ' + inst));
   }
 }
 
@@ -223,8 +223,7 @@ export async function promoteOffer(offerId, toStatus, who, extra, toastText, mut
   const others = offerPeople(offer).filter(q => q !== person);
   if(others.every(q => eligibility(offer, q).state === 'has')) offer.status = 'archived';
 
-  await saveBatch(['db/accounts.json', 'db/offers.json'], 'Promote offer: ' + offer.institution);
-  afterAccountsSaved();
+  background(saveBatch(['db/accounts.json', 'db/offers.json'], 'Promote offer: ' + offer.institution).then(afterAccountsSaved));
   render_offers();
   render_planned();
   render_today();
@@ -535,7 +534,7 @@ export async function editOffer(offerId, focus){
   // What you typed wins over the weekly review (Isaiah, Dec 5).
   const typed = new Set([...(cur.typedFields || []), ...typedChanges(before, cur)]);
   if(typed.size) cur.typedFields = [...typed].sort();
-  await saveOffers('Edit offer: ' + inst);
+  background(saveOffers('Edit offer: ' + inst));
   render_offers();
   // Its rank may have changed: bring the edited card back into view.
   const btn = document.querySelector(`#section-offers [data-action="editOffer"][data-a1="${CSS.escape(offerId)}"]`);
@@ -551,7 +550,7 @@ export async function deleteOffer(offerId){
   // post (Isaiah, Dec 5).
   offer.status = 'deleted';
   offer.deleted = todayISO();
-  await saveOffers('Delete offer: ' + offer.institution);
   render_offers();
   toast('Offer deleted');
+  background(saveOffers('Delete offer: ' + offer.institution));
 }

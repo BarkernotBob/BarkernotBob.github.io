@@ -1,7 +1,7 @@
 // Bank Bonus Tracker: load.js, one part of the app (app.js starts it).
-import { DB, LKEY, LS, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
-import { $, $$, toast, todayISO } from './ui.js';
-import { loadJson, saveJson } from './sync.js';
+import { CACHE, DB, LKEY, LS, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
+import { $, $$, b64decode, currentTab, modalOpen, toast, todayISO } from './ui.js';
+import { ghContents, loadJson, rerenderCurrent, saveCount, saveJson } from './sync.js';
 import { termsKey } from './rules.js';
 import { refreshAppBadge, render_today } from './today.js';
 import { render_active, render_planned } from './accounts.js';
@@ -117,10 +117,15 @@ export function migrateData(){
 }
 
 export let loadFailMsg = '';
+const FILES = [['db/config.json', setConfig, () => defaultConfig()], ['db/accounts.json', setAccounts, () => []], ['db/offers.json', setOffers, () => []]];
 export async function loadAll(){
   loadFailMsg = '';
   try {
-    setConfig(await loadJson('db/config.json', defaultConfig()));
+    // Synced: open at once from the copy this browser kept last time, then
+    // check GitHub in the background (freshenFromGitHub, below).
+    if(STORE.mode === 'github' && loadFromCache()){ freshenFromGitHub(); return true; }
+    // The three files load side by side rather than one after another.
+    const [c, a, o] = await Promise.all(FILES.map(([path, , fb]) => loadJson(path, fb())));
     // Connecting always writes config.json, so a synced repo without it is the
     // wrong repo or lost its data: stop here rather than open an empty app whose
     // next save would write a blank config into it.
@@ -128,8 +133,7 @@ export async function loadAll(){
       loadFailMsg = `No data found in ${LS.repo}: db/config.json is missing. Check the repo name below.`;
       return false;
     }
-    setAccounts(await loadJson('db/accounts.json', []));
-    setOffers(await loadJson('db/offers.json', []));
+    setConfig(c); setAccounts(a); setOffers(o);
     migrateData();
     return true;
   } catch(e) {
@@ -137,6 +141,55 @@ export async function loadAll(){
     console.error(e);
     return false;
   }
+}
+
+// Fill memory from this browser's kept copy of all three files; false if any is missing.
+function loadFromCache(){
+  const kept = FILES.map(([path]) => CACHE.get(path));
+  if(kept.some(k => !k)) return false;
+  try {
+    const values = kept.map(k => JSON.parse(k.text));
+    FILES.forEach(([path, set], i) => { set(values[i]); DB[path] = {value: values[i], sha: kept[i].sha, base: kept[i].text}; });
+  } catch(_){ return false; }
+  migrateData();
+  return true;
+}
+
+// After opening from the kept copy: load the files from GitHub and, where one
+// changed elsewhere, swap it in and redraw. A file this device has started
+// saving since opening is left alone, because its save already merges with
+// the newer copy. While an account page or a popup is open the swap waits, so
+// nothing on screen is working on the old copy.
+export let freshening = null;
+export function freshenFromGitHub(){
+  const start = saveCount();
+  const shas = FILES.map(([path]) => DB[path] && DB[path].sha);
+  freshening = Promise.all(FILES.map(([path]) => ghContents(path))).then(fresh => new Promise(resolve => {
+    let tries = 0;
+    const apply = () => {
+      if(STORE.mode !== 'github' || saveCount() !== start) return resolve(false);
+      if((currentTab() === 'detail' || modalOpen()) && tries++ < 120){ setTimeout(apply, 500); return; }
+      let changed = false;
+      fresh.forEach((c, i) => {
+        const [path, set] = FILES[i];
+        if(!c || c.sha === shas[i] || !DB[path] || DB[path].sha !== shas[i]) return;
+        const text = b64decode(c.content), value = JSON.parse(text);
+        set(value); DB[path] = {value, sha: c.sha, base: text}; changed = true;
+      });
+      if(changed){
+        migrateData();
+        if(currentTab() !== 'detail') rerenderCurrent();
+        afterAccountsSaved();
+      }
+      resolve(changed);
+    };
+    apply();
+  })).catch(e => {
+    console.warn('Could not check GitHub for newer data', e);
+    toast("Couldn't reach GitHub, so this is the copy kept on this device.");
+    return false;
+  });
+  return freshening;
 }
 
 export async function saveAccounts(msg='Update accounts'){

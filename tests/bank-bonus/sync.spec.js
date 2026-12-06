@@ -77,3 +77,40 @@ test('without sync, Settings says to turn it on for the daily email', async ({ p
   await expect(settings).toContainText('Turn on GitHub sync')
   await expect(settings).not.toContainText('RSS')
 })
+
+// Speed (Isaiah, Dec 6): a synced device opens at once from the copy it kept
+// last time, then loads the repo in the background and swaps in any change.
+test('opens from the kept copy at once, then picks up a change made elsewhere', async ({ page }) => {
+  const { errors, mock } = await bootSynced(page)
+  const accts = JSON.parse(mock.readFile('db/accounts.json'))
+  accts.find((a) => a.institution === 'Openbank One').institution = 'Openbank Renamed'
+  mock.injectRemote({ 'db/accounts.json': JSON.stringify(accts, null, 2) })
+
+  // Hold every read of the repo for a while: the app must not wait for it.
+  let release
+  const held = new Promise((r) => { release = r })
+  await page.route('**://api.github.com/repos/*/*/contents/**', async (route, req) => {
+    if (req.method() === 'GET') await held
+    return route.fallback()
+  })
+  await page.reload()
+  await page.locator('.nav-btn[data-tab="today"]').waitFor({ state: 'visible' })
+  await goTab(page, 'active')
+  await expect(page.locator('#section-active')).toContainText('Openbank One')
+
+  release()
+  await expect(page.locator('#section-active')).toContainText('Openbank Renamed')
+  await expect(page.locator('#section-active')).not.toContainText('Openbank One')
+  expect(errors, errors.join('\n')).toEqual([])
+})
+
+test('says so when it opens from the kept copy and GitHub cannot be reached', async ({ page }) => {
+  await bootSynced(page)
+  await page.route('**://api.github.com/repos/*/*/contents/**', (route, req) =>
+    req.method() === 'GET' ? route.abort() : route.fallback())
+  await page.reload()
+  await page.locator('.nav-btn[data-tab="today"]').waitFor({ state: 'visible' })
+  await expect(page.locator('#toast')).toContainText('copy kept on this device')
+  await goTab(page, 'active')
+  await expect(page.locator('#section-active')).toContainText('Openbank One')
+})

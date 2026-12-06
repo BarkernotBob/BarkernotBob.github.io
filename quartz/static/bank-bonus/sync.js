@@ -1,6 +1,6 @@
 // Bank Bonus Tracker: sync.js, one part of the app (app.js starts it).
-import { API, DB, LKEY, LS, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
-import { $, b64decode, b64encode, confirmModal, currentTab, toast } from './ui.js';
+import { API, CACHE, DB, LKEY, LS, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
+import { $, b64decode, b64encode, closeModals, confirmModal, currentTab, toast } from './ui.js';
 import { RENDERERS, init, lastTab, show } from './load.js';
 
 // --------- GitHub API ---------
@@ -71,6 +71,7 @@ export async function connectGitHub(repo, token){
 export async function disconnectGitHub(){
   if(!await confirmModal('Disconnect GitHub sync on this device? Your synced data stays safe in your repo; this browser switches back to its own local copy.','Disconnect',true)) return;
   localStorage.removeItem('bb_token'); localStorage.removeItem('bb_login'); localStorage.removeItem('bb_method');
+  CACHE.clear();
   STORE.mode = 'local';
   toast('Disconnected — back to local-only');
   init();
@@ -82,7 +83,9 @@ export function ghHead(token){
 }
 
 export async function ghContents(path){
-  const r = await fetch(`${API}/repos/${LS.repo}/contents/${path}`, {headers: ghHeaders()});
+  // no-cache: ask GitHub whether the file changed (cheap when it hasn't) rather
+  // than reuse the browser's copy, which can be a minute old.
+  const r = await fetch(`${API}/repos/${LS.repo}/contents/${path}`, {headers: ghHeaders(), cache: 'no-cache'});
   if(r.status === 404) return null;
   if(!r.ok) throw new Error(`GitHub ${r.status}`);
   return r.json();
@@ -152,7 +155,13 @@ export class SaveError extends Error {
   constructor(msg){ super(msg); this.name = 'SaveError'; this.userMessage = msg; }
 }
 
+// How many saves this device has started; the background check on opening
+// compares it to know whether to leave the in-memory data alone.
+let saves = 0;
+export const saveCount = () => saves;
+
 export function saveJson(path, value, message){
+  saves++;
   const gen = saveGen[path] || 0;
   const prev = saveQueues[path] || Promise.resolve();
   const run = prev.catch(() => {}).then(() => {
@@ -189,6 +198,7 @@ export function replaceWithSaved(path, text, sha){
   setValue(path, value);
   DB[path] = {value, sha, base: text};
   saveGen[path] = (saveGen[path] || 0) + 1;
+  closeModals();
   rerenderCurrent();
 }
 
@@ -272,6 +282,7 @@ export async function resolveConflict(path, entry, local, localText, message){
 // in a single save; a race on main is retried; a failure puts every file in the
 // batch back to what is saved.
 export function saveBatch(paths, message){
+  saves++;
   const gens = paths.map(p => saveGen[p] || 0);
   const prev = Promise.all(paths.map(p => (saveQueues[p] || Promise.resolve()).catch(() => {})));
   const run = prev.then(() => {
@@ -452,6 +463,11 @@ export function mergeThreeWay(base, local, remote){
 }
 
 // A save that fails inside a button handler must never fail silently.
+// Start a save without waiting for it, so the screen moves on at once (his ask,
+// Dec 6: the app has to feel snappy). Saves to a file still run one at a time,
+// in order; a failure puts the screen back to what is saved and says so.
+export function background(p){ p.catch(reportSaveError); return p; }
+
 export function reportSaveError(e){
   console.warn('Save problem:', e && e.message);
   toast((e && e.userMessage) || ('Something went wrong: ' + ((e && e.message) || e)), 5000);

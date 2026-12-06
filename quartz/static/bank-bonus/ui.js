@@ -140,6 +140,9 @@ export function currentTab(){
   const s = document.querySelector('.section.active');
   return s ? s.id.replace('section-','') : '';
 }
+// Close every open dialog, as if cancelled. Used when saved data replaces what
+// was on screen: a dialog left open would be working on records that are gone.
+export function closeModals(){ document.querySelectorAll('.modal-ov:not([data-closing])').forEach(o => o._esc && o._esc()); }
 export function modalOpen(){ return !!document.querySelector('.modal-ov:not([data-closing])'); }
 
 // --------- Keyboard shortcuts ---------

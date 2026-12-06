@@ -1,6 +1,6 @@
 // Bank Bonus Tracker: sync.js, one part of the app (app.js starts it).
 import { API, CACHE, DB, LKEY, LS, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
-import { $, b64decode, b64encode, confirmModal, currentTab, toast } from './ui.js';
+import { $, b64decode, b64encode, closeModals, confirmModal, currentTab, toast } from './ui.js';
 import { RENDERERS, init, lastTab, show } from './load.js';
 
 // --------- GitHub API ---------
@@ -198,6 +198,7 @@ export function replaceWithSaved(path, text, sha){
   setValue(path, value);
   DB[path] = {value, sha, base: text};
   saveGen[path] = (saveGen[path] || 0) + 1;
+  closeModals();
   rerenderCurrent();
 }
 

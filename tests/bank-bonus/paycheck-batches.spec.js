@@ -7,9 +7,10 @@ const { bootApp, goTab } = require('./support/boot')
 // on the day its deposit is set up, and the deposit joins the next paycheck it
 // can (the first payday 21 days or more after opening). Payroll only takes
 // "starting today" changes, so each deposit is one amount every paycheck until
-// the total is in. No new direct-deposit account opens while an earlier one's
-// first paycheck hasn't posted. The one exception is fixed: an offer that ends
-// before any paycheck can take its deposit opens early, and the plan says so.
+// the total is in. Openings overlap (Isaiah, Dec 6: "banks can still be opened
+// in any window"): an account can open while earlier ones wait on their first
+// paycheck. The one exception is fixed: an offer that ends before any paycheck
+// can take its deposit opens early, and the plan says so.
 // Fixture paydays: $2,000 every 14 days (12/18/26, 01/01/27, 01/15/27, ...).
 // Numbers worked out with the app's own code for today, 11/26/26.
 
@@ -52,9 +53,6 @@ async function planProblems(page) {
     })
     Object.entries(use).forEach(([day, amt]) => { if (amt > P.paycheckAmountOn(day) + 0.005) bad.push(day + ': paycheck over-used, ' + amt) })
     const batch = dd.filter((x) => x.batch)
-    batch.forEach((a) => batch.forEach((b) => {
-      if (a.open < b.open && a.deps[0].payrollDate >= b.open) bad.push(name(b) + ' opens before ' + name(a) + "'s paycheck posts")
-    }))
     return { bad, n: plan.items.length, early: plan.items.filter((x) => x.early).map(name),
       batches: [...new Set(batch.map((x) => x.open + '>' + x.deps[0].payrollDate))] }
   })
@@ -67,7 +65,7 @@ const scenario = [
   { ...base, id: 'o_d', institution: 'Delta Bank', bonus: 250, directDepositTotal: 1000 },
 ]
 
-test('direct-deposit accounts open together, and the next ones wait for that paycheck to post', async ({ page }, testInfo) => {
+test('direct-deposit accounts open in any pay period, each joining the first paycheck 21 days out', async ({ page }, testInfo) => {
   const { errors } = await boot(page, scenario, { people: ['Me'] })
   await goTab(page, 'offers')
   await page.locator('#section-offers .plan-card').getByRole('button', { name: 'See the plan' }).click()
@@ -77,18 +75,19 @@ test('direct-deposit accounts open together, and the next ones wait for that pay
   await expect(items.nth(0)).toContainText('11/26/26 · Alpha Bank (Me)')
   await expect(items.nth(0)).toContainText('Paycheck deposits: 12/18/26 $2,000')
   await expect(items.nth(1)).toContainText('11/26/26 · Gamma Bank (Me)')
-  // Beta ends 12/10, before the 12/18 paycheck posts, so it's the one exception.
-  await expect(items.nth(2)).toContainText('12/10/26 · Beta Bank (Me)')
+  // Beta opens while Alpha's 12/18 paycheck is still to come, on the first day
+  // its deposit joins the 01/01 paycheck, well before it ends 12/10.
+  await expect(items.nth(2)).toContainText('11/28/26 · Beta Bank (Me)')
   await expect(items.nth(2)).toContainText('Paycheck deposits: 01/01/27 $2,000')
-  await expect(items.nth(2)).toContainText("Opens while an earlier account's first paycheck is still to come, because the offer ends 12/10/26")
-  // Delta has no end date, so it waits for the 12/18 paycheck and opens the day after.
-  await expect(items.nth(3)).toContainText('12/19/26 · Delta Bank (Me)')
+  await expect(items.nth(2)).not.toContainText('Opens')
+  // Beta fills the 01/01 paycheck, so Delta opens on the first day that joins 01/15.
+  await expect(items.nth(3)).toContainText('12/12/26 · Delta Bank (Me)')
   await expect(items.nth(3)).toContainText('Paycheck deposits: 01/15/27 $1,000')
   await expect(items.nth(3)).not.toContainText('Opens')
   await testInfo.attach('paycheck-batches.png', { body: await page.screenshot(), contentType: 'image/png' })
   const p = await planProblems(page)
   expect(p.bad).toEqual([])
-  expect(p.early).toEqual(['Beta Bank (Me) 2026-12-10'])
+  expect(p.early).toEqual([])
   expect(errors).toEqual([])
 })
 
@@ -97,8 +96,9 @@ test('with no end date, the offer waits for a paycheck instead of opening early'
   const p = await planProblems(page)
   expect(p.bad).toEqual([])
   expect(p.early).toEqual([])
-  // Beta opens 12/19 and fills the 01/15 paycheck; Delta waits for that one to post.
-  expect(p.batches).toEqual(['2026-11-26>2026-12-18', '2026-12-19>2027-01-15', '2027-01-16>2027-02-12'])
+  // Each opens on the first day its deposit joins a paycheck with room, without
+  // waiting for the one before to post.
+  expect(p.batches).toEqual(['2026-11-26>2026-12-18', '2026-11-28>2027-01-01', '2026-12-12>2027-01-15'])
   expect(errors).toEqual([])
 })
 

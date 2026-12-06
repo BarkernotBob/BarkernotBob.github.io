@@ -40,7 +40,7 @@ export function depositsText(deps){
 export function earlyWhy(x){
   const e = x.early;
   return e.joins === e.target
-    ? `Opens while an earlier account's first paycheck is still to come, because the offer ends ${fmtDate(e.ends)}`
+    ? `Opens by ${fmtDate(e.ends)}, when the offer ends`
     : `Opens early because the offer ends ${fmtDate(e.ends)}, before a paycheck can take its deposit`;
 }
 export function planItemHTML(x){

@@ -10,7 +10,8 @@ const { bootApp, goTab } = require('./support/boot')
 // for a deposit to clear, float $25,000):
 // - Testbank & Trust for Me and Fixture FCU for both open Nov 26 and share the
 //   Dec 18 paycheck; each deposit is one amount every paycheck (Dec 5 rule).
-// - Testbank for Sam waits for that paycheck to post and opens Dec 19.
+// - Testbank for Sam opens Dec 12, the first day its deposit joins the Jan 15
+//   paycheck (openings overlap, Dec 6 rule).
 
 const FIX = path.join(__dirname, 'fixtures', 'db')
 
@@ -32,7 +33,7 @@ test('the plan suggests dated openings; accept adds a planned account, ignore hi
   await expect(items).toHaveCount(4)
   await expect(items.nth(0)).toContainText('11/26/26 · Testbank & Trust (Me)')
   await expect(items.nth(0)).toContainText('Paycheck deposits: $1,250 a paycheck, 12/18/26 to 01/01/27 (2 paychecks)')
-  await expect(items.nth(3)).toContainText('12/19/26 · Testbank & Trust (Sam)')
+  await expect(items.nth(3)).toContainText('12/12/26 · Testbank & Trust (Sam)')
 
   await items.nth(0).getByRole('button', { name: 'Accept' }).click()
   await expect(page.locator('.toast').last()).toContainText('Testbank & Trust added to Planned for 11/26/26')
@@ -106,8 +107,8 @@ test('accounts a pay period have no limit unless one is set', async ({ page }) =
 // His rule (Dec 4, 2026): an offer that would end before its turn moves ahead
 // when the better offers it pushes back can still open later; offers with no
 // end date can wait. One account a period: Fixture FCU ends Nov 30, so it takes
-// Nov 26. Testbank (no end date) waits for that one's Dec 18 paycheck to post
-// (Dec 5 rule) and opens Dec 19 and Jan 16. Fixture FCU for Sam can't open in
+// Nov 26. Testbank (no end date) opens in the next pay periods, Dec 5 and Dec 26,
+// without waiting for a paycheck to post (Dec 6 rule). Fixture FCU for Sam can't open in
 // the same pay period as Me's and ends first, so it's left out.
 test('an ending offer moves ahead when better ones can shift later', async ({ page }) => {
   const config = JSON.parse(fs.readFileSync(path.join(FIX, 'config.json'), 'utf8'))
@@ -124,8 +125,8 @@ test('an ending offer moves ahead when better ones can shift later', async ({ pa
   await expect(items).toHaveCount(3)
   await expect(items.nth(0)).toContainText('11/26/26 · Fixture Federal Credit Union (Me)')
   await expect(items.nth(0)).toContainText('Moved up because it ends 11/30/26')
-  await expect(items.nth(1)).toContainText('12/19/26 · Testbank & Trust (Me)')
-  await expect(items.nth(2)).toContainText('01/16/27 · Testbank & Trust (Sam)')
+  await expect(items.nth(1)).toContainText('12/05/26 · Testbank & Trust (Me)')
+  await expect(items.nth(2)).toContainText('12/26/26 · Testbank & Trust (Sam)')
   await expect(items.nth(1)).not.toContainText('Moved up')
   expect(errors).toEqual([])
 })

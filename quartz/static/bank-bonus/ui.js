@@ -193,6 +193,62 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// ---- Keep the screen still (Isaiah, Dec 6) ----
+// An action redraws its whole tab, and anything above that grows or shrinks
+// pushes the rest up or down. iPhone Safari doesn't correct for that the way
+// Chrome does, so the app does: before an action it notes where the card you
+// tapped (and the two after it) sit on screen, and after the redraw it scrolls
+// so the same card is in the same place, or the next one if it went away.
+// Ignoring several offers in a row then never moves the list under your finger.
+function topCards(section){
+  return [...section.querySelectorAll('.card')].filter(c => !c.parentElement.closest('.card') && c.offsetParent !== null);
+}
+function cardKey(c){
+  if(c.dataset.key) return c.dataset.key;
+  const inner = c.querySelector('[data-a1]');
+  const title = c.querySelector('.card-title, .card-header, .acct-name');
+  return [c.dataset.action, c.dataset.a1, c.dataset.person, inner && inner.dataset.a1, inner && inner.dataset.a2,
+    title && title.textContent.trim().slice(0, 80)].join('|');
+}
+// Where things sit now: the cards from the one holding `from` (or, with none,
+// the first one showing under the top bar), with their keys and positions.
+export function markPlace(section, from){
+  if(!section) return null;
+  const cards = topCards(section);
+  const bar = document.getElementById('appbar');
+  const edge = bar ? bar.getBoundingClientRect().bottom : 0;
+  const i = from ? cards.findIndex(c => c.contains(from)) : cards.findIndex(c => c.getBoundingClientRect().bottom > edge);
+  if(i < 0) return null;
+  return {section, y: window.scrollY, marks: cards.slice(i, i + 3).map(c => ({key: cardKey(c), top: c.getBoundingClientRect().top}))};
+}
+// Put the first of those cards still on screen back where it was. Does nothing
+// once the tab has changed, while a dialog pins the page, or if you scrolled.
+export function holdPlace(p){
+  if(!p || !p.section.isConnected || !p.section.classList.contains('active')) return;
+  if(document.documentElement.classList.contains('scroll-locked') || window.scrollY !== p.y) return;
+  const byKey = new Map();
+  topCards(p.section).forEach(c => { const k = cardKey(c); if(!byKey.has(k)) byKey.set(k, c); });
+  // The tapped card back in its place; if it went (ignored, moved to another
+  // list), the next one that's still here takes that place.
+  const want = p.marks[0].top;
+  for(const m of p.marks){
+    const c = byKey.get(m.key);
+    if(!c) continue;
+    const d = Math.round(c.getBoundingClientRect().top - want);
+    if(d) window.scrollBy(0, d);
+    p.y = window.scrollY;
+    return;
+  }
+}
+// Run a redraw of the open tab without moving what you're looking at.
+export function steady(fn){
+  const s = document.querySelector('.section.active');
+  const p = markPlace(s, null);
+  const r = fn();
+  holdPlace(p);
+  return r;
+}
+
 // Background scroll lock while any dialog or popover is open. overflow:hidden
 // alone doesn't hold on iPhone (the Home Screen app keeps scrolling the page),
 // so the body is pinned in place at its scroll position and put back on close.

@@ -43,7 +43,7 @@ import './calendar.js';
 import './settings.js';
 import './detail.js';
 import { offers } from './store.js';
-import { applyTheme, el, reformatMoney, showShortcuts, toggleTheme } from './ui.js';
+import { applyTheme, el, holdPlace, markPlace, reformatMoney, showShortcuts, toggleTheme } from './ui.js';
 import { disconnectGitHub, reportSaveError } from './sync.js';
 import { init, show } from './load.js';
 import { ignoreOffer, showFloat, togglePlanInclude, unignoreOffer } from './rules.js';
@@ -189,7 +189,16 @@ function dispatch(attr, e) {
   if (!name) return;
   const fn = ACTIONS[name];
   if (typeof fn !== 'function') return;
+  // A tap inside a tab keeps the tapped card where it is through the redraw
+  // (markPlace in ui.js). Changing tabs is left alone.
+  const place = attr === 'data-action' && name !== 'show' ? markPlace(el.closest('.section'), el) : null;
   const r = fn(el, el.getAttribute('data-a1'), el.getAttribute('data-a2'));
+  if(place){
+    holdPlace(place);
+    requestAnimationFrame(() => holdPlace(place));
+    // After a dialog the action opened closes, and the redraw that follows it.
+    if(r && typeof r.then === 'function') r.then(() => requestAnimationFrame(() => holdPlace(place)), () => {});
+  }
   if(r && typeof r.catch === 'function') r.catch(reportSaveError);
 }
 

@@ -1,6 +1,6 @@
 // Bank Bonus Tracker: sync.js, one part of the app (app.js starts it).
 import { API, CACHE, DB, LKEY, LS, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
-import { $, b64decode, b64encode, closeModals, confirmModal, currentTab, toast } from './ui.js';
+import { $, b64decode, b64encode, closeModals, confirmModal, currentTab, steady, toast } from './ui.js';
 import { RENDERERS, init, lastTab, show } from './load.js';
 
 // --------- GitHub API ---------
@@ -189,7 +189,7 @@ export function rerenderCurrent(){
   const tab = currentTab();
   if(tab === 'detail'){ show(lastTab); return; }
   const fn = RENDERERS[tab];
-  if(fn) fn();
+  if(fn) steady(fn);
 }
 
 // Replace the in-memory copy of `path` with saved data (text) after a failure.

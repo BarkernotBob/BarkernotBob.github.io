@@ -223,7 +223,7 @@ export function markPlace(section, from){
 }
 // Put the first of those cards still on screen back where it was. Does nothing
 // once the tab has changed, while a dialog pins the page, or if you scrolled.
-export function holdPlace(p){ if(window.__noHold !== false) return;
+export function holdPlace(p){
   if(!p || !p.section.isConnected || !p.section.classList.contains('active')) return;
   if(document.documentElement.classList.contains('scroll-locked') || window.scrollY !== p.y) return;
   const byKey = new Map();

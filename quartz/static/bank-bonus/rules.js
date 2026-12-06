@@ -3,6 +3,7 @@ import { esc } from '/static/shared/text.js';
 import { accounts, config, offers } from './store.js';
 import { $, dayNum, fmtDate, modal, money, shiftISO, toast, todayISO } from './ui.js';
 import { saveConfig } from './load.js';
+import { background } from './sync.js';
 import { openPlan, pct } from './hood.js';
 import { clearDaysFor } from './steps.js';
 import { render_offers } from './offers.js';
@@ -491,7 +492,7 @@ export async function ignoreOffer(offerId, person){
   const o = offers.find(x => x.id === offerId);
   if(!o) return;
   config.ignored = {...(config.ignored || {}), [ignoreKey(o, person)]: {on: todayISO(), terms: termsKey(o)}};
-  await saveConfig('Ignore ' + o.institution + (person ? ' for ' + person : ''));
+  background(saveConfig('Ignore ' + o.institution + (person ? ' for ' + person : '')));
   render_offers();
   toast(o.institution + ' ignored' + (person ? ' for ' + person : ''));
 }
@@ -501,7 +502,7 @@ export async function unignoreOffer(offerId, person){
   const ig = {...(config.ignored || {})};
   delete ig[ignoreKey(o, person)];
   config.ignored = ig;
-  await saveConfig('Bring back ' + o.institution + (person ? ' for ' + person : ''));
+  background(saveConfig('Bring back ' + o.institution + (person ? ' for ' + person : '')));
   render_offers();
   toast(o.institution + ' is back in your offers');
 }
@@ -541,7 +542,7 @@ export async function togglePlanInclude(offerId){
   if(!o) return;
   const on = inPlanByHand(o);
   config.planInclude = on ? (config.planInclude || []).filter(id => id !== o.id) : [...(config.planInclude || []), o.id];
-  await saveConfig((on ? 'Take out of the plan: ' : 'Add to the plan: ') + o.institution);
+  background(saveConfig((on ? 'Take out of the plan: ' : 'Add to the plan: ') + o.institution));
   render_offers();
   toast(o.institution + (on ? ' is out of the plan' : ' is in the plan'));
 }
@@ -743,8 +744,12 @@ export function placeInOrder(order, ctx){ return placeLong(order, ctx); }
 // The plan is the same until the data or the day changes, and it takes a moment
 // to work out, so the last one is kept.
 export let planMemo = null;
+// Account fields the plan never reads: ticking a step, a note or a reminder
+// leaves the plan as it was, so those edits don't pay for a rebuild.
+const NOT_PLAN = new Set(['stepsDone', 'tasks', 'reminders', 'notes', 'purchasesMade', 'stepDates', 'snoozed']);
+const planFields = a => { const o = {}; for(const k in a) if(!NOT_PLAN.has(k)) o[k] = a[k]; return o; };
 export function buildPlan(today = todayISO(), H = planHorizon(today)){
-  const sig = today + '|' + H + '|' + JSON.stringify([config, accounts, offers]);
+  const sig = today + '|' + H + '|' + JSON.stringify(config) + JSON.stringify(accounts.map(planFields)) + JSON.stringify(offers);
   if(planMemo && planMemo.sig === sig) return planMemo.plan;
   const plan = isLongTerm() ? buildLongPlan(today, LONG_TRIES, sig, H) : buildPlanNow(today, H);
   planMemo = {sig, plan};

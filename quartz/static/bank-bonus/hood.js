@@ -3,6 +3,7 @@ import { esc } from '/static/shared/text.js';
 import { accounts, offers } from './store.js';
 import { $, fmtDate, modal, money, toast, todayISO, uid } from './ui.js';
 import { saveAccounts, show } from './load.js';
+import { background } from './sync.js';
 import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, ignoreOffer, isBusinessOffer, planSpan, planTotalsHTML, planWindow, rankSettings, reopenRule, timeOverrides } from './rules.js';
 import { render_today } from './today.js';
 import { addAccount, render_planned } from './accounts.js';
@@ -138,11 +139,11 @@ export async function acceptPlanItem(x){
     ddPlan: x.deps.map(d => ({payrollDate: d.payrollDate, amount: d.amount, auto: true})),
   };
   accounts.push(acc);
-  await saveAccounts('Plan: open ' + o.institution + ' (' + x.person + ')');
   render_offers();
   render_planned();
   render_today();
   toast(o.institution + ' added to Planned for ' + fmtDate(x.open));
+  background(saveAccounts('Plan: open ' + o.institution + ' (' + x.person + ')'));
 }
 
 // --------- Getting started and explainers ---------

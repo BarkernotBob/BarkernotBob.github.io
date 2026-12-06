@@ -2,7 +2,7 @@
 import { esc } from '/static/shared/text.js';
 import { accounts, config, offers, setAccounts } from './store.js';
 import { $, confirmModal, fmtDate, fmtMoneyInput, modal, money, parseMoney, shiftISO, toast, toastAction, todayISO, uid } from './ui.js';
-import { reportSaveError, saveBatch } from './sync.js';
+import { background, reportSaveError, saveBatch } from './sync.js';
 import { afterAccountsSaved, lastTab, saveAccounts, show } from './load.js';
 import { REOPEN_FROM, avoidLabel, bonusPurchases, deadlineLine, deadlinesFor, dollars, fillReopenAfter, reopenDate, reopenRule } from './rules.js';
 import { accountSteps, declineCardHTML, todoListHTML } from './steps.js';
@@ -346,7 +346,7 @@ export async function transferMoney(){
   a.stepsDone = {...(a.stepsDone || {}), moveOut: todayISO()};
   render_detail();
   toast('Marked the money as moved out of ' + a.institution);
-  await saveAccounts('Money moved: ' + a.institution);
+  background(saveAccounts('Money moved: ' + a.institution));
 }
 
 export function backFromDetail(){
@@ -356,13 +356,11 @@ export function backFromDetail(){
   show(lastTab);
 }
 
-export async function persistDetail(msg){
-  try {
-    await saveAccounts(msg);
-    render_detail();
-  } catch(e) {
-    toast('Save error: ' + e.message);
-  }
+// Redraw at once and save in the background: a failed save puts the screen
+// back to what is saved and says so.
+export function persistDetail(msg){
+  render_detail();
+  background(saveAccounts(msg));
 }
 
 export async function toggleTask(key){
@@ -518,17 +516,11 @@ export async function moveToOffers(){
     notes: a.notes, status: 'backlog'
   });
   setAccounts(accounts.filter(x => x.id !== editingId));
-  try {
-    await saveBatch(['db/offers.json', 'db/accounts.json'], 'Move account to offers: ' + a.institution);
-    afterAccountsSaved();
-    toast(a.institution + ' moved to Offers');
-    editingId = null;
-    show('offers');
-    return true;
-  } catch(e) {
-    reportSaveError(e);
-    return false;
-  }
+  toast(a.institution + ' moved to Offers');
+  editingId = null;
+  show('offers');
+  background(saveBatch(['db/offers.json', 'db/accounts.json'], 'Move account to offers: ' + a.institution).then(afterAccountsSaved));
+  return true;
 }
 
 export async function deleteAccountDetail(){
@@ -536,14 +528,10 @@ export async function deleteAccountDetail(){
     <div class="row"><button class="sec" data-mcancel>Cancel</button><button class="danger" data-mval="yes">Delete</button></div>`);
   if(ok !== 'yes') return;
   setAccounts(accounts.filter(x => x.id !== editingId));
-  try {
-    await saveAccounts('Delete account');
-    toast('Account deleted');
-    editingId = null;
-    show(lastTab);
-  } catch(e) {
-    toast('Save error: ' + e.message);
-  }
+  toast('Account deleted');
+  editingId = null;
+  show(lastTab);
+  background(saveAccounts('Delete account'));
 }
 
 

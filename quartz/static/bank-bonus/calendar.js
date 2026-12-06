@@ -3,6 +3,7 @@ import { esc } from '/static/shared/text.js';
 import { accounts, config } from './store.js';
 import { $, fmtDate, fmtMoneyInput, modal, money, parseMoney, personChip, reformatMoney, shiftISO, toast, todayISO } from './ui.js';
 import { saveAccounts, saveConfig, show } from './load.js';
+import { background } from './sync.js';
 import { openPlan, pct } from './hood.js';
 import { buildPlan, rankOffer, rankSettings } from './rules.js';
 import { calMonthGrid, isPayday, payState, paycheckAmountOn, usualPaycheckOn } from './paycheck.js';
@@ -131,8 +132,9 @@ export async function setPaydayAmount(iso){
   const bumps = {...(pc.bumps || {})};
   if(amt == null || amt === usual) delete bumps[iso]; else bumps[iso] = amt;
   pc.bumps = bumps;
-  try { await saveConfig('Set paycheck for ' + iso); render_calendar(); toast(amt == null || amt === usual ? 'Back to the usual paycheck' : 'Paycheck set to ' + money(amt)); }
-  catch(e){ toast('Save error: ' + e.message); }
+  render_calendar();
+  toast(amt == null || amt === usual ? 'Back to the usual paycheck' : 'Paycheck set to ' + money(amt));
+  background(saveConfig('Set paycheck for ' + iso));
 }
 
 // Navigate from calendar-sourced detail back to the exact calendar month.

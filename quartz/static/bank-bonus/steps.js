@@ -2,7 +2,7 @@
 import { esc } from '/static/shared/text.js';
 import { accounts, config } from './store.js';
 import { $, confirmModal, el, fmtDate, modal, money, shiftISO, toast, todayISO } from './ui.js';
-import { reportSaveError } from './sync.js';
+import { background } from './sync.js';
 import { saveAccounts, show } from './load.js';
 import { addMonthsISO, avoidLabel, bonusPurchases, deadlinesFor, dollars, eligibility, fillReopenAfter, isoDiff, rankOffer, rankSettings, timeOverrides } from './rules.js';
 import { futureReminders } from './opening.js';
@@ -167,10 +167,10 @@ export async function markStep(el, accountId, stepId){
     a.stepsDone = {...(a.stepsDone || {}), [stepId]: today};
     if(stepId === 'dd' && !a.dates.firstDD) a.dates.firstDD = today;
   }
-  await saveAccounts('Step done: ' + a.institution);
   if(editingId === accountId) render_detail();
   else settleRow(el, 'Done');
   render_today_badge();
+  background(saveAccounts('Step done: ' + a.institution));
 }
 export async function undoStep(el, accountId, stepId){
   const a = accounts.find(x => x.id === accountId);
@@ -182,8 +182,8 @@ export async function undoStep(el, accountId, stepId){
     if(a.stepsDone) delete a.stepsDone[stepId];
     if(a.tasks && a.tasks[stepId]) a.tasks[stepId] = false;
   }
-  await saveAccounts('Step undone: ' + a.institution);
   render_detail();
+  background(saveAccounts('Step undone: ' + a.institution));
 }
 export async function addPurchase(el, accountId, delta){
   const a = accounts.find(x => x.id === accountId);
@@ -194,15 +194,16 @@ export async function addPurchase(el, accountId, delta){
   if(need && a.purchasesMade >= need){ if(!stepsDone.purchases) stepsDone.purchases = todayISO(); }
   else delete stepsDone.purchases;
   a.stepsDone = stepsDone;
-  await saveAccounts('Purchases: ' + a.institution);
   if(editingId === accountId) render_detail(); else render_today();
+  background(saveAccounts('Purchases: ' + a.institution));
 }
 export function setDDMethod(el, accountId){
   const a = accounts.find(x => x.id === accountId);
   if(!a) return;
   const v = el.value;
   if(v === 'switch' || v === 'manual') a.ddMethod = v; else delete a.ddMethod;
-  saveAccounts('DD method: ' + a.institution).then(() => render_detail()).catch(reportSaveError);
+  render_detail();
+  background(saveAccounts('DD method: ' + a.institution));
 }
 export function stepWhen(st, today){
   if(st.done) return `done ${fmtDate(st.done)}`;
@@ -293,9 +294,9 @@ export async function markDeclined(){
   const why = await askDeclineReason(a.institution);
   if(!why) return;
   applyDecline(a, why);
-  await saveAccounts('Declined: ' + a.institution);
   toast(declineToast(a));
   render_detail();
+  background(saveAccounts('Declined: ' + a.institution));
 }
 export function declineCardHTML(a){
   if(a.status !== 'declined') return '';

@@ -45,7 +45,25 @@ export const STORE = {
 export const LKEY = path => 'bb_local_' + path;   // localStorage key for a data file
 
 export const API = 'https://api.github.com';
-export const DB = {};
+// The last copy of each file read from or written to GitHub, kept in this
+// browser so the app opens at once from it while the fresh copy loads.
+// Writing to DB keeps it current: every read and save records its sha there.
+export const CKEY = path => 'bb_cache_' + LS.repo + '|' + path;
+export const CACHE = {
+  get(path){
+    try { const c = JSON.parse(localStorage.getItem(CKEY(path)) || 'null'); return c && c.sha && typeof c.text === 'string' ? c : null; }
+    catch(_){ return null; }
+  },
+  clear(){ Object.keys(localStorage).filter(k => k.startsWith('bb_cache_')).forEach(k => localStorage.removeItem(k)); },
+};
+export const DB = new Proxy({}, {
+  set(t, path, v){
+    t[path] = v;
+    if(STORE.mode === 'github' && v && v.sha && typeof v.base === 'string')
+      try { localStorage.setItem(CKEY(path), JSON.stringify({sha: v.sha, text: v.base})); } catch(_){}
+    return true;
+  },
+});
 
 
 // The data every screen reads. Other modules replace it through these setters,

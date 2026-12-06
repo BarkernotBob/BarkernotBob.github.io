@@ -2,7 +2,8 @@
 import { esc } from '/static/shared/text.js';
 import { accounts, config, offers } from './store.js';
 import { $, el, fmtDate, modal, shiftISO, toast, todayISO } from './ui.js';
-import { afterAccountsSaved, saveAccounts } from './load.js';
+import { saveAccounts } from './load.js';
+import { background } from './sync.js';
 import { buildPlan, eligibility, offerPeople } from './rules.js';
 import { accountSteps, applyDecline, askDeclineReason, clearDaysFor, declineToast } from './steps.js';
 import { render_today, render_today_badge } from './today.js';
@@ -132,9 +133,8 @@ export async function approvedFlow(accountId){
       else { delete doneMap[s.id]; if(cur.tasks && cur.tasks[s.id]) cur.tasks[s.id] = false; }
     });
     cur.stepsDone = doneMap;
-    await saveAccounts('Opened: ' + cur.institution);
-    afterAccountsSaved();
     render_today();
+    background(saveAccounts('Opened: ' + cur.institution));
     await futureReminders(accountId);
     return;
   }
@@ -168,9 +168,9 @@ export async function futureReminders(accountId){
   });
   if(changed){
     if(Object.keys(pins).length) cur.stepDates = pins; else delete cur.stepDates;
-    await saveAccounts('Reminders: ' + cur.institution);
     render_today();
     if(editingId === accountId) render_detail();
+    background(saveAccounts('Reminders: ' + cur.institution));
   }
   toast(`Reminders set for ${cur.institution}`);
 }
@@ -182,9 +182,9 @@ export async function snoozeStep(el, accountId, stepId){
     <div class="row"><button class="sec" data-mval="1">Tomorrow</button><button class="sec" data-mval="3">In 3 days</button><button class="sec" data-mval="7">Next week</button></div>`);
   if(!n) return;
   a.snoozed = {...(a.snoozed || {}), [stepId]: shiftISO(todayISO(), Number(n))};
-  await saveAccounts('Snoozed: ' + a.institution);
   render_today();
   render_today_badge();
+  background(saveAccounts('Snoozed: ' + a.institution));
 }
 // An application you're waiting on: Today asks whether the bank approved it.
 export async function approveApplied(el, accountId){
@@ -192,9 +192,8 @@ export async function approveApplied(el, accountId){
   if(!a || a.status !== 'planned') return;
   a.status = 'open';
   a.dates.opened = todayISO();
-  await saveAccounts('Approved: ' + a.institution);
-  afterAccountsSaved();
   render_today();
+  background(saveAccounts('Approved: ' + a.institution));
   await approvedFlow(accountId);
 }
 export async function declineApplied(el, accountId){
@@ -203,8 +202,7 @@ export async function declineApplied(el, accountId){
   const why = await askDeclineReason(a.institution);
   if(!why) return;
   applyDecline(a, why);
-  await saveAccounts('Declined: ' + a.institution);
-  afterAccountsSaved();
   render_today();
   toast(declineToast(a));
+  background(saveAccounts('Declined: ' + a.institution));
 }

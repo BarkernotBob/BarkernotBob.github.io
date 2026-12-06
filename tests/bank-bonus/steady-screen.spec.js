@@ -71,9 +71,10 @@ test('a synced device that opens from its kept copy keeps your place when a newe
   const offersText = manyOffers()
   const { mock } = await bootSynced(page, { prepare: (m) => m.injectRemote({ 'db/offers.json': offersText }) })
   await goTab(page, 'offers')
-  // Another device changes the first offer's notes (a taller card above).
+  // Another device adds a long note to the top card, so a card above gets taller.
+  const first = (await page.locator('#section-offers .offer-card').first().locator('.card-title').innerText()).split('\n')[0].trim()
   const changed = JSON.parse(offersText)
-  changed[0].notes = 'A long note\n'.repeat(8)
+  changed.find((o) => o.institution === first).notes = 'A long note. '.repeat(40)
   mock.injectRemote({ 'db/offers.json': JSON.stringify(changed, null, 2) })
   let release
   const held = new Promise((r) => { release = r })

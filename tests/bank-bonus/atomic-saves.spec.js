@@ -111,8 +111,9 @@ test('local mode: moving an account back to Offers saves both files', async ({ p
   const { errors } = await bootApp(page)
   await goTab(page, 'planned')
   await page.locator('#section-planned').getByText('Planned Provident').first().click()
-  await page.getByRole('button', { name: 'Move to Offers' }).click()
-  await page.locator('.modal-ov').getByRole('button', { name: 'Move to Offers' }).click()
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.locator('.modal-ov').getByRole('button', { name: 'Move back to Offers' }).click()
+  await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Move to Offers' }).click()
   await expect.poll(() => page.evaluate(() =>
     JSON.parse(localStorage.getItem('bb_local_db/accounts.json')).some((a) => a.id === 'a_planned_1'))).toBe(false)
   const offers = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/offers.json')))

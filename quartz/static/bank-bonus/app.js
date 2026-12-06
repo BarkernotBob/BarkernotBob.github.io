@@ -55,7 +55,7 @@ import { addAccount, openPlanned, quickUpdateDate, setPersonFilter, setSearchFil
 import { addOffer, addWaiverRow, deleteOffer, editOffer, editReopenRule, editTimeTotal, promoteOffer, removeWaiverRow, waiverTypeChange } from './offers.js';
 import { backToCalendar, calDay, calJumpUpcoming, calNav, calToday, shiftMonth, showCalTotalDD, showOverAllocated } from './calendar.js';
 import { addPaycheckAmount, addPerson, enableNotifications, exportData, importData, removePaycheckAmount, removePerson, saveMe, savePaycheckSettings, saveRankingSettings, saveSettings, saveState, setReportPerson, testNotification } from './settings.js';
-import { addDD, addReminder, backFromDetail, closeAccountDetail, deleteAccountDetail, deleteDD, deleteReminder, editAccount, moveToOffers, onStatusSelectChange, saveAccountDetail, suggestDD, toggleReminderDetail, toggleTask } from './detail.js';
+import { addDD, addReminder, autosaveDetail, backFromDetail, closeAccountDetail, deleteAccountDetail, deleteDD, deleteReminder, detailMore, editAccount, moveToOffers, onStatusSelectChange, saveAccountDetail, setDetailTab, suggestDD, toggleAddDD, toggleAddReminder, toggleEditTerms, toggleReminderDetail, toggleTask, transferMoney } from './detail.js';
 
 // Initialize — apply theme, then load (local-first; no sign-in round-trip).
 // Once data is in, fire the on-open badge + notification nudge.
@@ -151,6 +151,13 @@ const ACTIONS = {
   closeAccountDetail: () => closeAccountDetail(),
   deleteAccountDetail: () => deleteAccountDetail(),
   moveToOffers: () => moveToOffers(),
+  detailTab: (el, t) => setDetailTab(t),
+  editDetailTerms: () => toggleEditTerms(),
+  toggleAddReminder: () => toggleAddReminder(),
+  toggleAddDD: () => toggleAddDD(),
+  autosaveDetail: () => autosaveDetail(),
+  detailMore: () => detailMore(),
+  transferMoney: () => transferMoney(),
   saveSettings: () => saveSettings(),
   savePaycheckSettings: () => savePaycheckSettings(),
   saveRankingSettings: () => saveRankingSettings(),

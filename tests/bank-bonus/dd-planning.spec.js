@@ -26,7 +26,8 @@ async function suggest(page, institution) {
   const tab = (await store(page, 'accounts.json')).find((x) => x.institution === institution).status
   await goTab(page, tab === 'open' ? 'active' : 'planned')
   await page.locator(`#section-${tab === 'open' ? 'active' : 'planned'} .card`, { hasText: institution }).locator('.card-title').click()
-  await page.getByRole('button', { name: 'Auto-suggest' }).click()
+  await page.locator('#section-detail').getByRole('tab', { name: 'Money' }).click()
+  await page.getByRole('button', { name: 'Plan for me' }).click()
 }
 const totalsByDay = (accounts) => {
   const t = {}
@@ -77,8 +78,8 @@ test('deposits set by hand stay put and use up their payday', async ({ page }) =
   await suggest(page, 'New Bank')
   await expect.poll(() => plan(page, 'a_new')).toEqual([['2026-12-18', 200, true], ['2027-01-01', 800, true]])
   expect(await plan(page, 'a_hand')).toEqual([['2026-12-18', 1800, false]])
-  await expect(page.locator('#section-detail')).toContainText('$200.00 on')
-  await page.locator('#section-detail .card').filter({ has: page.locator('.card-header', { hasText: 'Direct Deposit Plan' }) }).last().screenshot({ path: path.join(__dirname, 'screenshots', 'dd-detail.png') })
+  await expect(page.locator('#section-detail .dd-card')).toContainText('$200 · suggested')
+  await page.locator('#section-detail .dd-card').screenshot({ path: path.join(__dirname, 'screenshots', 'dd-detail.png') })
 })
 
 test('suggestions never land on a payday that has passed', async ({ page }) => {

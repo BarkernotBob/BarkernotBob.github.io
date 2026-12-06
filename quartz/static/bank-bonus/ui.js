@@ -83,6 +83,20 @@ export function toast(msg, ms=2600){
   t._t = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+// A message with one button (Retry), up longer than a plain toast. The next
+// toast() replaces it, button and all.
+export function toastAction(msg, label, fn, ms=12000){
+  const t = $('#toast');
+  t.textContent = msg + ' ';
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'toast-btn'; b.textContent = label;
+  b.addEventListener('click', () => { t.classList.remove('show'); fn(); });
+  t.appendChild(b);
+  t.classList.add('show');
+  clearTimeout(t._t);
+  t._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
 // --------- Theme (light / dark) ---------
 export const THEME_ICON = {
   sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
@@ -135,7 +149,7 @@ export function showShortcuts(){
     <table class="sc-table" style="width:100%;font-size:13px">
       <tr><td><kbd>T</kbd><kbd>A</kbd><kbd>P</kbd><kbd>O</kbd><kbd>C</kbd><kbd>R</kbd><kbd>S</kbd></td><td>Go to Today, Accounts, Planned accounts, Offers, Calendar, Reports, Settings</td></tr>
       <tr><td><kbd>n</kbd></td><td>New account (Accounts) or offer (Offers)</td></tr>
-      <tr><td><kbd>s</kbd></td><td>Save changes (while editing an account)</td></tr>
+      <tr><td><kbd>s</kbd></td><td>Save now (an account saves as you go)</td></tr>
       <tr><td><kbd>e</kbd></td><td>Edit — focus the first field (while editing an account)</td></tr>
       <tr><td><kbd>/</kbd></td><td>Focus the search box (Accounts)</td></tr>
       <tr><td><kbd>Esc</kbd></td><td>Exit a text field, close a dialog, or go back from an account</td></tr>

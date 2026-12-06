@@ -64,15 +64,18 @@ test('the account page shows its steps; DD method, purchases and undo are saved'
   await expect(steps).toContainText('Deposits can start the next payday.')
   await expect.poll(async () => (await stored(page)).find((a) => a.id === 'a_new').ddMethod).toBe('switch')
 
-  await steps.locator('.step-row[data-step="purchases"]').getByRole('button', { name: '+1 (0 of 3)' }).click()
-  await expect(steps.locator('.step-row[data-step="purchases"]').getByRole('button')).toHaveText('+1 (1 of 3)')
+  await expect(steps.locator('.step-row[data-step="purchases"]')).toContainText('0 of 3 made')
+  await steps.locator('.step-row[data-step="purchases"]').getByRole('button', { name: 'Add a purchase' }).click()
+  await expect(steps.locator('.step-row[data-step="purchases"]')).toContainText('1 of 3 made')
   await expect.poll(async () => (await stored(page)).find((a) => a.id === 'a_new').purchasesMade).toBe(1)
 
   const est = steps.locator('.step-row[data-step="estatements"]')
-  await est.getByRole('button', { name: 'Done' }).click()
+  await est.getByRole('button', { name: 'Done: Turn on e-statements' }).click()
+  // Finished steps fold under "N done".
+  await steps.locator('.steps-done summary').click()
   await expect(est).toContainText('done 12/12/26')
-  await est.getByRole('button', { name: 'Undo' }).click()
-  await expect(est.getByRole('button', { name: 'Done' })).toBeVisible()
+  await est.getByRole('button', { name: 'Undo: Turn on e-statements' }).click()
+  await expect(est.getByRole('button', { name: 'Done: Turn on e-statements' })).toBeVisible()
   await expect.poll(async () => (await stored(page)).find((a) => a.id === 'a_new').stepsDone).toEqual({})
   expect(errors, errors.join('\n')).toEqual([])
 })

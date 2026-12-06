@@ -116,7 +116,12 @@ export function accountSteps(a, opts = {}){
   // Moving money out follows the ranking's pick: sweeping early gets its own
   // reminder on the earliest safe day; leaving it in folds it into closing.
   let fold = r.mode !== 'sweep';
-  if(!fold){
+  // "Transfer money" on the account page records the money as moved even when
+  // the plan folds it into closing; then it's its own step, and closing is just closing.
+  if(fold && done.moveOut){
+    add('moveOut', 'Transfer money to your main bank account', closeOn, done.moveOut, {min: M.transfer});
+    fold = false;
+  } else if(!fold){
     const lastDD = (a.ddPlan || []).map(x => x.payrollDate).filter(Boolean).sort().pop() || d.firstDD || opened;
     let outOn = dl.minBalUntil && dl.minBalUntil > lastDD ? dl.minBalUntil : lastDD;
     if(outOn > closeOn) outOn = closeOn;
@@ -206,29 +211,44 @@ export function stepWhen(st, today){
   const n = isoDiff(today, st.due);
   return n < 0 ? `${-n === 1 ? '1 day' : -n + ' days'} overdue` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `by ${fmtDate(st.due)}`;
 }
-export function stepsCardHTML(a){
+// The account page's checklist (Isaiah's account page, Dec 6): what's next on
+// top, each with a round check; finished steps fold under "N done". Every
+// step stays in the page (the done ones inside the fold), each a .step-row.
+export function todoListHTML(a){
   const today = todayISO();
   const steps = accountSteps(a);
   if(!steps.length) return '';
-  const canDate = a.status === 'open' && a.dates.opened;
-  let html = `<div class="card steps-card"><div class="card-header steps-head"><span>Steps</span>${canDate ? `<button class="sec step-btn" data-action="futureReminders" data-a1="${esc(a.id)}">Change dates</button>` : ''}</div>`;
-  steps.forEach(st => {
+  const next = steps.filter(st => !st.done), done = steps.filter(st => st.done);
+  const row = st => {
     const late = !st.done && st.due && st.due < today && st.due >= STEPS_FROM;
-    let act = '';
-    if(st.done && st.id === 'purchases') act = `<button class="sec step-btn" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="-1">−1 (${st.made} of ${st.count})</button>`;
-    else if(st.done) act = st.id === 'open' || st.id === 'bonus' || st.id === 'close' ? '' : `<button class="sec step-btn" data-action="undoStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}">Undo</button>`;
-    else if(st.id === 'purchases') act = `<button class="sec step-btn" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="1">+1 (${st.made} of ${st.count})</button>`;
-    else if(st.id === 'open') act = a.status === 'planned' ? `<button class="sec step-btn" data-action="markStep" data-a1="${esc(a.id)}" data-a2="open">Opened</button>` : '';
-    else act = `<button class="sec step-btn" data-action="markStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}">Done</button>`;
-    html += `<div class="step-row${st.done ? ' step-done' : ''}" data-step="${esc(st.id)}">
-      <div class="step-text"><span class="step-label">${esc(st.label)}</span> <span class="step-when${late ? ' late' : ''}">${esc(stepWhen(st, today))}</span>${!st.done && st.min ? `<span class="step-min"> · about ${esc(fmtMinutes(st.min))}</span>` : ''}</div>${act}</div>`;
+    const lab = esc(st.label);
+    let check;
+    if(st.done){
+      if(st.id === 'open' || st.id === 'bonus' || st.id === 'close') check = `<span class="step-check on" aria-hidden="true">✓</span>`;
+      else if(st.id === 'purchases') check = `<button class="step-check on" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="-1" aria-label="Take back a purchase">✓</button>`;
+      else check = `<button class="step-check on" data-action="undoStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}" aria-label="Undo: ${lab}">✓</button>`;
+    }
+    else if(st.id === 'close') check = `<button class="step-check" data-action="closeAccountDetail" aria-label="Done: ${lab}"></button>`;
+    else if(st.id === 'open' && a.status !== 'planned') check = `<span class="step-check" aria-hidden="true"></span>`;
+    else check = `<button class="step-check" data-action="markStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}" aria-label="Done: ${lab}"></button>`;
+    const bits = [];
+    if(st.id === 'purchases') bits.push(`${st.made} of ${st.count} made`);
+    if(!st.done && st.min) bits.push(`about ${fmtMinutes(st.min)}`);
+    const plus = !st.done && st.id === 'purchases'
+      ? `<button class="sec step-btn" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="1" aria-label="Add a purchase">+1</button>` : '';
+    let html = `<div class="step-row${st.done ? ' step-done' : ''}" data-step="${esc(st.id)}">${check}
+      <div class="step-text"><span class="step-label">${lab}</span> <span class="step-when${late ? ' late' : ''}">${esc(stepWhen(st, today))}${bits.length ? `<span class="step-min"> · ${esc(bits.join(' · '))}</span>` : ''}</span></div>${plus}</div>`;
     if(st.pickMethod && !st.done){
       html += `<div class="step-sub"><select data-change="setDDMethod" data-a1="${esc(a.id)}" aria-label="How direct deposit is set up">
         <option value="">How is it set up?</option>
         ${Object.entries(DD_METHODS).map(([k, v]) => `<option value="${k}" ${a.ddMethod === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
       </select> <span class="step-hint">${a.ddMethod === 'switch' ? 'Deposits can start the next payday.' : `Payroll needs about ${clearDaysFor(a)} days to switch over.`}</span></div>`;
     }
-  });
+    return html;
+  };
+  let html = `<div class="card steps-card todo-list"><div class="acct-sec">${next.length ? 'Next up' : 'All done'}</div>`;
+  html += next.map(row).join('');
+  if(done.length) html += `<details class="steps-done"><summary>${done.length} done</summary>${done.map(row).join('')}</details>`;
   return html + '</div>';
 }
 
@@ -281,5 +301,5 @@ export function declineCardHTML(a){
   if(a.status !== 'declined') return '';
   const r = DECLINE_REASONS[a.declineReason] || DECLINE_REASONS.other;
   return `<div class="card decline-card"><div class="card-header">Declined ${esc(fmtDate(a.dates.declined) || '')}</div>
-    <p class="plan-text">${esc(r[0])}. ${a.dates.reopenAfter ? `Try again from ${esc(fmtDate(a.dates.reopenAfter))} (Reopen After below).` : 'No retry date set.'}</p></div>`;
+    <p class="plan-text">${esc(r[0])}. ${a.dates.reopenAfter ? `Try again from ${esc(fmtDate(a.dates.reopenAfter))} (the date is on the Money tab).` : 'No retry date set.'}</p></div>`;
 }

@@ -30,7 +30,9 @@ test('ignoring offers one after another keeps the next one in the same place', a
     const target = cards.nth(3)
     const name = (await target.locator('.card-title').innerText()).split('\n')[0].trim()
     const top = await target.evaluate((c) => c.getBoundingClientRect().top)
-    await target.getByRole('button', { name: 'Ignore', exact: true }).click()
+    // A plain click from the page: Playwright's own click may scroll first to
+    // clear the tab bar, which would move the card before it's measured.
+    await target.getByRole('button', { name: 'Ignore', exact: true }).evaluate((b) => b.click())
     await expect(page.locator('#section-offers .offer-ignored', { hasText: name })).toHaveCount(1)
     await frame(page)
     const now = await cards.nth(3).evaluate((c) => c.getBoundingClientRect().top)

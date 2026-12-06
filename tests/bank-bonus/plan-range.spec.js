@@ -7,7 +7,7 @@ const { bootApp, goTab } = require('./support/boot')
 // Openbank One ($300) and Second Savings ($500); Planned Provident ($200) is
 // planned for Sep 4; the plan suggests Testbank & Trust for Me and Sam ($500
 // each) and Fixture FCU for Me and Sam ($300 each), all on Nov 26 except
-// Testbank for Sam, which waits for the Dec 18 paycheck and opens Dec 19.
+// Testbank for Sam, which opens Dec 12 to join the Jan 15 paycheck.
 
 async function boot(page) {
   await page.clock.setFixedTime(new Date('2026-11-26T17:00:00Z'))

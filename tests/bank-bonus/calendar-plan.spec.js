@@ -6,7 +6,7 @@ const { bootApp, goTab } = require('./support/boot')
 // accounts"). Worked out for the fixtures on Nov 26, 2026 (the plan spec has the
 // same openings): Testbank & Trust for Me and Fixture FCU for Me and Sam open
 // Nov 26 and fill the Dec 18 payday ($1,250 + $500 + $250 of $2,000). Testbank
-// for Sam waits for that paycheck to post and opens Dec 19 (Dec 5 rule).
+// for Sam opens Dec 12, the first day its deposit joins the Jan 15 paycheck.
 // Testbank for Me is due 60 days in (Jan 25), its bonus posts 30 days later and
 // it can close the same day (Feb 24), when Fixture FCU's 90 days are due.
 // The Planned Provident account (planned for Sep 4) shows its own dates too.

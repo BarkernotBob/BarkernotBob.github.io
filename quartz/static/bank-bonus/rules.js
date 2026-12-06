@@ -590,9 +590,11 @@ export function floatSchedule(today, days){
 // can ("I'm just delaying opening until I can combine the step of opening and
 // applying the money towards the next paycheck"). Payroll only takes "starting
 // today" changes, so a deposit is one amount every paycheck from then until the
-// total is in, then turned off. No new direct-deposit account opens while an
-// earlier one's first paycheck hasn't posted ("I won't open any accounts until
-// after that paycheck goes through. So Saturday or later."). The one exception
+// total is in, then turned off. Openings overlap (his ask, Dec 6: "banks can
+// still be opened in any window. It's just knowing that the paycheck where
+// they're going to become applicable is always at least 21 days out"), so an
+// account can open in any pay period while earlier ones wait on their first
+// paycheck. The one exception
 // is fixed, not judged: an offer that ends before any paycheck can take its
 // deposit may open early, and the plan says so.
 export function ddClear(){
@@ -631,28 +633,8 @@ export function planDepositsFor(o, open, alloc, late = false){
   }
   return null;
 }
-// Whether a new direct-deposit account may open on `open`: every other one has
-// either opened the same day (one batch, one paycheck) or keeps clear of this
-// batch's paycheck: one opened earlier has had its first paycheck post before
-// this day, and one opened later opens after this batch's paycheck posts.
-export function batchClear(open, items, pending){
-  const target = ddTarget(open);
-  const ok = x => x.open === open || (x.open < open ? x.first < open : target < x.open);
-  return pending.every(ok) && items.every(x => !x.batch || ok({open: x.open, first: x.deps[0].payrollDate}));
-}
-// Accounts you have, open or planned, whose first paycheck deposit is still to come.
-export function pendingBatches(today){
-  const out = [];
-  accounts.forEach(a => {
-    if(!a || (a.status !== 'open' && a.status !== 'planned')) return;
-    const d = a.dates || {}, open = d.opened || d.plannedOpen;
-    const deps = (a.ddPlan || []).filter(x => x.payrollDate && (x.amount || 0) > 0).map(x => x.payrollDate).sort();
-    if(open && deps.length && deps[0] >= today) out.push({open, first: deps[0]});
-  });
-  return out;
-}
 // The days the plan tries, as days from today: today, the day after each
-// payday (when a batch's paycheck has posted), and the first and last days a
+// payday, and the first and last days a
 // deposit set up then joins each payday (the last gives the most time to meet
 // the terms).
 export function planDays(today, H){
@@ -712,7 +694,6 @@ export function fitAt(c, t0, F, alloc, items, ctx, late = false){
   }
   const biz = isBusinessOffer(o);
   const batch = !biz && (o.directDepositTotal || 0) > 0;
-  if(batch && !late && !batchClear(open, items, ctx.pending)) return null;
   const deps = biz ? [] : planDepositsFor(o, open, alloc, late);
   if(!deps) return null;
   const extra = (r.extraDeps || []).map(x => ({payrollDate: shiftISO(open, x.day), amount: x.amt}));
@@ -793,7 +774,7 @@ export function planContext(today, H){
   accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
   return {today, H, span, PS, S, F0: floatSchedule(today, span), alloc0,
     interval: (config.paycheck || {}).intervalDays || 14,
-    days: planDays(today, H), pending: pendingBatches(today)};
+    days: planDays(today, H)};
 }
 export function buildPlanNow(today, H){
   const ctx = planContext(today, H);

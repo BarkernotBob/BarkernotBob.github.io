@@ -220,6 +220,20 @@ on another; it comes up when he answers. Not a restatement of the issue. Each
 one he can answer in a sentence. That comment is what his grilling chat starts
 from.
 
+Split that comment the way `/backlog-grill` does: obvious calls go under
+**Taking these unless you object**, one line each; only real decisions get a
+number. End it with: "Reply here with your answers, or just `ok` to take every
+recommendation."
+
+**Answered on the issue.** Before ranking, list open `needs-grilling` issues
+whose newest comment is from BarkernotBob and is newer than your questions
+comment. For each: his reply answers the numbered questions (`ok` or 👍 accepts
+every recommendation; anything he didn't mention takes the recommendation).
+If the reply settles everything, rewrite the issue body in the Planned change
+shape (as `/backlog-grill` does), remove `needs-grilling`, and rank it with
+tonight's items. If it opens a new question, ask it in a fresh comment and
+leave the label.
+
 ### The worker prompt
 
 Each prompt must stand alone:

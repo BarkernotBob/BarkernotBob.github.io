@@ -636,3 +636,35 @@ describe("ideas kept from /triage", () => {
     assert.match(grill, /Not in this change/)
   })
 })
+
+// Regression: 2026-12-07 every repo with no CLAUDE.md failed "merge-your-own-PRs".
+// On a 404, gh prints GitHub's error JSON to stdout, so the installer took that
+// as a sha, then base64-decoded the error as if it were the file.
+describe("install.sh merge rule", () => {
+  test("a repo with no CLAUDE.md gets one created with the rule", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "merge-rule-"))
+    const calls = path.join(tmp, "calls.txt")
+    fs.writeFileSync(
+      path.join(tmp, "gh"),
+      `#!/bin/bash
+echo "$*" >> "${calls}"
+if [[ "$*" == *"--method PUT"* ]]; then exit 0; fi
+echo '{"message":"Not Found","status":"404"}'; exit 1
+`,
+      { mode: 0o755 },
+    )
+    const install = fs.readFileSync(path.join(here, "install.sh"), "utf8")
+    const fn = install.match(/^install_merge_rule\(\) \{[\s\S]*?^\}$/m)![0]
+    const out = execFileSync(
+      "bash",
+      ["-c", `HERE="${here}"; work="${tmp}"; failed=0\n${fn}\ninstall_merge_rule BarkernotBob/demo; echo "failed=$failed"`],
+      { env: { ...process.env, PATH: `${tmp}:${process.env.PATH}` }, encoding: "utf8" },
+    )
+    assert.match(out, /merge-your-own-PRs - added/)
+    assert.match(out, /failed=0/)
+    const put = fs.readFileSync(calls, "utf8").split("\n").find((l) => l.includes("--method PUT"))!
+    assert.doesNotMatch(put, /sha=/)
+    const content = put.match(/content=(\S+)/)![1]
+    assert.match(Buffer.from(content, "base64").toString("utf8"), /merge/i)
+  })
+})

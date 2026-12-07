@@ -15,7 +15,8 @@ import os
 import re
 import sys
 
-MARKER = "Merge your own PRs"
+# The global CLAUDE.md words the same rule as "PRs merge themselves".
+MARKERS = ("Merge your own PRs", "PRs merge themselves")
 RULE = (
     "- **Merge your own PRs.** Once CI is green (or the repo has no CI) and "
     "there's no merge conflict, squash-merge the PR and delete its branch — "
@@ -25,7 +26,7 @@ RULE = (
 
 
 def add_rule(text: str) -> str | None:
-    if MARKER in text:
+    if any(m in text for m in MARKERS):
         return None
     lines = text.splitlines(True)
     # Prefer the first heading about git: add the rule to the end of its list.

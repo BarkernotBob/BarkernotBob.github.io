@@ -621,6 +621,13 @@ describe("merge_rule.py", () => {
     assert.equal(status, 2)
     assert.equal(out, "")
   })
+
+  // Regression: 2026-12-07 the installer re-added a duplicate rule to the
+  // global CLAUDE.md, which words it "PRs merge themselves".
+  test("treats the global wording as the rule already being there", () => {
+    const { status } = run("## Git\n- **PRs merge themselves.** Watch CI.\n")
+    assert.equal(status, 2)
+  })
 })
 
 // Isaiah, 2026-10-05: dropped Matt Pocock's /triage, keeping its two ideas here.

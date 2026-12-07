@@ -131,7 +131,9 @@ install_forms() {
 install_merge_rule() {
   repo="$1"
   rm -f "$work/claude.in" "$work/claude.out"
-  sha=$(gh api "repos/$repo/contents/CLAUDE.md" --jq .sha 2>/dev/null)
+  # gh prints GitHub's error body to stdout on a 404, so a missing CLAUDE.md
+  # must be judged by the exit code, not by whether anything came back.
+  sha=$(gh api "repos/$repo/contents/CLAUDE.md" --jq .sha 2>/dev/null) || sha=""
   if [ -n "$sha" ]; then
     gh api "repos/$repo/contents/CLAUDE.md" --jq .content 2>/dev/null \
       | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' \

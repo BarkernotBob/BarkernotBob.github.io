@@ -41,6 +41,13 @@ your recommended answer on each. Hold back a question only when an answer you
 haven't heard yet could change it or make it moot; it goes in a later round.
 This gets answered on a phone, so keep each question short.
 
+Most questions don't need asking. When your recommendation is one Isaiah would
+almost certainly accept (a sensible default, a convention, an implementation
+detail), don't ask it: put it under **Taking these unless you object**, one line
+each, and treat it as decided if he doesn't push back. Only real decisions get a
+number: scope, behavior he'll see, money, anything hard to undo. A round of
+eight questions where six are obvious becomes two questions and six one-liners.
+
 Cover these, in this order. A question that can make the ones after it moot
 (like "does something already do this?") blocks them, so they wait for its
 answer:

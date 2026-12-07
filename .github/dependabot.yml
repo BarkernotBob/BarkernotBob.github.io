@@ -8,8 +8,13 @@
 #     no to without also rejecting everything else
 #   - security fixes arrive on their own, so they're never buried in a big batch
 #
-# Anything NOT matched by a group gets its own separate proposal. That is
-# deliberate — see the note under each ecosystem.
+# Major-version (breaking) updates are not proposed at all. They piled up
+# unanswered (14 open PRs from Aug to Dec 2026), so they're ignored; security
+# fixes still arrive whatever their size. Take a major on purpose when a feature
+# needs it.
+#
+# Every proposal that passes the site checks merges itself: see the
+# `dependabot-merge` job in .github/workflows/site-checks.yml.
 
 version: 2
 updates:
@@ -20,8 +25,11 @@ updates:
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 10
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       # Security fixes. Own proposal, never mixed in with feature updates, so
       # an urgent fix is never gated behind reviewing something risky.
@@ -38,10 +46,6 @@ updates:
           - "patch"
         patterns:
           - "*"
-    # NOTE: major-version updates are intentionally left UNGROUPED. Ungrouped
-    # updates get one proposal each, which is exactly what we want for the
-    # breaking ones — a TypeScript 5 -> 7 jump should be its own yes/no, not
-    # one line in a batch of 26. (That batch was PR #88, closed 2026-08-08.)
 
   # ─────────────────────────────────────────────────────────────────────────
   # GitHub Actions — the tools that BUILD AND PUBLISH the site when
@@ -50,8 +54,11 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 10
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       ci-security:
         applies-to: "security-updates"
@@ -64,7 +71,3 @@ updates:
           - "patch"
         patterns:
           - "*"
-    # Same rule as above: major bumps arrive individually. This matters more
-    # here than for npm — a bad `actions/deploy-pages` bump takes the live site
-    # down, and you want to be able to reject that one without also rejecting
-    # the four harmless ones next to it.

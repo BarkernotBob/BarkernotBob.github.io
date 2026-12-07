@@ -14,6 +14,11 @@ on:
       - "tests/workflow/site-content.test.mts"
       - "tests/workflow/built-site.test.mts"
       - ".github/workflows/site-checks.yml"
+      # Dependency updates (dependabot) must run the checks, so they can merge
+      # themselves on green.
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/**"
 
 permissions:
   contents: read
@@ -52,3 +57,32 @@ jobs:
         run: npx quartz build
       - name: Built-site checks
         run: npx tsx --test tests/workflow/built-site.test.mts
+
+  # Dependabot proposals merge themselves once every other check on the PR has
+  # passed (this one plus the app tests). Nobody has to click anything.
+  dependabot-merge:
+    needs: site
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PR: ${{ github.event.pull_request.html_url }}
+    steps:
+      - name: Wait for the other checks, then merge
+        run: |
+          for i in $(seq 1 60); do
+            others=$(gh pr checks "$PR" --json name,bucket \
+              --jq '[.[] | select(.name != "dependabot-merge")]')
+            if echo "$others" | jq -e 'any(.bucket == "fail" or .bucket == "cancel")' >/dev/null; then
+              echo "A check failed; leaving the PR open."; exit 1
+            fi
+            if echo "$others" | jq -e 'all(.bucket == "pass" or .bucket == "skipping")' >/dev/null; then
+              gh pr merge "$PR" --squash --delete-branch; exit 0
+            fi
+            sleep 30
+          done
+          echo "Checks still running after 30 minutes."; exit 1

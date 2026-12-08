@@ -12,6 +12,7 @@ BarkernotBob/tax-modeling
 BarkernotBob/pool-data
 BarkernotBob/grocery-data
 BarkernotBob/logos-notes
+BarkernotBob/reading-notes
 BarkernotBob/obsidian-daily-timestamp
 BarkernotBob/obsidian-ytfree
 BarkernotBob/obsidian-passage-backlinks

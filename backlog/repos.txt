@@ -19,6 +19,7 @@ BarkernotBob/obsidian-passage-backlinks
 BarkernotBob/obsidian-home-launch
 BarkernotBob/obsidian-settings-pane
 BarkernotBob/obsidian-smart-asterisk
+BarkernotBob/routine-checklists
 BarkernotBob/esv-hover
 BarkernotBob/command-center
 BarkernotBob/claude-setup

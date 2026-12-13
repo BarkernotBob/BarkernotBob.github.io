@@ -5,7 +5,8 @@ configuration:
   enableSPA: true
   enablePopovers: true
   analytics:
-    provider: plausible
+    provider: goatcounter
+    websiteId: barkernotbob
   locale: en-US
   baseUrl: barkernotbob.github.io
   ignorePatterns:

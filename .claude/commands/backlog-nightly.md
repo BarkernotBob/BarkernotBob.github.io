@@ -29,10 +29,7 @@ used most of a week's usage in single nights. These limits replace it:
 - **No questions in this chat, ever.** An item that needs Isaiah gets its
   questions written on the issue and a label. He grills it in his own chat, one
   issue per chat, with `/backlog-next` or `/backlog-grill`.
-- **Context cap.** No chat in this run should exceed about 200k tokens. The
-  Routine's environment sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000` so
-  compaction kicks in there (see `backlog/routines/SETUP.md`). Beyond that, keep
-  everything you read small: titles before bodies, counts before detail.
+- **Read small.** Titles before bodies, counts before detail.
 
 ## Reading and writing GitHub
 

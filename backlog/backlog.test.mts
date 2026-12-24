@@ -323,7 +323,6 @@ describe("nightly run stays within its limits", () => {
     "utf8",
   )
   const workerBriefing = fs.readFileSync(path.join(here, "routines/nightly-backlog.md"), "utf8")
-  const setup = fs.readFileSync(path.join(here, "routines/SETUP.md"), "utf8")
 
   test("at most three workers, one per repo, refilled one at a time", () => {
     assert.match(nightlyCommand, /At most three workers at once, and at most one per repo/)
@@ -360,11 +359,6 @@ describe("nightly run stays within its limits", () => {
 
   test("never merges on red", () => {
     assert.match(nightlyCommand, /Never merge on red/)
-  })
-
-  test("the context cap is configured where the Routine runs", () => {
-    assert.match(nightlyCommand, /CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000/)
-    assert.match(setup, /CLAUDE_CODE_AUTO_COMPACT_WINDOW/)
   })
 })
 

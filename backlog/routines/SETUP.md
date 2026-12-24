@@ -24,13 +24,6 @@ Open **https://claude.ai/code/routines** → **New routine**.
    the repos.
 6. **Notifications:** on, with **Push notification** ticked.
 7. **Create**, then press **Run now** once and check the run reports counts.
-8. **Context cap.** Add the environment variable
-   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = `200000` to the cloud environment the
-   Routine runs in: open any cloud session in that environment at
-   https://claude.ai/code, click the environment name in the session's title
-   bar, then **Edit** → environment variables. It makes each chat in the run
-   compact at about 200k tokens instead of running to 1M. It applies to every
-   session in that environment, not just the Routine.
 
 ```
 Run tonight's backlog pass.

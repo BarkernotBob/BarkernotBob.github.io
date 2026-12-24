@@ -34,8 +34,7 @@ whole night's context in one chat.)
 three hours: a coordinator near 190k tokens a turn, six workers near 140k each,
 and workers idling on CI long enough for their prompt cache to expire. Since
 2026-10-06: one search instead of listing every repo, three workers at most and
-one per repo, no new item after two hours, no worker waits on CI, and each chat
-compacts at about 200k (`SETUP.md` step 8).
+one per repo, no new item after two hours, and no worker waits on CI.
 
 ## The design
 

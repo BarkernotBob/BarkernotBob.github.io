@@ -191,7 +191,7 @@ export function bonusPurchases(o){
   const t = o.additionalRequirements || '';
   // No lookbehind: Safari before 16.4 can't parse one, and the whole app would
   // fail to load. The first group stands in for "not after $, a digit, , or .".
-  const m = t.match(/(^|[^$\d,.])(\d+)\s*(?:[a-z]+\s+){0,2}?(debit|purchase|transaction)/i);
+  const m = t.match(/(^|[^$\d,.])(\d+)\+?\s*(?:[a-z]+\s+){0,2}?(debit|purchase|transaction)/i);
   if(!m || +m[2] > 100) return {count: 0, min: false};
   const at = m.index + m[1].length, len = m[0].length - m[1].length;
   const near = t.slice(Math.max(0, at - 60), at + len + 60);

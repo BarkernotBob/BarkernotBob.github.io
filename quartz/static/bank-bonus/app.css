@@ -129,6 +129,7 @@ input.switch:checked::after { transform: translateX(20px); }
 .item-main:active, .item-main:hover { background: none !important; }
 .item-main b { font-weight: 650; font-size: 16.5px; }
 .item-main .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13.5px; color: var(--soft); }
+[data-list="spots"] .sub { -webkit-line-clamp: none; }   /* questions: always readable in full */
 .item-main .sub.late { color: var(--late); }
 .item-main .amt { display: block; font-size: 21px; text-align: right; line-height: 1.25; }
 .item-main .per { display: block; font-size: 13.5px; color: var(--soft); text-align: right; }

@@ -20,6 +20,7 @@ const SHELL = [
   '/static/bank-bonus/steps.js',
   '/static/bank-bonus/opening.js',
   '/static/bank-bonus/today.js',
+  '/static/bank-bonus/feed.js',
   '/static/bank-bonus/accounts.js',
   '/static/bank-bonus/offers.js',
   '/static/bank-bonus/paycheck.js',

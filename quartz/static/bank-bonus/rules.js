@@ -118,7 +118,6 @@ export function bankKey(name){
   return {base: v.base, kind: v.kind};
 }
 // Other names for the same bank, after the words above are taken off.
-// tools/daily_digest.py in the data repo has the same list.
 const BANK_ALIASES = {'wells': 'wells fargo', 'one': 'onepay', 'one pay': 'onepay', 'one finance': 'onepay', 'e trade': 'etrade',
   'american express': 'amex', 'american express national': 'amex', 'citibank': 'citi', 'keybank': 'key', 'jpmorgan chase': 'chase', 'jp morgan chase': 'chase',
   'bofa': 'of america', 'boa': 'of america', 'usbank': 'us', '5 3': 'fifth third', '53': 'fifth third', 'fifththird': 'fifth third'};

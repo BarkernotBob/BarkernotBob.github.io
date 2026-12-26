@@ -132,7 +132,7 @@ export function getStartedHTML(){
     ${step(paid, 'Your paycheck', 'How much it is and when it lands. Bonuses usually need part of it sent to the new bank.', `<button class="sec" data-action="show" data-a1="settings">Enter your pay</button>`)}
     ${step(had, 'Accounts you already have', "Open or recently closed ones, so it doesn't suggest a bank you can't get a bonus from again.", `<button class="sec" data-action="addAccount">Add an account</button>`)}
     ${step(false, 'Pick an offer', 'The ones that pay best for your time come first.', `<button class="sec" data-action="show" data-a1="offers">See offers</button>`)}
-    <p class="soft gs-keep">Everything stays on this device. <button class="link" data-action="show" data-a1="settings">Put the app on your Home Screen</button> so it isn't cleared.</p>
+    <p class="soft gs-keep">Everything stays on this device.${matchMedia('(display-mode: standalone)').matches ? '' : ` <button class="link" data-action="showInstall">Put the app on your Home Screen</button> so it isn't cleared.`}</p>
     <button class="link gs-how" data-action="showHowItWorks">How it works</button></div>`;
 }
 // Plain-language meanings, in one dialog.

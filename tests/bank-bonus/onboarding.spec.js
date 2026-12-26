@@ -20,6 +20,10 @@ test('with no accounts, Today walks through getting started', async ({ page }) =
   await goTab(page, 'today')
   await card.getByRole('button', { name: 'Enter your pay' }).click()
   await expect(page.locator('#section-settings')).toBeVisible()
+  // The Home Screen line goes to the steps for it, not the top of Settings.
+  await goTab(page, 'today')
+  await card.getByRole('button', { name: 'Put the app on your Home Screen' }).click()
+  await expect(page.locator('#set-install')).toBeInViewport()
   expect(errors).toEqual([])
 })
 

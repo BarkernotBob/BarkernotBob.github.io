@@ -146,7 +146,7 @@ export function render_settings(){
         ${synced ? '<button class="sec" data-action="disconnectGitHub">Disconnect this device</button>' : ''}</div>
       <input type="file" id="importFile" accept="application/json" hidden data-change="importData">${synced ? '' : connectHTML()}`)}
     ${group('install', 'Put it on your phone', 'It opens like any app, and iPhone only allows its icon count and notifications this way.',
-      foldHTML('ios', 'iPhone', '', '<ol class="token-steps"><li>Open this page in Safari.</li><li>Tap Share, then Add to Home Screen, then Add.</li><li>Open it from the new icon from now on.</li></ol>')
+      foldHTML('ios', 'iPhone', '', '<ol class="token-steps"><li>Open this page in Safari.</li><li>Tap Share. On newer iPhones it is in the menu beside the web address.</li><li>Tap Add to Home Screen, then Add. It can be under View More.</li><li>Open it from the new icon from now on.</li></ol>')
       + foldHTML('android', 'Android', '', '<ol class="token-steps"><li>Open this page in Chrome.</li><li>Tap the menu at the top right, then Install app.</li></ol>')
       + foldHTML('desktop', 'Computer', '', '<ol class="token-steps"><li>In Chrome or Edge, click the install icon at the right of the address bar.</li></ol><button class="link" data-action="showShortcuts">Keyboard shortcuts</button>'))}
     <p class="build">Build ${esc(BUILD)}</p>`;

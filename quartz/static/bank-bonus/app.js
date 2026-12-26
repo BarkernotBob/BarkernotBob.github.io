@@ -138,6 +138,7 @@ const ACTIONS = {
   setPlanDates: () => setPlanDates(),
   acceptPlan: (el, key) => acceptPlan(key),
   showHowItWorks: () => showHowItWorks(),
+  showInstall: () => { show('settings'); requestAnimationFrame(() => { const s = document.getElementById('set-install'); if(s) s.scrollIntoView(); }); },
   // One account
   editAccount: (el, id) => editAccount(id),
   backFromDetail: () => backFromDetail(),

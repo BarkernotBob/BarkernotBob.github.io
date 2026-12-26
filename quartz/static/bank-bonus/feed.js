@@ -68,6 +68,9 @@ export function openSpots(){
     .map(({x, a, kind}) => ({id: x.id, a, text: kind.text(x, a)}));
 }
 
+// The feed is already asking about this deposit, so Today doesn't ask twice.
+export const askedDeposit = (a, day) => openSpots().some(s => s.a === a && spotted.some(x => x.id === s.id && x.kind === 'deposits' && newDeposits(x, a).some(d => d.date === day)));
+
 export function spotRows(){
   const yes = id => `<button data-action="spotYes" data-a1="${esc(id)}">Yes</button>`, no = (id, t) => `<button class="sec" data-action="spotNo" data-a1="${esc(id)}">${t}</button>`;
   return openSpots().map(({id, a, text}) => itemHTML({key: 'spot:' + id, sel: a ? 'a:' + a.id : '', action: a ? 'editAccount' : 'addAccount', a1: a ? a.id : '',

@@ -7,7 +7,7 @@ import { closeCost, daysLate, dollars, floatInUse, rankSettings, upcomingDeadlin
 import { getStartedHTML } from './hood.js';
 import { STEPS_FROM, accountSteps, openSteps, stepWhen } from './steps.js';
 import { paycheckAmountOn, paycheckDates } from './paycheck.js';
-import { openSpots, setSpotted, spotRows } from './feed.js';
+import { askedDeposit, openSpots, setSpotted, spotRows } from './feed.js';
 
 // The opening checklist's leftovers are one line for each account, not six.
 function bundle(steps){
@@ -40,7 +40,7 @@ export function computeDueToday(){
   });
   const byLate = (x, y) => y.late - x.late;
   [toOpen, toClose, reminders].forEach(list => list.sort(byLate));
-  const allSteps = openSteps();
+  const allSteps = openSteps().filter(x => !x.dd || !askedDeposit(x.account, x.dd));
   // The step that confirms the requirements already names the deadline, so the
   // deadline itself shows only where that step isn't on the list or done.
   const covered = a => (a.stepsDone || {}).req || allSteps.some(x => x.id === 'req' && x.account === a);

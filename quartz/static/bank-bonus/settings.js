@@ -311,6 +311,7 @@ export async function testNotification(){
       body: JSON.stringify({ ref: await dataBranch(), inputs: { test: 'true' } })
     });
     if(r.status === 204) toast('On its way. It takes a minute or two', 5000);
+    else if(r.status === 403 || r.status === 404) toast("Your token can't start the test. On GitHub, give it Actions: Read and write. The morning alert works without it.", 10000);
     else { const j = await r.json().catch(() => ({})); toast('Could not send the test: ' + (j.message || ('HTTP ' + r.status)), 6000); }
   } catch(e){ toast("Can't reach GitHub right now", 5000); }
 }

@@ -28,8 +28,8 @@ const SPOTS = {
   deposits: {
     fresh: (x, a) => newDeposits(x, a).length > 0,
     text: (x, a) => { const ds = newDeposits(x, a), one = amounts(ds).length === 1 ? money(ds[0].amount) : '';
-      return ds.length === 1 ? `${one} landed here from your ${fmtDate(ds[0].date)} paycheck`
-        : `${ds.length} paychecks since ${fmtDate(ds[0].date)} put ${one ? one + ' each' : 'money'} here`; },
+      return ds.length === 1 ? `Did ${one} of your ${fmtDate(ds[0].date)} paycheck land here?`
+        : `Did ${ds.length} paychecks since ${fmtDate(ds[0].date)} put ${one ? one + ' each' : 'money'} in here?`; },
     done: 'Deposits added',
     apply: (x, a) => {
       if(!a.ddPlan) a.ddPlan = [];
@@ -56,7 +56,7 @@ const SPOTS = {
   // Part of a paycheck went somewhere the app doesn't know.
   unknown: {
     fresh: x => isISO(x.date) && x.amount > 0,
-    text: x => `${money(x.amount)} on ${fmtDate(x.date)} went to an account that isn't here`,
+    text: x => `${money(x.amount)} on ${fmtDate(x.date)} went to an account that isn't here.`,
   },
 };
 

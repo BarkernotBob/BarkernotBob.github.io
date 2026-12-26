@@ -93,9 +93,20 @@ export function toast(msg, ms = 2600, label, fn){
     t.appendChild(b);
   }
   t.classList.add('show');
+  t._at = Date.now();
   clearTimeout(t._t);
   t._t = setTimeout(() => t.classList.remove('show'), ms);
 }
+// It goes once you've moved on: scrolled away, or changed tabs (app.js). Going
+// straight to another tab to check keeps it, and its Undo.
+export function hideToast(after = 0){ const t = $('#toast'); if(t && Date.now() - (t._at || 0) >= after) t.classList.remove('show'); }
+// Only your own scrolling counts: the app moves the page itself after an action.
+let handAt = 0, handY = 0;
+const byHand = () => { if(Date.now() - handAt > 400) handY = window.scrollY; handAt = Date.now(); };
+['touchstart', 'touchmove', 'wheel'].forEach(k => window.addEventListener(k, byHand, {passive: true}));
+window.addEventListener('scroll', () => {
+  if(Date.now() - handAt < 1500 && !modalOpen() && Math.abs(window.scrollY - handY) > 40) hideToast();
+}, {passive: true});
 // A message that stays until it's dealt with (an expired token, an old app).
 // One at a time; notice(null) clears it.
 export function notice(msg, label, action){
@@ -123,15 +134,25 @@ export function personClass(name){
   const i = (config.people || []).indexOf(name);
   return i < 0 ? '' : 'p' + i % 6;
 }
-export const who = name => name ? `<span class="who ${personClass(name)}">${esc(name)}</span>` : '';
+// With only one person, their name on every row says nothing (`always` for the list in Settings).
+export const who = (name, always) => name && (always || (config.people || []).length !== 1 || config.people[0] !== name) ? `<span class="who ${personClass(name)}">${esc(name)}</span>` : '';
+export const personHue = name => `var(--${personClass(name) || 'act'})`;
+// The bar everything is drawn with. Parts are {n, on, hue}: how much, whether
+// it's filled, and its color when that isn't the bar's own. A part of nothing
+// isn't drawn. The words beside a bar always say the same thing, so screen
+// readers skip it.
+export const barHTML = (parts, {cls = '', hue = '', attrs = 'aria-hidden="true"'} = {}) =>
+  `<span class="bar${cls ? ' ' + cls : ''}" ${attrs}${hue ? ` style="--c:${esc(hue)}"` : ''}>${parts.filter(x => x.n > 0.004).map(x =>
+    `<i class="${x.on ? 'on' : ''}${x.sug ? ' sug' : ''}" style="--n:${+x.n}${x.hue ? `;--c:${esc(x.hue)}` : ''}"></i>`).join('')}</span>`;
 // One row of a list: the bank and person, up to two lines under it, an amount,
-// and buttons beside it. `action` is what tapping the row does.
-export function itemHTML({key, sel, action, a1, a2, title, person, subs = [], amount, per, end = '', cls = ''}){
+// and buttons beside it. `action` is what tapping the row does. `fill` is how
+// far along the account is, drawn as the line under the row.
+export function itemHTML({key, sel, action, a1, a2, title, person, subs = [], amount, per, perTitle, end = '', cls = '', fill = null}){
   const line = x => !x ? '' : `<span class="sub${x.late ? ' late' : ''}">${esc(x.late || x)}</span>`;
   return `<div class="item ${cls}" data-key="${esc(key)}" data-inst="${esc(String(title || '').toLowerCase())}"${sel ? ` data-sel="${esc(sel)}"` : ''}>
     <button class="item-main" data-row="1" data-a1="${esc(a1 || '')}" data-a2="${esc(a2 || '')}"><span><b>${esc(title)}</b> ${who(person)}${subs.map(line).join('')}</span>${
-      amount ? `<span><span class="amt">${esc(amount)}</span>${per ? `<span class="per">${esc(per)}</span>` : ''}</span>` : ''}</button>
-    ${end ? `<div class="item-end">${end}</div>` : ''}</div>`.replace('data-row="1"', `data-action="${esc(action)}"`);
+      amount || per ? `<span>${amount ? `<span class="amt">${esc(amount)}</span>` : ''}${per ? `<span class="per"${perTitle ? ` title="${esc(perTitle)}"` : ''}>${esc(per)}</span>` : ''}</span>` : ''}</button>
+    ${end ? `<div class="item-end">${end}</div>` : ''}${fill ? barHTML(fill, {hue: personHue(person)}) : ''}</div>`.replace('data-row="1"', `data-action="${esc(action)}"`);
 }
 // A folded list. Which ones are open is remembered while the app is, so a
 // redraw doesn't shut one. `show` opens it regardless (a search looks inside).
@@ -202,7 +223,7 @@ document.addEventListener('keydown', e => {
 // so the same card is in the same place, or the next one if it went away.
 // Ignoring several offers in a row then never moves the list under your finger.
 function topCards(section){
-  return [...section.querySelectorAll('.item, .d-block, .stub, .plan-strip')].filter(c => c.offsetParent !== null);
+  return [...section.querySelectorAll('.item, .d-block, .stub, .plan-strip')].filter(c => c.offsetParent !== null && !c.closest('details:not([open])'));
 }
 function cardKey(c){
   if(c.dataset.key) return c.dataset.key;
@@ -318,7 +339,13 @@ export function modal(innerHtml){
     // date picker over the dialog before you've read it.
     const touch = window.matchMedia && matchMedia('(pointer: coarse)').matches;
     if(focusEl && !touch) setTimeout(() => { if(!o.contains(document.activeElement)) focusEl.focus(); }, 30);
-    o.querySelectorAll('[data-mval]').forEach(b => b.addEventListener('click', () => close(b.getAttribute('data-mval'))));
+    o.querySelectorAll('[data-mval]').forEach(b => b.addEventListener('click', () => {
+      // Saving with something blank that's needed: stay, and point at it.
+      const blank = b.dataset.mval === 'save' ? [...o.querySelectorAll('[required]')].filter(f => !f.value.trim()) : [];
+      o.querySelectorAll('[required]').forEach(f => f.classList.toggle('missing', blank.includes(f)));
+      if(blank.length){ blank[0].focus(); return; }
+      close(b.getAttribute('data-mval'));
+    }));
     o.querySelectorAll('[data-mcancel]').forEach(b => b.addEventListener('click', () => close(null)));
     o.querySelector('.modal-x').addEventListener('click', () => close(null));
   });

@@ -1,8 +1,8 @@
 // Bank Bonus Tracker: paycheck.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, config } from './store.js';
-import { money, shiftISO, todayISO } from './ui.js';
-import { isoDiff } from './rules.js';
+import { barHTML, money, personHue, shiftISO, todayISO } from './ui.js';
+import { depositDaysOk, depositRule, isoDiff, monthlyDays } from './rules.js';
 import { clearDaysFor } from './steps.js';
 import { CAL_KINDS } from './calendar.js';
 
@@ -20,12 +20,22 @@ export function paycheckDates(fromISO, count){
   return out;
 }
 
+// The deposits an account still takes: all of them, but once it's closed or
+// declined, none after that day. A closed account keeps its list, so opening it
+// again brings them back.
+export function liveDeposits(a){
+  const plan = (a && a.ddPlan) || [], d = (a && a.dates) || {};
+  if(!a || (a.status !== 'closed' && a.status !== 'declined')) return plan;
+  const until = a.status === 'closed' ? d.closed || d.bonusPaidOut || '' : d.declined || '';
+  return plan.filter(x => x.received || (x.payrollDate || '') <= until);
+}
+
 // Total DD already allocated on a payroll date by all accounts except one
 // (every entry counts, also two from one account on the same payday).
 export function allocatedOn(date, exceptId){
   return accounts.reduce((s, a) => {
     if(a.id === exceptId) return s;
-    return (a.ddPlan || []).reduce((t, x) => t + (x.payrollDate === date ? (x.amount || 0) : 0), s);
+    return liveDeposits(a).reduce((t, x) => t + (x.payrollDate === date ? (x.amount || 0) : 0), s);
   }, 0);
 }
 export const isPayday = (iso) => paycheckDates(iso, 1)[0] === iso;
@@ -68,6 +78,13 @@ export function paycheckAmountOn(dateISO){
   return bump != null ? bump : usualPaycheckOn(dateISO);
 }
 
+// The most of that paycheck the plan may send to bonus accounts: a share of it
+// (Settings), or all of it when none is set.
+export function sendableOn(dateISO){
+  const pay = paycheckAmountOn(dateISO), pct = (config.paycheck || {}).mostPct;
+  return pct > 0 && pct < 100 ? Math.round(pay * pct) / 100 : pay;
+}
+
 // ---- Direct deposit planning (issue #16) ----
 // Same rules as the old sheet's Calendar tab, with Isaiah's changes (2026-11-25):
 // one paycheck pays every account; the first deposit lands on the first payday
@@ -107,21 +124,43 @@ export function planDeposits(focus, today = todayISO()){
     let remaining = cents(need - ddPlanned(a));
     let made = (a.ddPlan || []).length;
     const start = w.first > today ? w.first : paycheckDates(today, 1)[0];
-    for(const d of paycheckDates(start, 60)){
-      if(remaining <= 0 || (w.end && d > w.end)) break;
-      if(a.ddPlan.some(x => x.payrollDate === d)) continue;   // one deposit per payday per account
-      const free = cents(paycheckAmountOn(d) - allocatedOn(d, null));
-      // The n-th deposit takes what's left, so rounding never adds an extra one.
-      const amt = cents(Math.min(remaining, free, made < n - 1 ? per : remaining));
-      if(amt <= 0) continue;
-      a.ddPlan.push({payrollDate: d, amount: amt, auto: true});
-      made++;
-      remaining = cents(remaining - amt);
-    }
+    // Only paydays, sizes and gaps the bank's terms count (depositRule).
+    const rule = depositRule(a), days = paycheckDates(start, 60).filter(d => !w.end || d <= w.end);
+    const free = d => cents(sendableOn(d) - allocatedOn(d, null)), had = (a.ddPlan || []).map(x => x.payrollDate).sort();
+    const months = rule.monthly && n > made && w.first ? monthlyDays(a.dates.opened || a.dates.plannedOpen, had.concat(days.filter(d => !had.includes(d) && free(d) + 0.005 >= per)), n, /30-day/i.test(a.additionalRequirements || '')) : null;
+    const fill = from => {
+      const out = [];
+      let left = remaining, k = made;
+      for(const d of from){
+        if(left <= 0) break;
+        if(a.ddPlan.some(x => x.payrollDate === d)) continue;   // one deposit per payday per account
+        if(out.length && !depositDaysOk(rule, [out[0].payrollDate, d])) break;
+        // The n-th deposit takes what's left, so rounding never adds an extra one.
+        const amt = cents(Math.min(left, free(d), k < n - 1 ? per : left));
+        if(amt <= 0 || amt + 0.01 < Math.min(rule.min, left)) continue;
+        out.push({payrollDate: d, amount: amt, auto: true});
+        k++;
+        left = cents(left - amt);
+      }
+      return {out, left};
+    };
+    let best = remaining > 0 ? fill(months || days) : {out: [], left: remaining};
+    if(rule.within) for(let i = 1; i < days.length && best.left > 0; i++){ const f = fill(days.slice(i)); if(f.left <= 0) best = f; }
+    a.ddPlan.push(...best.out);
+    made += best.out.length;
+    remaining = best.left;
     a.ddPlan.sort((x, y) => x.payrollDate.localeCompare(y.payrollDate));
     if(remaining > 0) short.push({account: a, amount: remaining});
   });
   return {short};
+}
+
+// A payday's paycheck, to scale: what each account takes, in that person's
+// color, and what's left. All red when more goes out than comes in.
+export function payBar(takes, pay, cls){
+  const out = takes.reduce((s, x) => s + (x.amount || 0), 0), over = payState(out, pay) === 'over';
+  return barHTML([...takes.slice().sort((a, b) => b.amount - a.amount).map(x => ({n: x.amount, on: true, sug: x.suggested, hue: over ? 'var(--late)' : personHue(x.person)})),
+    {n: over ? 0 : pay - out}], {cls});
 }
 
 // One month's grid, always 6 weeks so every month is the same height and
@@ -134,7 +173,9 @@ export function calMonthGrid(ym, allocByDate, today, evByDate = {}, deps = []){
   const dows = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d => `<div class="cal-dow">${d}</div>`).join('');
   const KINDS = ['open', 'req', 'bonus', 'close'], SHORT = {open: 'Open', req: 'Due:', bonus: 'Bonus:', close: 'Can close'};
   let cells = '';
-  for(let i=0;i<startDow;i++) cells += '<div class="cal-cell cal-empty"></div>';
+  // The days either side, pale, so the six weeks are never a blank band.
+  const beyond = n => `<div class="cal-cell cal-empty" aria-hidden="true"><span class="cal-day">${n}</span></div>`, before = new Date(Date.UTC(y, m-1, 0)).getUTCDate();
+  for(let i=0;i<startDow;i++) cells += beyond(before - startDow + 1 + i);
   for(let d=1; d<=daysInMonth; d++){
     const iso = `${ym}-${String(d).padStart(2,'0')}`, alloc = allocByDate[iso], pay = isPayday(iso);
     let cls = 'cal-cell', inner = `<span class="cal-day">${d}</span>`, names = '', said = '';
@@ -144,18 +185,18 @@ export function calMonthGrid(ym, allocByDate, today, evByDate = {}, deps = []){
     if(pay || alloc != null){
       const cap = paycheckAmountOn(iso), st = payState(alloc || 0, cap);
       cls += ' cal-pay cal-' + st;
-      inner += `<span class="cal-amt">${esc(money(pay ? cap : alloc))}</span><div class="cal-bar"><i style="width:${cap > 0 ? Math.min(100, Math.round((alloc || 0) / cap * 100)) : alloc ? 100 : 0}%"></i></div>`;
-      said = `, payday, ${money(alloc || 0)} of ${money(cap)} spoken for`;
+      inner += `<span class="cal-amt">${esc(money(pay ? cap : alloc))}</span>${payBar(deps.filter(x => x.date === iso), cap, 'cal-bar')}`;
+      said = `, payday, ${money(alloc || 0)} of ${money(cap)} to bonus accounts`;
     }
     const evs = (evByDate[iso] || []).slice().sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
     if(evs.length) inner += `<div class="cal-evs">${KINDS.filter(k => evs.some(e => e.kind === k)).map(k => `<span class="cal-ev cal-ev-${k}${evs.every(e => e.kind !== k || e.suggested) ? ' sug' : ''}"></span>`).join('')}</div>`;
-    names = evs.map(e => [e, `<i class="cal-ev cal-ev-${e.kind}"></i> ${esc(SHORT[e.kind])} ${esc(e.inst)}`]).concat(deps.filter(x => x.date === iso).map(x => [x, `${esc(money(x.amount))} ${esc(x.inst)}`]));
+    names = evs.map(e => [e, `${esc(SHORT[e.kind])} ${esc(e.inst)}`]).concat(deps.filter(x => x.date === iso).map(x => [x, `${esc(money(x.amount))} ${esc(x.inst)}`]));
     const more = names.length > 4 ? names.length - 3 : 0;
     if(names.length) inner += `<div class="cal-names">${names.slice(0, more ? 3 : 4).map(([x, t]) => `<div${x.suggested ? ' class="sug"' : ''}>${t}</div>`).join('')}${more ? `<div class="soft">${more} more</div>` : ''}</div>`;
     said += evs.map(e => `, ${CAL_KINDS[e.kind]}: ${e.inst}`).join('');
     cells += `<button class="${cls}" data-action="calDay" data-a1="${esc(iso)}" aria-label="${esc(fmtDay(iso) + said)}">${inner}</button>`;
   }
-  for(let i=startDow + daysInMonth;i<42;i++) cells += '<div class="cal-cell cal-empty"></div>';
+  for(let i=startDow + daysInMonth;i<42;i++) cells += beyond(i - startDow - daysInMonth + 1);
   return `<div class="cal-grid">${dows}${cells}</div>`;
 }
 const fmtDay = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'});

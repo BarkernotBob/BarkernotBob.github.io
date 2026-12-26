@@ -98,7 +98,7 @@ test('closing an account sets its reopen date from the terms', async ({ page }) 
   accounts.find((x) => x.id === 'a_paid_1').monthsTillReopen = 12 // paid 2026-06-29
   const { errors } = await bootAt(page, '2026-11-25', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
   // Open, it has none yet.
-  await (await accountPage(page, 'Paid Out Bank')).getByRole('button', { name: 'Close account' }).click()
+  await (await accountPage(page, 'Paid Out Bank')).getByRole('button', { name: 'I closed it' }).click()
   await expect.poll(async () => (await accountsInStore(page)).find((x) => x.id === 'a_paid_1').status).toBe('closed')
   const saved = (await accountsInStore(page)).find((x) => x.id === 'a_paid_1')
   expect(saved.dates.closed).toBe('2026-11-25')
@@ -113,7 +113,7 @@ test('a reopen date typed in by hand is kept', async ({ page }) => {
   a.dates.reopenAfter = '2027-01-15' // set by hand, not from the terms
   await bootAt(page, '2026-11-25', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
   // Open, it has none yet.
-  await (await accountPage(page, 'Paid Out Bank')).getByRole('button', { name: 'Close account' }).click()
+  await (await accountPage(page, 'Paid Out Bank')).getByRole('button', { name: 'I closed it' }).click()
   await expect.poll(async () => (await accountsInStore(page)).find((x) => x.id === 'a_paid_1').status).toBe('closed')
   expect((await accountsInStore(page)).find((x) => x.id === 'a_paid_1').dates.reopenAfter).toBe('2027-01-15')
 })

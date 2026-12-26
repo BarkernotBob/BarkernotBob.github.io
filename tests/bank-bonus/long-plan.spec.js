@@ -32,7 +32,7 @@ test('a 12-months-after-closing offer kept 200 days opens twice in 36 months', a
   await expect(d.locator('.chip.active')).toHaveText('3 years')
   await expect(d.locator('.d-amt')).toHaveText('$600')
   await expect(items).toHaveCount(2)
-  await expect(items.nth(0)).toContainText('Open today')
+  await expect(items.nth(0)).toContainText('Open any day now')
   await expect(items.nth(0).getByRole('button', { name: 'Accept' })).toBeVisible()
   // Closes 6/14/27 (200 days), eligible 12 months later; opens the next day the
   // plan tries, and its deposit joins the 07/14/28 paycheck.
@@ -54,7 +54,7 @@ test('a smaller offer that ends soon goes first when that lets both fit', async 
   const d = await openPlan(page), items = d.locator('.plan-item')
   await expect(items).toHaveCount(5)
   await expect(items.nth(0)).toContainText('Smallbank')
-  await expect(items.nth(0)).toContainText('Open today')
+  await expect(items.nth(0)).toContainText('Open any day now')
   await expect(items.nth(1)).toContainText('Bigbank')
   await expect(items.nth(1)).toContainText('Open March 6')
   await expect(items.nth(2)).toContainText('Counts on the offer coming back after January 15')

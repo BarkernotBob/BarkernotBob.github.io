@@ -72,7 +72,7 @@ test('without sync, Settings says to turn it on for the daily email', async ({ p
   await bootApp(page)
   await goTab(page, 'settings')
   const settings = page.locator('#section-settings')
-  await expect(settings).toContainText('Connect GitHub')
+  await expect(settings).toContainText('set up the online backup below')
   await expect(settings).not.toContainText('RSS')
 })
 

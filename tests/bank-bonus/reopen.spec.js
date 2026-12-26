@@ -90,7 +90,7 @@ test('an account counted from its closing gets its reopen date from the close', 
   await page.locator('#d_monthsTillReopen').fill('12')
   await page.locator('#d_reopenFrom').selectOption('closed')
   await dialog(page).getByRole('button', { name: 'Done' }).click()
-  await d.getByRole('button', { name: 'Close account' }).click()
+  await d.getByRole('button', { name: 'I closed it' }).click()
   await expect.poll(async () => (await inStore(page, 'accounts.json')).find((x) => x.id === 'a_paid_1').status).toBe('closed')
   const saved = (await inStore(page, 'accounts.json')).find((x) => x.id === 'a_paid_1')
   expect(saved.reopenFrom).toBe('closed')

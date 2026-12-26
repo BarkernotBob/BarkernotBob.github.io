@@ -164,6 +164,8 @@ async function openPlan(page) {
 // Change one setting the way a person does: type it and leave the field.
 async function setSetting(page, key, value) {
   const f = page.locator('#set_' + key)
+  // The less used ones sit in a fold.
+  await f.evaluate((e) => { const d = e.closest('details'); if (d) d.open = true })
   if (typeof value === 'boolean') await f.setChecked(value)
   else if ((await f.evaluate((e) => e.tagName)) === 'SELECT') await f.selectOption(value)
   else { await f.fill(value); await f.blur() }

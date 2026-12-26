@@ -20,9 +20,9 @@ test('each offer has a line per person, and its page has Open, Ignore and Terms'
   const line = offerCard(page, 'Testbank & Trust', 'Me')
   await expect(line).toContainText('2 direct deposits totaling $2,500, $1,500 kept 60 days')
   await expect(line.locator('.amt')).toHaveText('$500')
-  await expect(line.locator('.per')).toHaveText('$267 an hour')
+  await expect(line.locator('.per')).toHaveAttribute('title', '$267 an hour after tax')
   const d = await openRow(page, line)
-  await expect(d.locator('.d-btns > *')).toHaveText(['Open', 'Ignore', 'Terms'])
+  await expect(d.locator('.d-btns > *')).toHaveText(['Open', 'Ignore', 'Find terms'])
   await expect(d.locator('.facts')).toContainText('60 days from opening')
   // Back returns to the list where it was.
   await d.getByRole('button', { name: 'Offers' }).click()

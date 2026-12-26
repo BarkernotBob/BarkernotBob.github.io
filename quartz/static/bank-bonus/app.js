@@ -42,20 +42,20 @@ import './paycheck.js';
 import './calendar.js';
 import './settings.js';
 import './detail.js';
-import { holdPlace, markPlace, reformatMoney, showShortcuts } from './ui.js';
+import { hideToast, holdPlace, markPlace, reformatMoney, showShortcuts } from './ui.js';
 import { disconnectGitHub, reportSaveError, syncNow } from './sync.js';
 import { actedIn, init, show } from './load.js';
 import { ignoreOffer, showFloat, togglePlanInclude, unignoreOffer } from './rules.js';
 import { acceptPlan, openPlan, setPlanDates, setPlanRange, showHowItWorks } from './hood.js';
 import { addPurchase, markStep, setDDMethod, undoStep } from './steps.js';
-import { approveApplied, declineApplied, openChecklist, openPlanned, snoozeStep } from './opening.js';
+import { addToCalendar, approveApplied, declineApplied, openChecklist, openPlanned, snoozeStep } from './opening.js';
 import { keepOpen, markReminderDone, nudgeOnOpen } from './today.js';
 import { loadSpotted, spotNo, spotYes } from './feed.js';
 import { addAccount, closeSearch, movePlanned, openSearch, setPersonFilter, setSearch } from './accounts.js';
 import { addOffer, addWaiverRow, editOffer, editReopenRule, editTimeTotal, removeWaiverRow, viewOffer, waiverTypeChange } from './offers.js';
 import { calDay, calNav, calToday } from './calendar.js';
 import { addPaycheckAmount, addPerson, enableNotifications, exportData, importData, removePaycheckAmount, removePerson, restoreVersion, saveSettings, setReportPerson, setSetting, showToken, testNotification } from './settings.js';
-import { autosaveDetail, backFromDetail, closeAccount, deleteDD, deleteReminder, detailMore, editAccount, editDetailTerms, newDD, newReminder, setDetailTab, suggestDD, toggleReminderDetail, transferMoney } from './detail.js';
+import { autosaveDetail, backFromDetail, closeAccount, deleteDD, deleteReminder, detailMore, editAccount, editDetailTerms, newDD, newReminder, setDetailTab, suggestDD, tickDeposit, toggleReminderDetail, transferMoney } from './detail.js';
 
 // Load the data and open the last tab, then the count on the icon.
 (async ()=>{
@@ -87,6 +87,7 @@ const ACTIONS = {
   // most: shiftMonth does `m += delta`, and "7" + "1" is "71", not 8.
   calNav: (el, delta) => calNav(Number(delta)),
   deleteDD: (el, i) => deleteDD(Number(i)),
+  tickDeposit: (el, i) => tickDeposit(Number(i)),
   removePaycheckAmount: (el, i) => removePaycheckAmount(Number(i)),
 
   // Read off the element, where the attribute used to say `this`.
@@ -106,6 +107,7 @@ const ACTIONS = {
   declineApplied: (el, id) => declineApplied(el, id),
   markStep: (el, id, step) => markStep(el, id, step),
   undoStep: (el, id, step) => undoStep(el, id, step),
+  addToCalendar: (el, id) => addToCalendar(id),
   snoozeStep: (el, id, step) => snoozeStep(el, id, step),
   addPurchase: (el, id, n) => addPurchase(el, id, n),
   markReminderDone: (el, accountId, id) => markReminderDone(el, accountId, id),
@@ -136,6 +138,7 @@ const ACTIONS = {
   setPlanDates: () => setPlanDates(),
   acceptPlan: (el, key) => acceptPlan(key),
   showHowItWorks: () => showHowItWorks(),
+  showInstall: () => { show('settings'); requestAnimationFrame(() => { const s = document.getElementById('set-install'); if(s) s.scrollIntoView(); }); },
   // One account
   editAccount: (el, id) => editAccount(id),
   backFromDetail: () => backFromDetail(),
@@ -186,6 +189,7 @@ function dispatch(attr, e) {
   // (markPlace in ui.js). Changing tabs is left alone.
   const place = attr === 'data-action' && name !== 'show' ? markPlace(el.closest('#main > .section'), el) : null;
   actedIn(el);
+  if(attr === 'data-action' && name === 'show') hideToast(2500);
   const r = fn(el, el.getAttribute('data-a1'), el.getAttribute('data-a2'));
   if(place){
     holdPlace(place);

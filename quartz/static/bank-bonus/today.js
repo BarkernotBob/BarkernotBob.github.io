@@ -1,12 +1,12 @@
 // Bank Bonus Tracker: today.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
-import { accounts, offers } from './store.js';
-import { $, count, el, fmtDate, itemHTML, money, personClass, shiftISO, todayISO } from './ui.js';
+import { accounts, config, offers } from './store.js';
+import { $, barHTML, count, el, fmtDate, itemHTML, money, personClass, shiftISO, todayISO } from './ui.js';
 import { undoable } from './sync.js';
 import { closeCost, daysLate, dollars, floatInUse, rankSettings, upcomingDeadlines } from './rules.js';
 import { getStartedHTML } from './hood.js';
 import { STEPS_FROM, accountSteps, openSteps, stepWhen } from './steps.js';
-import { paycheckAmountOn, paycheckDates } from './paycheck.js';
+import { liveDeposits, paycheckAmountOn, paycheckDates } from './paycheck.js';
 import { askedDeposit, openSpots, setSpotted, spotRows } from './feed.js';
 
 // The opening checklist's leftovers are one line for each account, not six.
@@ -79,7 +79,7 @@ export function alertItems(spots){
   D.deadlines.forEach(x => put(x.account, 'dl:' + x.kind + ':' + x.account.id + (x.late < 0 ? ':soon' : ''),
     x.kind === 'req' ? `Requirements ${x.late > 0 ? 'were ' : ''}due ${fmtDate(x.date)}` : `Keep the minimum balance until ${fmtDate(x.date)}`, x.date, x.late < 0 || x.kind !== 'req' ? {once: true} : {}));
   readyToClose(today).forEach(({a, why}) => put(a, 'ready:' + a.id, `Ready to close. ${why}`, today, {once: true}));
-  openSpots().forEach(s => put(s.a || {id: '', institution: 'Your paycheck', person: ''}, s.id, s.text + '. Say yes or no in the app', today, {once: true}));
+  openSpots().forEach(s => put(s.a || {id: '', institution: 'Your paycheck', person: ''}, s.id, s.text + ' Answer in the app', today, {once: true}));
   return out;
 }
 
@@ -145,38 +145,46 @@ export function nudgeOnOpen(){
   } catch(e){}
 }
 
-// Bonuses paid this year, before tax.
+// The day an account's bonus counts from: when it was paid, or when the account
+// closed if the payout was never dated. '' for a closed one with neither, null
+// when nothing is earned yet. Today and Reports both go by this.
+export function earnedOn(a, today = todayISO()){
+  const d = a.dates || {};
+  if(d.bonusPaidOut && d.bonusPaidOut <= today && (a.status === 'open' || a.status === 'closed')) return d.bonusPaidOut;
+  return a.status === 'closed' ? d.closed || '' : null;
+}
+// Bonuses earned this year, before tax.
 export function earnedIn(year){
-  const today = todayISO();
-  return accounts.reduce((s, a) => { const d = (a.dates || {}).bonusPaidOut;
-    return d && d <= today && d.startsWith(year) ? s + (a.bonus || 0) + (a.referralValue || 0) : s; }, 0);
+  return accounts.reduce((s, a) => (earnedOn(a) || '').startsWith(year) ? s + (a.bonus || 0) + (a.referralValue || 0) : s, 0);
 }
 
-// The next paycheck as a pay stub: what each account takes from it and what's
-// left for you. The bar is to scale; each line under it opens its account.
+// The next paycheck, to scale: what each account takes from it, filled in that
+// person's color, and what's left for you, pale. Each line under it opens its
+// account. An amount shows inside its part when it fits (app.css).
 export function stubHTML(){
   const today = todayISO();
   const day = paycheckDates(today, 1)[0], pay = day ? paycheckAmountOn(day) : 0;
   if(!day || !pay) return '';
   const takes = [], seen = {};
-  accounts.forEach(a => (a.ddPlan || []).forEach(x => {
+  accounts.forEach(a => liveDeposits(a).forEach(x => {
     if(x.payrollDate === day && x.amount > 0) takes.push({a, amount: x.amount});
   }));
   takes.sort((x, y) => y.amount - x.amount);
   takes.forEach(t => {
     const p = personClass(t.a.person) || 'p0', n = seen[p] = (seen[p] || 0) + 1;
-    t.color = `var(--${p}${n % 2 ? '' : 'b'})`;   // the same person twice: two shades of their color
+    t.color = `var(--${p}${n % 2 ? '' : 'b'})`; t.alt = n % 2 === 0;   // the same person twice: two shades of their color
   });
   const out = takes.reduce((s, t) => s + t.amount, 0), rest = pay - out;
-  const seg = t => `<div style="flex:${t.amount} 1 0;background:${t.color}">${t.amount / pay > .16 ? esc(money(t.amount)) : ''}</div>`;
+  const seg = t => `<div${t.alt ? ' class="alt"' : ''} style="flex:${t.amount} 1 0;background:${t.color}"><span>${esc(money(t.amount))}</span></div>`;
   const when = new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', {weekday: 'long', timeZone: 'UTC'}) + ', ' + fmtDate(day);
   const S = rankSettings();
   return `<section class="stub" aria-label="Next paycheck">
-    <div class="stub-head"><div><h2>Next paycheck</h2><span class="soft sm">${esc(when)}</span></div><span class="amt">${esc(money(pay))}</span></div>
-    <div class="stub-bar" aria-hidden="true">${takes.map(seg).join('')}${rest > 0.005 ? `<div class="rest" style="flex:${rest} 1 0">${rest / pay > .16 ? esc(money(rest)) : ''}</div>` : ''}</div>
-    <ul class="stub-key">${takes.map(t => `<li><button data-action="editAccount" data-a1="${esc(t.a.id)}"><i class="dot" style="background:${t.color}"></i><span>${esc(t.a.institution)}, ${esc(t.a.person)}</span><span>${esc(money(t.amount))}</span></button></li>`).join('')}
-      <li><button data-action="calDay" data-a1="${esc(day)}"><i class="dot" style="background:var(--rest)"></i><span>${rest < -0.005 ? '<span class="late">More than this paycheck</span>' : takes.length ? 'The rest, to you' : 'All of it to you'}</span><span>${esc(money(Math.abs(rest)))}</span></button></li></ul>
-    <div class="stub-foot"><span>In bonus accounts now</span><button class="link sm" data-action="showFloat">${esc(dollars(floatInUse(today)))} of ${esc(dollars(S.floatLimit))}</button></div>
+    <div class="stub-head"><div><h2>${(config.paycheck || {}).example ? 'Example paycheck' : 'Next paycheck'}</h2><span class="soft sm">${esc(when)}</span></div><button class="amt" data-action="show" data-a1="settings" aria-label="${esc(money(pay))}. Change your paycheck">${esc(money(pay))}</button></div>
+    <div class="stub-bar" aria-hidden="true">${takes.map(seg).join('')}${rest > 0.005 ? `<div class="rest" style="flex:${rest} 1 0"><span>${esc(money(rest))}</span></div>` : ''}</div>
+    <ul class="stub-key">${takes.map(t => `<li><button data-action="editAccount" data-a1="${esc(t.a.id)}"><i class="dot" style="background:${t.color}"></i><span>${esc(t.a.institution)}${(config.people || []).length === 1 ? '' : `, ${esc(t.a.person)}`}</span><span>${esc(money(t.amount))}</span></button></li>`).join('')}
+      <li><button data-action="calDay" data-a1="${esc(day)}"><i class="dot" style="background:var(--track)"></i><span>${rest < -0.005 ? '<span class="late">More than this paycheck</span>' : takes.length ? 'The rest, to you' : 'All of it to you'}</span><span>${esc(money(Math.abs(rest)))}</span></button></li></ul>
+    <div class="stub-foot"><span>In bonus accounts now</span><button class="link sm" data-action="showFloat">${esc(dollars(floatInUse(today)))}, your limit is ${esc(dollars(S.floatLimit))}</button></div>
+    ${barHTML([{n: floatInUse(today), on: true}, {n: S.floatLimit - floatInUse(today)}], {cls: 'stub-float'})}
   </section>`;
 }
 
@@ -196,22 +204,24 @@ export function render_today(){
   const D = computeDueToday();
   setNavBadge(D.count);
   const head = (meta) => `<div class="top"><h1>Today</h1><span class="meta">${meta}</span></div>`;
-  if(!accounts.length){ section.innerHTML = head('') + getStartedHTML(); return; }
+  const start = accounts.some(a => a && (a.offerId || a.bonus)) ? '' : getStartedHTML();
+  if(!accounts.length){ section.innerHTML = head('') + start; return; }
 
   const row = (a, key, o) => itemHTML({key, sel: 'a:' + (a.accountId || a.id), action: 'editAccount', a1: a.accountId || a.id, title: a.institution, person: a.person, ...o});
   const late = n => n ? {late: lateText(n)} : 'Due today';
   const list = [];
+  const applied = a => row(a, 'open:' + a.id, {cls: 'applied', subs: [`Applied ${fmtDate(a.dates.applied)}. Did they approve you?`],
+    end: btn('approveApplied', 'Yes', a.id) + btn('declineApplied', 'No', a.id, null, true)});
   D.toOpen.forEach(a => {
-    if(a.dates.applied && !a.dates.opened) list.push({late: a.late, html: row(a, 'open:' + a.id, {cls: 'applied',
-      subs: [`Applied ${fmtDate(a.dates.applied)}. Did they approve you?`], end: btn('approveApplied', 'Yes', a.id) + btn('declineApplied', 'No', a.id, null, true)})});
+    if(a.dates.applied && !a.dates.opened) list.push({late: a.late, html: applied(a)});
     else list.push({late: a.late, html: row(a, 'open:' + a.id, {subs: [`Open it for ${money(a.bonus)}`, offerEndLine(a, today) || late(a.late)],
       end: btn('openPlanned', 'Open', a.id) + btn('movePlanned', 'Later', a.id, null, true)})});
   });
   D.steps.forEach(x => list.push({late: x.late, html: row(x.account, 'step:' + x.account.id + ':' + x.id, {
-    subs: [x.label + (x.id === 'purchases' ? `, ${x.made} so far` : ''), late(x.late)],
-    end: (x.id === 'purchases' ? btn('addPurchase', '+1', x.account.id, '1') : x.id === 'close' ? btn('closeAccount', 'Close', x.account.id) : x.id === 'opening' ? btn('editAccount', 'See', x.account.id) : btn('markStep', 'Done', x.account.id, x.id))
+    subs: [x.label, x.id === 'purchases' ? cap(stepWhen(x, today)) : late(x.late)],
+    end: (x.id === 'purchases' ? btn('addPurchase', '+1', x.account.id, '1') : x.id === 'close' ? btn('closeAccount', 'Closed it', x.account.id) : x.id === 'opening' ? btn('editAccount', 'See', x.account.id) : btn('markStep', x.id === 'bonus' ? "It's in" : 'Done', x.account.id, x.id))
       + (x.id === 'opening' ? '' : btn('snoozeStep', 'Later', x.account.id, x.id, true))})}));
-  D.toClose.forEach(a => list.push({late: a.late, html: row(a, 'close:' + a.id, {subs: ['Close it', late(a.late)], end: btn('closeAccount', 'Close', a.id)})}));
+  D.toClose.forEach(a => list.push({late: a.late, html: row(a, 'close:' + a.id, {subs: ['Close it', late(a.late)], end: btn('closeAccount', 'Closed it', a.id)})}));
   D.reminders.forEach(r => list.push({late: r.late, html: row(r, 'rem:' + r.id, {subs: [r.note, late(r.late)], end: btn('markReminderDone', 'Done', r.accountId, r.id)})}));
   const dl = x => row(x.account, 'dl:' + x.kind + ':' + x.account.id, {subs: [x.kind === 'req' ? `Requirements ${x.late > 0 ? 'were ' : ''}due ${fmtDate(x.date)}` : `Keep the minimum balance until ${fmtDate(x.date)}`,
     x.late > 0 && x.kind === 'req' ? {late: lateText(x.late)} : null]});
@@ -219,21 +229,22 @@ export function render_today(){
   list.sort((x, y) => y.late - x.late);
 
   const soon = [];
-  D.openSoon.forEach(a => soon.push({on: a.dates.plannedOpen, html: row(a, 'open:' + a.id, {subs: [`Open it ${fmtDate(a.dates.plannedOpen)}`, offerEndLine(a, today)], end: btn('openPlanned', 'Open', a.id, null, true)})}));
+  D.openSoon.forEach(a => soon.push({on: a.dates.plannedOpen, html: a.dates.applied && !a.dates.opened ? applied(a) : row(a, 'open:' + a.id, {subs: [`Open it ${fmtDate(a.dates.plannedOpen)}`, offerEndLine(a, today)], end: btn('openPlanned', 'Open', a.id, null, true)})}));
   D.stepsSoon.forEach(x => soon.push({on: x.due, html: row(x.account, 'step:' + x.account.id + ':' + x.id, {subs: [x.label, cap(stepWhen(x, today))],
-    end: x.id === 'purchases' ? btn('addPurchase', '+1', x.account.id, '1', true) : x.id === 'close' ? btn('closeAccount', 'Close', x.account.id, null, true) : x.id === 'opening' ? btn('editAccount', 'See', x.account.id, null, true) : btn('markStep', 'Done', x.account.id, x.id, true)})}));
+    end: x.id === 'purchases' ? btn('addPurchase', '+1', x.account.id, '1', true) : x.id === 'close' ? btn('closeAccount', 'Closed it', x.account.id, null, true) : x.id === 'opening' ? btn('editAccount', 'See', x.account.id, null, true) : btn('markStep', x.id === 'bonus' ? "It's in" : 'Done', x.account.id, x.id, true)})}));
   D.deadlines.filter(x => x.late < 0).forEach(x => soon.push({on: x.date, html: dl(x)}));
   soon.sort((x, y) => x.on.localeCompare(y.on));
 
   // The bonus is in and nothing holds the account open, or he said he'd close
   // it. Asked once: Keep open settles it for good.
   const ready = readyToClose(today).map(({a, why}) => row(a, 'ready:' + a.id, {subs: [why],
-    end: btn('closeAccount', 'Close', a.id, null, true) + btn('keepOpen', 'Keep', a.id, null, true)}));
+    end: btn('closeAccount', 'Closed it', a.id, null, true) + btn('keepOpen', 'Keep', a.id, null, true)}));
 
+  const spots = spotRows();
   const sec = (title, rows, n) => rows.length ? `<div class="list" data-list="${n}"><div class="sec-head"><h2>${title}</h2></div>${rows.join('')}</div>` : '';
-  section.innerHTML = head(`${esc(dollars(earnedIn(today.slice(0, 4))))} earned in ${today.slice(0, 4)}`) + stubHTML()
-    + `<div class="list" data-list="todo"><div class="sec-head"><h2>To do</h2></div>${list.length ? list.map(x => x.html).join('') : '<p class="empty">Nothing to do today.</p>'}</div>`
-    + sec('Spotted in your bank feed', spotRows(), 'spots') + sec('Coming up', soon.map(x => x.html), 'soon') + sec('Ready to close', ready, 'ready');
+  section.innerHTML = head(`${esc(dollars(earnedIn(today.slice(0, 4))))} earned in ${today.slice(0, 4)}`) + start + stubHTML()
+    + `<div class="list" data-list="todo"><div class="sec-head"><h2>To do</h2></div>${list.length ? list.map(x => x.html).join('') : `<p class="empty">Nothing due today.${spots.length ? " There's a question below." : ''}</p>`}</div>`
+    + sec('Seen in your bank transactions', spots, 'spots') + sec('Coming up', soon.map(x => x.html), 'soon') + sec('Ready to close', ready, 'ready');
 }
 export const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 

@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootApp, goTab, offerCard, openRow, row, saved } = require('./support/boot')
+const { bootApp, dialog, goTab, offerCard, openRow, row, saved } = require('./support/boot')
 
 // The phone and computer layouts, and clicking that moves nothing.
 
@@ -9,7 +9,7 @@ test("on a phone, an offer's Open, Ignore and Terms are one row of equal buttons
   await bootApp(page)
   await goTab(page, 'offers')
   const d = await openRow(page, offerCard(page, 'Testbank & Trust', 'Me'))
-  const [open, ignore, terms] = await Promise.all(['Open', 'Ignore', 'Terms'].map((name) => box(d.locator('.d-btns').getByText(name, { exact: true }))))
+  const [open, ignore, terms] = await Promise.all(['Open', 'Ignore', 'Find terms'].map((name) => box(d.locator('.d-btns').getByText(name, { exact: true }))))
   expect(Math.round(open.y)).toBe(Math.round(ignore.y))
   expect(Math.round(ignore.y)).toBe(Math.round(terms.y))
   expect(Math.abs(open.width - ignore.width)).toBeLessThan(2)
@@ -58,7 +58,8 @@ test('on a computer, a change in the pane shows in the list right away', async (
   await bootApp(page, { viewport: { width: 1440, height: 900 } })
   await goTab(page, 'active')
   await row(page, 'active', 'Openbank One').locator('.item-main').click()
-  await page.locator('#pane').getByRole('button', { name: 'Close account' }).click()
+  await page.locator('#pane').getByRole('button', { name: 'I closed it' }).click()
+  await dialog(page).getByRole('button', { name: 'I closed it' }).click()
   await expect(page.locator('[data-list="open"]')).not.toContainText('Openbank One')
   await expect(page.locator('[data-fold="closed"] .n')).toHaveText('2')
   await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()

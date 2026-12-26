@@ -35,7 +35,7 @@ test('Today lists the steps due, and Done records them', async ({ page }) => {
   // Debit purchases come up a week after opening, then weekly until done.
   await expect(mine('soon')).toHaveCount(2)
   await expect(mine('soon').nth(0)).toContainText('Make 3 debit card purchases')
-  await expect(mine('soon').nth(1)).toContainText('Check the $1,000 deposit landed')
+  await expect(mine('soon').nth(1)).toContainText('Check that $1,000 of your December 18 paycheck landed')
   await fund.getByRole('button', { name: 'Done' }).click()
   await expect.poll(async () => (await stored(page)).find((a) => a.id === 'a_new').stepsDone).toEqual({ fund: '2026-12-12' })
   expect(errors, errors.join('\n')).toEqual([])
@@ -47,8 +47,8 @@ test('the account page shows its steps; DD method, purchases and undo are saved'
   const steps = d.locator('.todo-list'), step = (id) => steps.locator(`.step-row[data-step="${id}"]`)
   await expect(steps.locator('.step-row')).toHaveCount(13)
   // Leaving the money in until closing folds the transfer out into closing.
-  await expect(step('close')).toContainText('Transfer money to your main bank account, then close the account')
-  await expect(step('close')).toContainText('By March 8, about 45 min')
+  await expect(step('close')).toContainText('Turn off the direct deposit, move your money out, then close the account')
+  await expect(step('close')).toContainText('Once the bonus is in, about 45 min')
 
   await steps.locator('select[data-change="setDDMethod"]').selectOption('switch')
   await expect(steps).toContainText('Switch your direct deposit to this account')
@@ -122,7 +122,7 @@ test('an offer shows when its terms were checked, and saving in Edit terms recor
   await expect(d.locator('.facts')).toContainText('Terms checkedNovember 1')
   await goTab(page, 'offers')
   await openRow(page, offerCard(page, offers[1].institution, 'Me'))
-  await expect(d.locator('.facts')).toContainText('Terms checkedNot yet, due for another look')
+  await expect(d.locator('.facts')).toContainText('Terms checkedNot yet')
   await d.getByRole('button', { name: 'Edit terms' }).click()
   await dialog(page).getByRole('button', { name: 'Save' }).click()
   await expect(d.locator('.facts')).toContainText('Terms checkedDecember 12')

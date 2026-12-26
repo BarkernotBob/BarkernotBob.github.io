@@ -1,6 +1,6 @@
 // Bank Bonus Tracker: offers.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
-import { accounts, offers } from './store.js';
+import { accounts, config, offers } from './store.js';
 import { $, $$, count, fmtDate, fmtMoneyInput, foldHTML, itemHTML, modal, money, parseMoney, steady, toast, todayISO, uid, who } from './ui.js';
 import { adopt, background, mergeThreeWay, rerenderCurrent, saveBatch, undoable } from './sync.js';
 import { beside, cameFrom, lastTab, openView, renderView, saveOffers, show, view, viewOf } from './load.js';
@@ -54,7 +54,7 @@ export function render_offerList(){
       subs: [need || o.additionalRequirements || 'Terms not on file',
         ig && ig.changed ? {late: `Terms changed since you ignored it ${fmtDate(ig.on)}`}
           : g === 2 || g === 3 ? cap(eligibility(o, p).label) : endsText(o)],
-      amount: money(o.bonus) || '', per: r.missingTerms ? '' : `${dollars(r.perHour)} an hour`});
+      amount: money(o.bonus) || '', per: r.missingTerms ? '' : `about ${fmtMinutes(r.minutes)}`, perTitle: r.missingTerms ? '' : `${dollars(r.perHour)} an hour after tax`});
   };
   const rows = g => (by[g] || []).sort((x, y) => y.r.perHour - x.r.perHour).map(row);
   const main = rows(0), searching = !!($('#filter-offers input') || {}).value;
@@ -93,19 +93,26 @@ export function afterIgnore(offerId, person){
 
 // ---- One offer ----
 export function viewOffer(offerId, person){ openView({kind: 'offer', id: offerId, person: person || null}); }
+// A search for the bank's offer, for one with no link saved.
+export const findOffer = o => 'https://www.google.com/search?q=' + encodeURIComponent(`${o.institution} new checking account bonus`);
 export function adviceText(o, p){
   const adv = openAdvice(o, p);
   if(adv.pending) return 'Working it out';
-  if(adv.none) return 'Not before it ends';
+  if(adv.none) return o.expires ? 'Not before it ends' : "None yet. It doesn't fit your paychecks or cash limit";
   return adv.wait ? `${fmtDate(adv.from)} to ${fmtDate(adv.to)}, when your paychecks and cash have room` : 'Any day';
 }
 export function feeText(x){
   const f = x.fee || {};
-  if(f.monthly == null) return x.avoidFees || 'Not on file';
+  if(f.monthly == null){
+    const t = String(x.avoidFees || '').trim();
+    return !t ? 'Not on file' : /^(no\b|none\b)/i.test(t) ? 'None' : `Amount not on file. ${t}`;
+  }
   if(f.monthly === 0) return 'None';
   const w = (f.avoid || []).filter(v => v && v.type).map(avoidLabel);
   return `${money(f.monthly)} a month${f.graceMonths ? ` after ${count(f.graceMonths, 'month')}` : ''}${w.length ? `. To skip it: ${w.join(', or ')}` : ''}`;
 }
+// When the bonus comes. Older entries hold a bare number of days.
+export const timingText = x => { const t = String(x.bonusTiming || '').trim(); return !t ? 'Not on file' : /^[\d.\s-]+$/.test(t) ? `${t.replace(/\.0$/, '')} days` : t; };
 export const factsHTML = rows => `<dl class="facts">${rows.filter(r => r && r[1]).map(([k, v, html]) => `<dt>${esc(k)}</dt><dd>${html ? v : esc(v)}</dd>`).join('')}</dl>`;
 
 export function render_offer(offerId, person){
@@ -118,16 +125,18 @@ export function render_offer(offerId, person){
     2: /^declined/.test(elig.label) ? `${p} was ${elig.label}.` : `${p} can get it ${elig.label}.`, 3: elig.label === 'planned' ? `${p} has this one planned already.` : `${p} already has one open.`, 4: `${p} had one before, and the terms on file don't say if it pays again.`,
     5: `Only for people in ${(o.states || []).join(', ')}.`, 7: `${p} already had this bonus, and it pays once.`}[g];
   const note = ig && ig.active ? `You ignored this ${fmtDate(ig.on)}.` : ig && ig.changed ? `The terms changed since you ignored it ${fmtDate(ig.on)}.` : why
-    || (o.needsVerification ? "These terms haven't been checked on the bank's page yet." : r.float > free ? `It needs ${dollars(r.float)} sitting in it, and you have ${dollars(Math.max(0, free))} to spare.` : '');
+    || [o.needsVerification || !checked ? "Nobody has checked these terms yet. Read them on the bank's site before you open anything." : '',
+      r.float > free ? `${dollars(r.float)} would stay in it until you close it. Your limit leaves ${dollars(Math.max(0, free))}.` : ''].filter(Boolean).join(' ');
   const earn = toEarn(o);
   const biz = isBusinessOffer(o);
+  section.style.removeProperty('--c');
   section.innerHTML = `<div class="back-bar"><button class="back" data-action="backFromDetail"><span aria-hidden="true">‹</span>${esc(cameFrom ? 'Your plan' : backLabel())}</button></div>
     <div class="d-head"><h1>${esc(o.institution)}</h1><span>${who(p)}</span></div>
-    <div class="amt d-amt">${esc(money(o.bonus) || 'No bonus on file')}</div>
-    <div class="d-sub">${r.missingTerms ? 'Terms not on file' : `${esc(dollars(r.perHour))} an hour after tax`}</div>
+    <div class="amt d-amt${o.bonus ? '' : ' none'}">${esc(money(o.bonus) || 'No bonus on file')}</div>
+    <div class="d-sub">${r.missingTerms ? 'Terms not on file' : `${esc(dollars(r.perHour))} for each hour it takes, after tax`}</div>
     <div class="d-btns">${ig && ig.active ? `<button data-action="unignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Bring back</button>`
       : `<button data-action="openOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}"${canOpen ? '' : ' disabled'}>Open</button><button class="sec" data-action="ignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Ignore</button>`}
-      ${page ? `<a class="btn sec" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Terms</a>` : `<button class="sec" data-action="addOfferLink" data-a1="${esc(o.id)}">Terms</button>`}</div>
+      ${page ? `<a class="btn sec" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Terms</a>` : `<a class="btn sec" href="${esc(findOffer(o))}" target="_blank" rel="noopener noreferrer">Find terms</a>`}</div>
     ${note ? `<p class="d-note${ig && ig.changed ? ' bad' : ''}">${esc(note)}</p>` : ''}
     <div class="d-block"><div class="head"><h2>The deal</h2><button class="link" data-action="editOffer" data-a1="${esc(o.id)}">Edit terms</button></div>
     ${factsHTML([
@@ -135,14 +144,14 @@ export function render_offer(offerId, person){
       days ? ['Time to do it', `${days} days from opening`] : null,
       ['Offer ends', ends ? (ends.late ? `<span class="late">${esc(ends.late.replace(/^Ends /, '').replace(/^Ended /, 'It ended '))}</span>` : esc(ends.replace(/^Ends /, ''))) : 'No end date on file', true],
       canOpen && p ? ['Best days to open', `<span id="offer-when">${esc(adviceText(o, p))}</span>`, true] : null,
-      ['Bonus arrives', o.bonusTiming],
-      ['Monthly fee', feeText(o) + (r.feeCost ? `. Paying it costs ${dollars(r.feeCost)} in all${((o.fee || {}).avoid || []).length ? ', and is worth more than skipping it' : ''}` : '')],
+      ['Bonus arrives', timingText(o)],
+      ['Monthly fee', feeText(o) + (r.feeCost ? `. You'd pay ${dollars(r.feeCost)} in all.${((o.fee || {}).avoid || []).length ? " Skipping it takes more time or cash than that's worth." : ''}` : '')],
       (o.fee || {}).earlyCloseFee ? ['Early closing fee', `${money(o.fee.earlyCloseFee)}${o.fee.earlyCloseDays ? ` if closed within ${o.fee.earlyCloseDays} days` : ''}`] : o.keepOpenDays ? ['Keep it open', `${o.keepOpenDays} days`] : null,
       ['Your time', r.missingTerms ? '' : `About ${fmtMinutes(r.minutes)}`],
       ['Cash it holds', r.float ? `${dollars(r.float)}${r.lost >= 0.5 ? `, costing ${dollars(r.lost)} in interest` : ''}` : ''],
       ['Get it again', reopenRule(o) === 'wait' ? cap(reopenWhy(o)) : reopenRule(o) === 'once' ? 'Only once' : 'Not on file'],
-      (o.states || []).length ? ['Where', o.states.length > 6 ? `${o.states.length} states` : o.states.join(', ')] : null,
-      ['Terms checked', `${checked ? fmtDate(checked) : 'Not yet'}${recheckDue(o) ? ', due for another look' : ''}`],
+      (o.states || []).length ? ['Where', config.state && o.states.includes(config.state) && o.states.length > 6 ? `${config.state} and ${count(o.states.length - 1, 'other state')}` : o.states.length > 6 ? `Only ${o.states.slice(0, 6).join(', ')} and ${count(o.states.length - 6, 'other state')}` : o.states.join(', ')] : null,
+      ['Terms checked', checked ? `${fmtDate(checked)}${recheckDue(o) ? ', due for another look' : ''}` : 'Not yet'],
       biz ? ['In your plan', `${inPlanByHand(o) ? 'Yes' : 'No, business offers stay out unless you add them'} <button class="link" data-action="togglePlanInclude" data-a1="${esc(o.id)}">${inPlanByHand(o) ? 'Take it out' : 'Add it'}</button>`, true] : null,
     ])}
     ${o.notes ? foldHTML('research', 'Research notes', '', `<div class="prose">${esc(o.notes)}</div>`) : ''}</div>`;
@@ -152,7 +161,7 @@ export const backLabel = () => ({today: 'Today', active: 'Accounts', offers: 'Of
 export async function addOffer(){
   const mon = (id, label) => `<div class="row-item"><label class="label" for="${id}">${label}</label><div class="money-field"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="${id}" placeholder="0" data-blur="reformatMoney"></div></div>`;
   const result = await modal(`<h2>Add an offer</h2><p class="soft">Just the basics. You can fill in the rest of its terms next.</p>
-    <div class="row"><div class="row-item"><label class="label" for="off_inst">Bank</label><input type="text" id="off_inst" autofocus></div></div>
+    <div class="row"><div class="row-item"><label class="label" for="off_inst">Bank</label><input type="text" id="off_inst" required autofocus></div></div>
     <div class="row">${mon('off_bonus', 'Bonus')}${mon('off_dd', 'Direct deposit it needs')}</div>
     <div class="btns"><button class="sec" data-mcancel>Cancel</button><button data-mval="save">Add</button></div>`);
   if(result !== 'save') return;
@@ -174,7 +183,8 @@ const copyOf = v => v ? JSON.parse(JSON.stringify(v)) : undefined;
 export function accountFrom(offer, person, status, extra = {}){
   const {dates, ...rest} = extra;
   const acc = {
-    id: uid('a'), offerId: offer.id, institution: offer.institution, person, status, bonus: offer.bonus, referralValue: offer.referralValue,
+    // What a referral pays isn't yours until you refer someone, so it's only counted once typed in.
+    id: uid('a'), offerId: offer.id, institution: offer.institution, person, status, bonus: offer.bonus, referralValue: null,
     directDepositTotal: offer.directDepositTotal, requiresMultipleDeposits: offer.requiresMultipleDeposits, nbDeposits: offer.nbDeposits,
     minBalance: offer.minBalance, minBalDays: offer.minBalDays, additionalRequirements: offer.additionalRequirements,
     daysToCompleteReq: offer.daysToCompleteReq, bonusTiming: offer.bonusTiming, avoidFees: offer.avoidFees, fee: copyOf(offer.fee), time: copyOf(offer.time),
@@ -194,10 +204,10 @@ export function promoteOffer(offerId, toStatus, person, extra, label, mutate){
   const offer = offers.find(o => o.id === offerId);
   if(!offer) return null;
   const acc = accountFrom(offer, person, toStatus, extra);
-  if(mutate) mutate(acc);
   const paths = ['db/accounts.json', 'db/offers.json'], message = 'Promote offer: ' + offer.institution;
   const run = () => {
     accounts.push(acc);
+    if(mutate) mutate(acc);
     if(offerPeople(offer).filter(q => q !== person).every(q => eligibility(offer, q).state === 'has')) offer.status = 'archived';
   };
   if(label) undoable(paths, message, label, run); else { run(); background(saveBatch(paths, message)); }
@@ -381,7 +391,7 @@ export async function editOffer(offerId, focus){
     return `<div class="time-line"><label for="eo_t_${k}">${label}</label><div class="unit-field"><input type="number" inputmode="numeric" min="0" id="eo_t_${k}" value="${v(T[k])}" placeholder="${v(S.minutes[k])}" data-input="editTimeTotal"><span class="unit">min</span></div></div>`;
   };
   const result = await modal(`
-    <div class="edit-head"><h2>${esc(o.institution)}</h2>
+    <h2>${esc(o.institution)}</h2><div class="edit-head">
     <p class="soft">${reviewed ? `Terms checked ${esc(fmtDate(reviewed))}` : 'Terms not checked yet'}. Saving counts as a check.</p></div>
     ${askLink ? `<p class="edit-banner">There's no link to this bank's terms yet. Add the bank's offer page below, or type the terms in yourself.</p>` : ''}
     <div class="edit-card">

@@ -16,7 +16,7 @@ async function offerPage(page, bank, person) {
 
 test('Today opens the cash in accounts and which ones hold it', async ({ page }) => {
   const { errors } = await boot(page)
-  await page.locator('#section-today').getByRole('button', { name: /\$2,200 of \$25,000/ }).click()
+  await page.locator('#section-today').getByRole('button', { name: /\$2,200, your limit is \$25,000/ }).click()
   const dlg = dialog(page)
   await expect(dlg).toContainText('$2,200 in them now')
   await expect(dlg).toContainText('$22,800 to spare')
@@ -28,13 +28,13 @@ test('Today opens the cash in accounts and which ones hold it', async ({ page })
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test("Terms opens an offer's bank page; without one it asks for the link", async ({ page }) => {
+test("Terms opens an offer's bank page; without one it searches for it", async ({ page }) => {
   const { errors } = await boot(page)
   const d = await offerPage(page, 'Testbank & Trust', 'Me')
-  await expect(d.locator('a.btn')).toHaveCount(0)
-  await d.getByRole('button', { name: 'Terms', exact: true }).click()
+  // No link yet: the button searches for the bank's own page instead.
+  await expect(d.getByRole('link', { name: 'Find terms' })).toHaveAttribute('href', /^https:\/\/www\.google\.com\/search\?q=Testbank/)
+  await d.getByRole('button', { name: 'Edit terms' }).click()
   const dlg = dialog(page)
-  await expect(dlg.locator('.edit-banner')).toContainText("There's no link to this bank's terms yet")
   await dlg.locator('#eo_bank').fill('https://bank.example/checking-bonus')
   await dlg.getByRole('button', { name: 'Save' }).click()
   await expect(d.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', 'https://bank.example/checking-bonus')
@@ -55,7 +55,7 @@ test('Edit refuses a bank page that is not https', async ({ page }) => {
   await d.getByRole('button', { name: 'Edit terms' }).click()
   await dialog(page).locator('#eo_bank').fill('javascript:window.__pwned=1')
   await dialog(page).getByRole('button', { name: 'Save' }).click()
-  await expect(d.locator('a.btn')).toHaveCount(0)
+  await expect(d.locator('a.btn')).toHaveText('Find terms')
   expect(await page.evaluate(() => window.__pwned)).toBeFalsy()
   expect(errors, errors.join('\n')).toEqual([])
 })

@@ -38,9 +38,9 @@ test('it opens on To do, with the summary and the main buttons on top', async ({
   await expect(sum).toContainText('by January 30')
   await expect(sum.locator('.prog')).toHaveAttribute('aria-valuenow', '500')
   await expect(sum).toContainText('Bonus due by March 1')
-  await expect(sum).toContainText('Free to close')
-  await expect(d.getByRole('button', { name: 'Money moved', exact: true })).toBeVisible()
-  await expect(d.getByRole('button', { name: 'Close account' })).toBeVisible()
+  await expect(sum).toContainText('Keep it open until then')
+  await expect(d.getByRole('button', { name: 'Money is out', exact: true })).toBeVisible()
+  await expect(d.getByRole('button', { name: 'I closed it' })).toBeVisible()
   // No Save button: fields save as they change.
   await expect(d.getByRole('button', { name: /^Save/ })).toHaveCount(0)
   await expect(d.getByRole('tab', { name: 'To do' })).toHaveAttribute('aria-selected', 'true')
@@ -103,16 +103,16 @@ test("an account shows the offer's research apart from your notes", async ({ pag
   await expect(d.locator('[data-fold="research"] .prose')).toHaveText(offer.notes)
 })
 
-test('More holds the rare actions; Money moved is recorded and can be undone', async ({ page }) => {
+test('More holds the rare actions; Money is out is recorded and can be undone', async ({ page }) => {
   const { errors, d } = await boot(page)
   await d.getByRole('button', { name: 'More', exact: true }).click()
   await expect(dialog(page).locator('.pick button')).toHaveText(['Edit terms', "Change what's ahead", 'Move back to Offers', 'Delete this account'])
   await dialog(page).locator('.modal-x').click()
-  await d.getByRole('button', { name: 'Money moved', exact: true }).click()
+  await d.getByRole('button', { name: 'Money is out', exact: true }).click()
   await expect.poll(async () => (await mine(page)).stepsDone).toEqual({ moveOut: '2026-12-12' })
-  await expect(d.getByRole('button', { name: 'Money moved', exact: true })).toBeDisabled()
+  await expect(d.getByRole('button', { name: 'Money is out', exact: true })).toBeDisabled()
   // Closing is then just closing.
-  await expect(d.locator('.step-row[data-step="close"] .step-label')).toHaveText('Close the account')
+  await expect(d.locator('.step-row[data-step="close"] .step-label')).toHaveText('Turn off the direct deposit, then close the account')
   await undo(page)
   await expect.poll(async () => (await mine(page)).stepsDone || {}).toEqual({})
   expect(errors, errors.join('\n')).toEqual([])
@@ -140,16 +140,24 @@ test('Close account leaves at once; a failed save is sent again by itself', asyn
   const d = await accountPage(page, 'Openbank One')
   // The next save fails, after a pause, so the page must leave before it answers.
   mock.armContentsPutFailure(500, 1500)
-  await d.getByRole('button', { name: 'Close account' }).click()
+  await d.getByRole('button', { name: 'I closed it' }).click()
+  await dialog(page).getByRole('button', { name: 'I closed it' }).click()
   await expect(page.locator('#section-active')).toBeVisible({ timeout: 1000 })
-  await expect(page.locator('.toast')).toContainText('Openbank One closed', { timeout: 1000 })
+  await expect(page.locator('.toast')).toContainText('Openbank One marked closed', { timeout: 1000 })
   await expect.poll(() => JSON.parse(mock.readFile('db/accounts.json')).find((a) => a.institution === 'Openbank One').status, { timeout: 8000 }).toBe('closed')
 })
 
 test('closing early says what it may cost', async ({ page }) => {
   const { d } = await boot(page)
-  await d.getByRole('button', { name: 'Close account' }).click()
-  await expect(page.locator('.toast')).toContainText('Newday Bank closed. The bank may charge $25 for closing this early')
+  await d.getByRole('button', { name: 'I closed it' }).click()
+  // It asks before anything is recorded, and Keep it open leaves it alone.
+  await expect(dialog(page).locator('h2')).toHaveText('Closed already?')
+  await expect(dialog(page)).toContainText('$25')
+  await dialog(page).getByRole('button', { name: 'Keep it open' }).click()
+  expect((await mine(page)).status).toBe('open')
+  await d.getByRole('button', { name: 'I closed it' }).click()
+  await dialog(page).getByRole('button', { name: 'I closed it' }).click()
+  await expect(page.locator('.toast')).toContainText('Newday Bank marked closed')
   await undo(page)
   expect((await mine(page)).status).toBe('open')
   expect((await mine(page)).dates.closed).toBeNull()

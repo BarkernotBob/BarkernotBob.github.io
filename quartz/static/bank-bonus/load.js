@@ -41,16 +41,21 @@ export function viewOf(key){
 }
 const stillThere = v => !!v && (v.kind === 'plan' || (v.kind === 'account' ? accounts : offers).some(x => x.id === v.id && x.status !== 'deleted'));
 
+export const viewThere = () => !view || stillThere(view);
+
 export function renderView(){
   if(!view) return;
+  if(beside() && !stillThere(view)){ setView(firstView(lastTab)); kept[lastTab] = view; }
   if(view.kind === 'account') render_detail();
   else if(view.kind === 'offer') render_offer(view.id, view.person);
   else render_plan();
 }
 // The row whose account or offer is open beside the list.
 export function markRow(){
-  const key = beside() ? viewKey(view) : null;
-  $$('#main > .section.active [data-sel]').forEach(x => x.classList.toggle('sel', x.dataset.sel === key));
+  const key = beside() ? viewKey(view) : null, rows = $$('#main > .section.active [data-sel]'), of = [...rows].filter(x => x.dataset.sel === key);
+  // Today can list one account twice: only the row that was pressed is marked.
+  const one = of.find(x => x.dataset.key === pressed) || of[0];
+  rows.forEach(x => x.classList.toggle('sel', x === one));
 }
 function setView(v){
   view = v;
@@ -92,6 +97,7 @@ export function show(tab){
     b.classList.toggle('active', on);
     if(on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
+  $('#settingsBtn').classList.toggle('active', lastTab === 'settings');
   $('#corner').hidden = tab === 'detail' && !paned;
   const list = $(`#section-${lastTab}`);
   if(tab !== 'detail' || paned){
@@ -108,8 +114,11 @@ export function show(tab){
   if(tab !== 'detail') window.scrollTo(0, back ? scrolled[tab] || 0 : 0);
 }
 // After a change made on one side, draw the other side again.
-let acted = null, besideLater = false;
-export function actedIn(el){ acted = el.closest('#pane') ? 'pane' : el.closest('#main') ? 'main' : acted; }
+let acted = null, besideLater = false, pressed = '';
+export function actedIn(el){
+  const row = el.closest('#main .item');
+  if(row) pressed = row.dataset.key;
+  acted = el.closest('#pane') ? 'pane' : el.closest('#main') ? 'main' : acted; }
 export function refreshBeside(){
   if(besideLater || !beside()) return;
   besideLater = true;
@@ -129,8 +138,10 @@ if(window.matchMedia) window.matchMedia('(min-width: 1100px)').addEventListener(
 
 // A fresh, personal-data-free starting config.
 export function defaultConfig(){
-  return {owner:'Me', people:['Me'], paycheck:{amount:2000, firstDate:'2025-01-03', intervalDays:14, ddClearDays:21},
-    taxRate:0.1675, notify:[], timezone:'America/New_York', dataVersion: DATA_VERSION};
+  // The paycheck and tax are only examples, and marked so until you put in your
+  // own. A newcomer starts slow: one account a paycheck, half of each paycheck.
+  return {owner:'Me', people:['Me'], paycheck:{amount:2000, firstDate:'2025-01-03', intervalDays:14, ddClearDays:21, example:true, mostPct:50},
+    taxRate:0.22, ranking:{floatLimit:5000}, plan:{perPeriod:1}, notify:[], timezone:'America/New_York', dataVersion: DATA_VERSION};
 }
 
 // First run on this device (local mode): pre-fill the browser store with a
@@ -292,6 +303,11 @@ export async function saveConfig(msg='Update config'){
   await saveJson('db/config.json', config, msg);
 }
 
+// Ask the browser not to clear what's kept on this device.
+function keepData(){
+  try { if(STORE.mode !== 'github' && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch(e){}
+}
+
 // --------- Main init ---------
 export let loadError = '';
 
@@ -327,6 +343,7 @@ export async function init(){
   // reachable) rather than wiping the page.
   if(await loadAll()) {
     loadError = '';
+    keepData();
     mark();
     dataNotices();
     // Reopen the tab you were last on (survives a page refresh).

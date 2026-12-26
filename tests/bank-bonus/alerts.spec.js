@@ -73,7 +73,7 @@ test('the bank feed only suggests: Yes records it, No is remembered, and Undo ta
     'db/accounts.json': before, 'db/config.json': JSON.stringify(config), 'feed/suggestions.json': JSON.stringify({ items }) }) })
   const spots = page.locator('[data-list="spots"] .item')
   await expect(spots).toHaveCount(3)
-  await expect(spots.nth(0)).toContainText('2 paychecks since December 11 put $1,000 each here')
+  await expect(spots.nth(0)).toContainText('Did 2 paychecks since December 11 put $1,000 each in here?')
   // Asked once: the deposit's own "did it land" line waits for the answer.
   await expect(page.locator('[data-list="todo"] .item', { hasText: 'Deposit Bank' }).filter({ hasText: 'deposit landed' })).toHaveCount(0)
   await expect(spots.nth(1)).toContainText('Paid you $300 on December 20. Is that the bonus?')

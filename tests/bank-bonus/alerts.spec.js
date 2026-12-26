@@ -74,6 +74,8 @@ test('the bank feed only suggests: Yes records it, No is remembered, and Undo ta
   const spots = page.locator('[data-list="spots"] .item')
   await expect(spots).toHaveCount(3)
   await expect(spots.nth(0)).toContainText('2 paychecks since December 11 put $1,000 each here')
+  // Asked once: the deposit's own "did it land" line waits for the answer.
+  await expect(page.locator('[data-list="todo"] .item', { hasText: 'Deposit Bank' }).filter({ hasText: 'deposit landed' })).toHaveCount(0)
   await expect(spots.nth(1)).toContainText('Paid you $300 on December 20. Is that the bonus?')
   await expect(spots.nth(2)).toContainText("$200 on December 25 went to an account that isn't here")
   // A question has to be readable in full, on a phone too.

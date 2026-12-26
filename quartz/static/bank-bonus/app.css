@@ -78,8 +78,14 @@ input.switch:checked::after { transform: translateX(20px); }
 .check-row { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; cursor: pointer; }
 
 /* ---- Frame ---- */
+/* iPhone, opened from the Home Screen: iOS starts the page under the clock (and
+   reports no safe area there), then blurs the first 30px of it unless something
+   solid is fixed at the very top. It needs a real height to count. */
+#edge { position: fixed; top: 0; left: 0; right: 0; height: calc(var(--safe-t) + 12px); background: var(--bg); z-index: 19; }
 #nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(5, 1fr);
-  background: var(--card); border-top: 1px solid var(--line); padding-bottom: var(--safe-b); }
+  background: var(--card); border-top: 1px solid var(--line); padding-bottom: max(0px, calc(var(--safe-b) - 12px)); }
+/* Some iPhones leave a gap under a bar fixed to the bottom; carry its color past the edge. */
+#nav::after { content: ''; position: absolute; top: 100%; left: 0; right: 0; height: 80px; background: inherit; }
 #nav .brand, #nav .rail-end, #nav .rail-only { display: none; }
 #nav .nav-btn { height: var(--tab-h); min-width: 0; padding: 0; background: none; color: var(--soft); font-size: 13.5px; font-weight: 500; border-radius: 0; position: relative; }
 #nav .nav-btn.active { color: var(--ink); box-shadow: inset 0 3px var(--act); }
@@ -88,13 +94,13 @@ input.switch:checked::after { transform: translateX(20px); }
 #nav .nav-btn span.t::after, .seg span.t::after { content: attr(data-t); height: 0; visibility: hidden; font-weight: 700; overflow: hidden; }
 #nav .nav-btn.active span.t, .seg .active span.t { font-weight: 700; }
 .badge { position: absolute; top: 7px; left: calc(50% + 17px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--late); color: #fff; font-size: 11.5px; font-weight: 700; line-height: 18px; text-align: center; }
-#corner { position: absolute; top: calc(var(--safe-t) + 14px); right: 8px; z-index: 5; display: flex; align-items: center; }
+#corner { position: absolute; top: calc(var(--safe-t) + 12px); right: 8px; z-index: 5; display: flex; align-items: center; }
 #corner .icon-btn { background: none; color: var(--soft); width: 44px; padding: 0; }
 .sync-mark { background: none; color: var(--soft); font-size: 12px; font-weight: 500; padding: 0; min-height: 20px; white-space: nowrap; }
-#corner .sync-mark { position: absolute; top: -9px; right: 11px; width: 110px; justify-content: flex-end; }
+#corner .sync-mark { min-height: 44px; padding: 0 6px; }
 .sync-mark[data-state=waiting] { color: var(--late); font-weight: 600; }
 .sync-mark:hover, .sync-mark:active { background: none !important; }
-#main { max-width: 680px; margin: 0 auto; padding: calc(var(--safe-t) + 22px) var(--pad) calc(var(--tab-h) + var(--safe-b) + 28px); }
+#main { max-width: 680px; margin: 0 auto; padding: calc(var(--safe-t) + 54px) var(--pad) calc(var(--tab-h) + var(--safe-b) + 28px); }
 .section, #pane { display: none; }
 .section.active { display: block; }
 @keyframes in { from { opacity: 0; } }
@@ -102,7 +108,6 @@ input.switch:checked::after { transform: translateX(20px); }
 .section.fresh { animation: in .14s ease-out; }
 #section-detail.fresh { animation: push .18s cubic-bezier(.2,.7,.3,1); }
 .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 16px; min-height: 34px; }
-#main > .section > .top { padding-right: 40px; }
 .top .meta { color: var(--soft); font-size: 13.5px; text-align: right; }
 
 /* ---- The stub ---- */
@@ -162,7 +167,7 @@ input.switch:checked::after { transform: translateX(20px); }
 .seg button.active { background: var(--card); color: var(--ink); }
 
 /* ---- One account, one offer ---- */
-.back-bar { display: flex; justify-content: space-between; align-items: center; margin: -10px 0 12px; }
+.back-bar { display: flex; justify-content: space-between; align-items: center; margin: -42px 0 14px; }
 .back { background: var(--fill); color: var(--ink); padding: 0 15px 0 11px; }
 .back:hover, .back:active { background: var(--press); }
 .d-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
@@ -366,12 +371,17 @@ kbd { background: var(--fill); border-radius: 4px; padding: 2px 7px; font: 600 1
 }
 
 html.scroll-locked { overflow: hidden; }
+/* Typing on a phone: the tabs would ride up on top of the keyboard. */
+@media (max-width: 1099px) and (pointer: coarse) {
+  body:has(:is(input:not([type=checkbox], [type=radio], [type=date], [type=file]), textarea):focus) #nav { visibility: hidden; }
+}
 
 /* ---- Computer: menu, list, and the open account or offer beside it ---- */
 @media (min-width: 1100px) {
   :root { --tab-h: 0px; }
   body { display: grid; grid-template-columns: 200px minmax(400px, 500px) minmax(0, 1fr); align-items: start; }
   #corner { display: none; }
+  #edge, #nav::after { display: none; }
   #nav { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 2px; padding: 26px 14px 18px; background: none; border: 0; border-right: 1px solid var(--line); }
   #nav .brand { display: block; font: 600 19px/1.2 var(--disp); letter-spacing: -.01em; padding: 0 10px 20px; }
   #nav .rail-end { display: flex; margin-top: auto; padding: 0 10px; }
@@ -382,7 +392,6 @@ html.scroll-locked { overflow: hidden; }
   #nav .nav-btn span.t { justify-items: start; }
   .badge { position: static; margin-left: auto; }
   #main { max-width: none; margin: 0; padding: 26px 20px 60px; min-height: 100vh; border-right: 1px solid var(--line); }
-  #main > .section > .top { padding-right: 0; }
   #pane { display: block; position: sticky; top: 0; height: 100vh; overflow: auto; overscroll-behavior: contain; background: var(--card); padding: 30px 38px 60px; }
   #pane .section, #pane .d-btns { max-width: 640px; }
   #pane .d-btns { max-width: 440px; }

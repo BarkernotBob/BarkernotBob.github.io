@@ -1,7 +1,7 @@
 // Bank Bonus Tracker: steps.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, config } from './store.js';
-import { barHTML, fmtDate, foldHTML, modal, shiftISO, todayISO } from './ui.js';
+import { barHTML, fmtDate, foldHTML, modal, shiftISO, toast, todayISO } from './ui.js';
 import { background, rerenderCurrent, undoable } from './sync.js';
 import { saveAccounts } from './load.js';
 import { addMonthsISO, avoidLabel, bonusPurchases, deadlinesFor, dollars, fillReopenAfter, isoDiff, rankOffer, rankSettings, timeOverrides } from './rules.js';
@@ -35,13 +35,31 @@ export const STEP_MINUTES = {estatements: 5, alerts: 5, ddSetup: 10, documented:
 // The opening checklist (Isaiah, Dec 5), in his order. Debit card activation,
 // referrals and time spent are left out on purpose.
 export const OPENING_ITEMS = ['estatements', 'alerts', 'ddSetup', 'documented', 'reminders', 'hub'];
+// An open account with no bonus coming: it's on file so the app doesn't suggest
+// a bank that person already has, and there's nothing to do for it.
+export const justHere = a => a.status === 'open' && !a.bonus && !a.referralValue && !a.offerId;
+// The last day the bonus should be in, when the terms name a number of days
+// ("75-135 days", "Within 30 days after requirements are met"). Counted from
+// opening, or from the requirement deadline when that's what the terms count from.
+export function bonusBy(a){
+  const t = String(a.bonusTiming || ''), opened = a.dates.opened;
+  if(!opened || !t) return null;
+  const plain = /^\s*(?:\d+(?:\.0)?)(?:\s*-\s*\d+)?\s*$/.test(t);
+  if(!plain && !/\b(?:days|weeks)\b/i.test(t)) return null;
+  const nums = [...t.replace(/\d+-day\b/g, '').matchAll(/(\d+)(?!\d*(?:st|nd|rd|th)\b)/g)].map(m => +m[1]);
+  const after = /(\d+) days? after day (\d+)/i.exec(t);
+  const most = after ? +after[1] + +after[2] : Math.max(0, ...nums.filter(n => n <= 400)) * (/weeks/i.test(t) ? 7 : /business days/i.test(t) ? 1.4 : 1);
+  if(!most) return null;
+  const opening = after || plain || /open|membership/i.test(t) || !/after|requirement|\bmet\b|meeting|complet|finish|qualif|deposit|later/i.test(t);
+  return shiftISO(opening || !(a.daysToCompleteReq > 0) ? opened : shiftISO(opened, a.daysToCompleteReq), Math.ceil(most));
+}
 // An account's steps: the opening checklist, then the future reminders
 // (Isaiah, Dec 5). Requirement reminders go by the account's exact terms and
 // stop once marked done. A date typed on the Future Reminders page stays put
 // (stepDates); the rest follow the terms. Snooze moves a step to a later day.
 // opts.raw leaves out typed dates and snoozes (the dates the terms give).
 export function accountSteps(a, opts = {}){
-  if(!a || !a.dates || a.status === 'declined') return [];
+  if(!a || !a.dates || a.status === 'declined' || justHere(a)) return [];
   const d = a.dates, done = a.stepsDone || {}, t = a.tasks || {};
   const pins = opts.raw ? {} : (a.stepDates || {}), snooze = opts.raw ? {} : (a.snoozed || {});
   const M = {...rankSettings().minutes, ...timeOverrides(a)};
@@ -66,15 +84,18 @@ export function accountSteps(a, opts = {}){
     const label = a.ddMethod === 'switch' ? 'Switch your direct deposit to this account'
       : a.ddMethod === 'manual' ? 'Give payroll this account and routing number'
       : 'Set up direct deposit with payroll';
-    add('ddSetup', label, opened, old('ddSetup'), {pickMethod: true, opening: true});
+    const landed = (a.ddPlan || []).filter(x => x.received).map(x => x.received).sort()[0];
+    add('ddSetup', label, opened, old('ddSetup') || landed, {pickMethod: true, opening: true});
   }
-  add('documented', 'Enter all notes and terms', soon, old('documented'), {opening: true});
+  add('documented', "Check these terms match the bank's", soon, old('documented'), {opening: true});
   add('reminders', 'Set the reminders you need', soon, old('reminders'), {opening: true});
-  add('hub', 'Link your main bank account for transfers', soon, done.hub, {opening: true, min: M.transfer});
+  add('hub', 'Link your everyday bank, so you can move money out', soon, done.hub, {opening: true, min: M.transfer});
 
   if(dd){
     const plan = (a.ddPlan || []).filter(x => x.payrollDate).sort((x, y) => x.payrollDate.localeCompare(y.payrollDate));
-    if(plan.length) plan.forEach(x => add('dd:' + x.payrollDate, `Check the ${dollars(x.amount)} deposit landed`, x.payrollDate, x.received, {dd: x.payrollDate}));
+    // Once the whole amount is in, the paydays left over have nothing to check.
+    const all = plan.reduce((s, x) => s + (x.received ? x.amount || 0 : 0), 0) + 0.005 >= a.directDepositTotal;
+    if(plan.length) plan.filter(x => x.received || !all).forEach(x => add('dd:' + x.payrollDate, `Check that ${dollars(x.amount)} of your ${fmtDate(x.payrollDate)} paycheck landed`, x.payrollDate, x.received, {dd: x.payrollDate}));
     else { const w = ddWindow(a); add('dd', 'Check the direct deposit landed', d.firstDD || (w && w.first), done.dd); }
   }
   const dl = deadlinesFor(a);
@@ -88,7 +109,7 @@ export function accountSteps(a, opts = {}){
       due = shiftISO(opened, 7 * Math.max(0, Math.ceil(isoDiff(opened, today) / 7)));
       if(dl.reqDue && due > dl.reqDue) due = dl.reqDue;
     }
-    add('purchases', `Make ${purch.count} debit card purchases${purch.min ? ' (check the minimum each)' : ''}`, due, done.purchases,
+    add('purchases', `Make ${purch.count} debit card purchases${dl.reqDue ? ` by ${fmtDate(dl.reqDue)}` : ''}${purch.min ? ' (check the minimum each)' : ''}`, due, done.purchases,
       {count: purch.count, made: a.purchasesMade || 0, min: purch.count * (purch.min ? M.purchaseMin : M.purchase)});
   }
   if(dl.reqDue) add('req', `Confirm every requirement is met by ${fmtDate(dl.reqDue)}`, shiftISO(dl.reqDue, -7), done.req);
@@ -110,8 +131,8 @@ export function accountSteps(a, opts = {}){
     }
   }
   // The bonus check falls at the end of the payout range.
-  const bonusDue = shiftISO(opened, (a.daysToCompleteReq > 0 ? a.daysToCompleteReq : 90) + (S.bonusPostDays || 0));
-  add('bonus', "Check the bonus posted, and ask the bank if it hasn't", bonusDue, d.bonusPaidOut);
+  const guess = shiftISO(opened, (a.daysToCompleteReq > 0 ? a.daysToCompleteReq : 90) + (S.bonusPostDays || 0)), says = bonusBy(a);
+  add('bonus', `Get your ${a.bonus ? dollars(a.bonus) + ' ' : ''}bonus. If it's late, ask the bank`, says && says > guess ? says : guess, d.bonusPaidOut);
   const closeOn = d.closed || shiftISO(opened, r.closeDay);
   // Moving money out follows the ranking's pick: sweeping early gets its own
   // reminder on the earliest safe day; leaving it in folds it into closing.
@@ -128,10 +149,14 @@ export function accountSteps(a, opts = {}){
     const keep = r.feeBal > 0 ? `, leaving ${dollars(r.feeBal)} so there's no fee` : '';
     add('moveOut', `Transfer money to your main bank account${keep}`, outOn, done.moveOut, {min: M.transfer});
   }
-  // The close date is the earliest day closing costs nothing back.
-  add('close', fold ? 'Transfer money to your main bank account, then close the account' : 'Close the account', closeOn,
-    a.status === 'closed' ? (d.closed || opened) : null, {min: M.close + (fold ? M.transfer : 0)});
-  return steps;
+  // The close date is the earliest day closing costs nothing back. Until the
+  // bonus is in there is no date: closing first can lose it.
+  const waits = !!(a.bonus || a.referralValue) && !d.bonusPaidOut && a.status === 'open';
+  const last = [dd ? 'turn off the direct deposit' : '', fold ? (dd ? 'move your money out' : 'transfer money to your main bank account') : ''].filter(Boolean);
+  add('close', cap(last.length ? `${last.join(', ')}, then close the account` : 'close the account'), waits ? null : closeOn,
+    a.status === 'closed' ? (d.closed || opened) : null, {min: M.close + (fold ? M.transfer : 0), waits});
+  // The bonus is in, so what was only there to earn it is off the list.
+  return d.bonusPaidOut ? steps.filter(s => s.done || !/^(?:purchases|req|fund|ddSetup|dd(?::.*)?)$/.test(s.id)) : steps;
 }
 // How far along an open account is, as the parts of a bar: its deposits landed
 // toward what the bonus needs, or its steps when it needs none. Null when there's
@@ -149,6 +174,7 @@ export function accountFill(a){
   }
   if(!a.dates.opened) return null;
   const steps = accountSteps(a);
+  if(!steps.length) return null;
   return steps.map(st => ({n: 1, on: !!st.done})).sort((x, y) => (y.on ? 1 : 0) - (x.on ? 1 : 0));
 }
 // The same thing in words, so the line is never a guess.
@@ -192,6 +218,7 @@ export function markStep(el, accountId, stepId){
   if(stepId === 'close') return closeAccount(el, accountId);
   const today = todayISO(), x = stepId.startsWith('dd:') ? (a.ddPlan || []).find(y => y.payrollDate === stepId.slice(3)) : null;
   if(stepId.startsWith('dd:') && !x) return;
+  if(x && x.payrollDate > shiftISO(today, 3)){ toast(`That paycheck isn't until ${fmtDate(x.payrollDate)}`); return; }
   const label = accountSteps(a).find(s => s.id === stepId);
   undoable(['db/accounts.json'], 'Step done: ' + a.institution, stepId === 'bonus' ? `${a.institution} paid you ${dollars(a.bonus)}` : 'Done: ' + (label ? label.label : a.institution), () => {
     if(stepId === 'bonus'){ a.dates.bonusPaidOut = today; fillReopenAfter(a); }
@@ -209,6 +236,7 @@ export function markStep(el, accountId, stepId){
 export function undoStep(el, accountId, stepId){
   const a = accounts.find(x => x.id === accountId);
   if(!a) return;
+  const was = accountSteps(a).find(x => x.id === stepId);
   if(stepId === 'bonus'){ a.dates.bonusPaidOut = null; fillReopenAfter(a); }
   else if(stepId.startsWith('dd:')){
     const x = (a.ddPlan || []).find(y => y.payrollDate === stepId.slice(3));
@@ -222,18 +250,20 @@ export function undoStep(el, accountId, stepId){
   if(st && when) when.textContent = cap(stepWhen(st, todayISO()));
   drawSummary(a);
   background(saveAccounts('Step undone: ' + a.institution));
+  if(was) toast('Not done: ' + was.label);
 }
 export function addPurchase(el, accountId, delta){
   const a = accounts.find(x => x.id === accountId);
   if(!a) return;
-  const need = bonusPurchases(a).count;
-  a.purchasesMade = Math.max(0, (a.purchasesMade || 0) + (Number(delta) || 1));
-  const full = need && a.purchasesMade >= need, stepsDone = {...(a.stepsDone || {})};
-  if(full){ if(!stepsDone.purchases) stepsDone.purchases = todayISO(); }
-  else delete stepsDone.purchases;
-  a.stepsDone = stepsDone;
+  const need = bonusPurchases(a).count, made = Math.max(0, (a.purchasesMade || 0) + (Number(delta) || 1)), full = need && made >= need;
+  undoable(['db/accounts.json'], 'Purchases: ' + a.institution, need ? `${made} of ${need} purchases made` : `${made} made`, () => {
+    a.purchasesMade = made;
+    const stepsDone = {...(a.stepsDone || {})};
+    if(full){ if(!stepsDone.purchases) stepsDone.purchases = todayISO(); }
+    else delete stepsDone.purchases;
+    a.stepsDone = stepsDone;
+  });
   if(full && el && el.closest('.item')) settleRow(el, 'Done'); else rerenderCurrent();
-  background(saveAccounts('Purchases: ' + a.institution));
 }
 export function setDDMethod(el, accountId){
   const a = accounts.find(x => x.id === accountId);
@@ -245,6 +275,8 @@ export function setDDMethod(el, accountId){
 }
 export function stepWhen(st, today){
   if(st.done) return `done ${fmtDate(st.done)}`;
+  if(st.waits && !st.due) return 'once the bonus is in';
+  if(st.id === 'purchases') return `${st.made} of ${st.count} made`;   // its date only decides when it comes up
   if(!st.due) return 'any time';
   if(st.due < STEPS_FROM) return `was due ${fmtDate(st.due)}`;
   const n = isoDiff(today, st.due);
@@ -255,6 +287,7 @@ export function stepWhen(st, today){
 // stays in the page (the done ones inside the fold), each a .step-row.
 export function todoListHTML(a){
   const today = todayISO(), steps = accountSteps(a);
+  if(justHere(a)) return a.closeSoon ? '<p class="empty">You\'re planning to close this one.</p>' : '<p class="empty">Nothing to do. It\'s here so the app doesn\'t suggest a bank you already have.</p>';
   if(!steps.length) return '';
   const next = steps.filter(st => !st.done), done = steps.filter(st => st.done);
   const row = st => {
@@ -266,7 +299,7 @@ export function todoListHTML(a){
     else check = st.done ? `<button class="step-check on" data-action="undoStep" data-a1="${id}" data-a2="${esc(st.id)}" aria-label="Not done: ${lab}">✓</button>`
       : `<button class="step-check" data-action="markStep" data-a1="${id}" data-a2="${esc(st.id)}" aria-label="Done: ${lab}"></button>`;
     const bits = [cap(stepWhen(st, today))];
-    if(st.id === 'purchases') bits.push(`${st.made} of ${st.count} made`);
+    if(st.done && st.id === 'purchases') bits.push(`${st.made} of ${st.count} made`);
     if(!st.done && st.min) bits.push(`about ${fmtMinutes(st.min)}`);
     const plus = !st.done && st.id === 'purchases' ? `<button class="sec" data-action="addPurchase" data-a1="${id}" data-a2="1" aria-label="Add a purchase">+1</button>` : '';
     let html = `<div class="step-row${st.done ? ' step-done' : ''}" data-step="${esc(st.id)}">${check}
@@ -279,9 +312,16 @@ export function todoListHTML(a){
     }
     return html;
   };
-  const mins = next.reduce((s, st) => s + (st.min || 0), 0);
-  const sum = `<div class="step-sum"><div class="d-line"><span>${done.length} of ${steps.length} steps done</span><span class="soft">${mins ? `About ${fmtMinutes(mins)} left` : ''}</span></div>${barHTML([...done, ...next].map(st => ({n: 1, on: !!st.done})))}</div>`;
-  return `<div class="todo-list">${sum}${next.map(row).join('') || '<p class="empty">Everything is done.</p>'}${done.length ? foldHTML('steps', 'Done', done.length, done.map(row).join('')) : ''}</div>`;
+  // Closed: whatever wasn't ticked no longer matters.
+  if(a.status === 'closed') return `<div class="todo-list"><p class="empty">${a.dates.bonusPaidOut && a.bonus ? `All done. You made ${esc(dollars(a.bonus))}.` : a.bonus ? 'Closed. No bonus recorded.' : 'Closed.'}</p>${done.length ? foldHTML('steps', 'Done', done.length, done.map(row).join('')) : ''}</div>`;
+  return `<div class="todo-list"><div class="step-sum">${stepSumHTML(a)}</div>${next.map(row).join('') || '<p class="empty">Everything is done.</p>'}${done.length ? foldHTML('steps', 'Done', done.length, done.map(row).join('')) : ''}</div>`;
+}
+
+// How many steps are done, and the bar for it. Redrawn on its own when one is
+// ticked (drawSummary), so the row under the finger stays put.
+export function stepSumHTML(a){
+  const steps = accountSteps(a), on = steps.filter(st => st.done), mins = steps.reduce((s, st) => s + (st.done ? 0 : st.min || 0), 0);
+  return `<div class="d-line"><span>${on.length} of ${steps.length} steps done</span><span class="soft">${mins ? `About ${fmtMinutes(mins)} left` : ''}</span></div>${barHTML(steps.map(st => ({n: 1, on: !!st.done})).sort((x, y) => (y.on ? 1 : 0) - (x.on ? 1 : 0)))}`;
 }
 
 // ---- Declines (his ask, Dec 4) ----

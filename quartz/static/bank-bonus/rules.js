@@ -5,7 +5,7 @@ import { dayNum, fmtDate, itemHTML, modal, shiftISO, todayISO } from './ui.js';
 import { undoable } from './sync.js';
 import { clearDaysFor } from './steps.js';
 import { afterIgnore, planShown } from './offers.js';
-import { paycheckAmountOn, paycheckDates } from './paycheck.js';
+import { liveDeposits, paycheckDates, sendableOn } from './paycheck.js';
 import { BUILD } from './settings.js';
 
 // --------- Render functions ---------
@@ -197,6 +197,56 @@ export function bonusPurchases(o){
   const near = t.slice(Math.max(0, at - 60), at + len + 60);
   const min = /\$\s?\d+\s*(or more|\+|minimum|min\b)|(minimum of|at least|above|over|each of) \$/i.test(near) && !/balance/i.test(near);
   return {count: +m[2], min};
+}
+// How the terms want the deposits to land, read out of the same words, so the
+// plan never splits one in a way the bank doesn't count: min, the least each
+// deposit can be ("2 deposits of $500+ each", "one $500+ direct deposit");
+// within, all of them inside one statement 'cycle' or calendar 'month'; and
+// monthly, one in each month in a row.
+const depositRules = new Map();
+export function depositRule(o){
+  const t = (o && o.additionalRequirements) || '';
+  let r = depositRules.get(t);
+  if(r) return r;
+  const amt = '\\$\\s?([\\d,]+)\\+?', kind = '(?:[a-z]+(?:\\/| or )?\\s?){0,4}?';
+  // Plural deposits need an "each"; one deposit names its own size.
+  const m = [`${amt} (?:or more |minimum )?${kind}deposits [^.;$]{0,20}?\\beach\\b(?! of| month| calendar)`,
+    `deposits of (?:at least )?${amt} (?:or more )?each\\b(?! of| month| calendar)`,
+    `each (?:direct )?deposits? must be (?:at least )?${amt}`,
+    `direct deposit of (?:at least )?${amt}`,
+    `${amt} ${kind}direct deposit\\b(?! account)`,
+    `direct deposits? (?:\\([^)]*\\) )?of ${amt} each month`]
+    .map(p => new RegExp(p, 'i').exec(t)).find(Boolean);
+  const monthly = /deposits?\b[^.;]*(?:each|per|a|every) month\b|\$[\d,]+\+? (?:each|per|a|every) month\b|(?:each of )?(?:\w+ )30-day periods|months in a row|consecutive (?:30-day )?months/i.test(t);
+  r = {min: m ? Number(m[1].replace(/,/g, '')) : 0, within: /single statement cycle/i.test(t) ? 'cycle' : /in (?:a|one) (?:single )?calendar month/i.test(t) ? 'month' : null, monthly};
+  depositRules.set(t, r);
+  return r;
+}
+// Whether deposits on these days, in order, land the way the terms ask.
+export function depositDaysOk(rule, days){
+  const a = days[0], b = days[days.length - 1];
+  return !rule.within || (rule.within === 'month' ? a.slice(0, 7) === b.slice(0, 7) : isoDiff(a, b) <= 27);
+}
+// One payday in each month in a row, counted both ways banks do: by the
+// calendar, and by 30 days from opening. A payday can't always suit both; the
+// calendar gives way when the terms say 30-day.
+export function monthlyDays(open, days, n, thirty){
+  const cal = d => +d.slice(0, 4) * 12 + +d.slice(5, 7), per = d => Math.floor(isoDiff(open, d) / 30);
+  const out = [];
+  for(const d of days){
+    if(!out.length){ out.push(d); if(n === 1) break; continue; }
+    const was = out[out.length - 1], c = cal(d) - cal(was), p = per(d) - per(was);
+    if(thirty ? p < 1 : c < 1) continue;
+    if((thirty ? p : c) > 1) return null;   // a month missed ends the run
+    // A later payday in the same month that suits both ways beats this one.
+    if(thirty ? c < 1 : p < 1){
+      const better = days.find(x => x > d && (thirty ? per(x) === per(d) && cal(x) > cal(was) : cal(x) === cal(d) && per(x) > per(was)));
+      if(better) continue;
+    }
+    out.push(d);
+    if(out.length === n) break;
+  }
+  return out.length === n ? out : null;
 }
 // The kinds of fee waiver the app understands (data version 2). Each has a
 // "counted as" choice so the data stays structured; anything else is 'other'
@@ -596,11 +646,22 @@ export function planDepositsFor(o, open, alloc, late = false){
   if(target > end) return null;
   const interval = (config.paycheck || {}).intervalDays || 14;
   const days = paycheckDates(target, Math.min(60, Math.floor(isoDiff(target, end) / interval) + 1)).filter(d => d <= end);
-  const free = days.map(d => cents(paycheckAmountOn(d) - (alloc.get(d) || 0)));
+  const rule = depositRule(o), free = days.map(d => cents(sendableOn(d) - (alloc.get(d) || 0)));
+  if(rule.monthly && n > 1){
+    const per = cents(need / n), last = cents(need - per * (n - 1)), thirty = /30-day/i.test(o.additionalRequirements || '');
+    for(let s = 0; s < (late ? days.length : 1); s++){
+      const on = days.slice(s).filter((d, i) => free[s + i] + 0.005 >= Math.max(per, last));
+      if(!late && on[0] !== target) return null;
+      const pick = monthlyDays(open, on, n, thirty);
+      if(pick) return pick.map((d, i) => ({payrollDate: d, amount: i === n - 1 ? last : per}));
+    }
+    return null;
+  }
   for(let s = 0; s < (late ? days.length : 1); s++){
     if(free[s] <= 0.005) continue;
     for(let k = n; s + k <= days.length; k++){
       const per = cents(need / k), last = cents(need - per * (k - 1));
+      if(k > 1 && (per + 0.01 < rule.min || !depositDaysOk(rule, days.slice(s, s + k)))) break;
       let ok = true;
       for(let i = 0; i < k && ok; i++) if(free[s + i] + 0.005 < (i === k - 1 ? last : per)) ok = false;
       if(ok) return days.slice(s, s + k).map((d, i) => ({payrollDate: d, amount: i === k - 1 ? last : per}));
@@ -847,7 +908,7 @@ export function planContext(today, H){
   const S = rankSettings(), PS = planSettings();
   const span = H + 800;   // room for the longest account to close
   const alloc0 = new Map();
-  accounts.forEach(a => (a.ddPlan || []).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
+  accounts.forEach(a => liveDeposits(a).forEach(x => { if(x.payrollDate) alloc0.set(x.payrollDate, (alloc0.get(x.payrollDate) || 0) + (x.amount || 0)); }));
   return {today, H, span, PS, S, F0: floatSchedule(today, span), alloc0,
     interval: (config.paycheck || {}).intervalDays || 14,
     days: planDays(today, H)};

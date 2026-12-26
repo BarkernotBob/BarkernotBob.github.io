@@ -1,11 +1,11 @@
 // Bank Bonus Tracker: hood.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
-import { accounts, offers } from './store.js';
+import { accounts, config, offers } from './store.js';
 import { $, count, fmtDate, foldHTML, itemHTML, modal, money, still, toast, todayISO } from './ui.js';
 import { openView } from './load.js';
 import { rerenderCurrent, undoable } from './sync.js';
-import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, isBusinessOffer, isLongTerm, planWindow, rankSettings, timeOverrides } from './rules.js';
-import { accountFrom, backLabel, factsHTML, fmtMinutes } from './offers.js';
+import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, isBusinessOffer, isLongTerm, planWindow, offerChecked, rankSettings, timeOverrides } from './rules.js';
+import { accountFrom, backLabel, earnText, factsHTML, fmtMinutes } from './offers.js';
 
 // Time, best case and now: the ranking's minutes are the best case. A plan
 // that has to split the direct deposit (a small one now, raised later because
@@ -45,7 +45,7 @@ export function earlyWhy(x){
 export function planStripHTML(){
   const W = planWindow(), next = W.suggested[0];
   const sub = W.pending && !W.P ? 'Working it out' : !W.P ? 'Those dates are past' : !next ? 'Nothing new fits in these dates'
-    : `Next: ${next.x.offer.institution} for ${next.x.person}, ${next.open <= todayISO() ? 'today' : fmtDate(next.open)}`;
+    : `${count(W.suggested.length, 'account')}. Next: ${next.x.offer.institution}${(config.people || []).length === 1 ? '' : ` for ${next.x.person}`}${next.open <= todayISO() ? '' : `, ${fmtDate(next.open)}`}`;
   return `<button class="plan-strip" data-sel="plan" data-action="openPlan"><span><b>Your plan</b><span class="soft sm">${esc(sub)}</span></span>
     <span class="amt${W.pending ? ' soft' : ''}">${W.pending && !W.P ? '' : esc(dollars(W.total))}</span></button>`;
 }
@@ -55,12 +55,14 @@ export function openPlan(){ openView({kind: 'plan'}); }
 export function planItemHTML(x){
   const t = planTime(x), later = x.firm === false, o = x.offer, fee = Math.round((o.bonus || 0) - bonusBeforeTax(o));
   const dep = isBusinessOffer(o) ? (o.directDepositTotal ? `${dollars(o.directDepositTotal)} moved in when you open it` : '') : depositsText(x.deps);
+  // Whatever else it asks for, beside Accept.
+  const asks = earnText({...o, directDepositTotal: 0}) || (dep ? '' : (o.additionalRequirements || '').slice(0, 90));
   const why = x.early ? {late: earlyWhy(x)} : x.movedUp ? {late: `Moved up: it ends ${fmtDate(o.expires)}`}
     : x.comesBack ? `Counts on the offer coming back${o.expires ? ` after ${fmtDate(o.expires)}` : ''}` : x.cycle > 1 ? `Again, ${reopenWhy(o)}` : null;
   return itemHTML({key: 'plan:' + x.key + ':' + x.cycle, cls: 'plan-item', action: 'viewOffer', a1: o.id, a2: x.person, title: o.institution, person: x.person,
-    subs: [`Open ${x.open <= todayISO() ? 'today' : fmtDate(x.open)}`, dep || null, fee > 0 ? `${dollars(o.bonus)}, less ${dollars(fee)} in fees` : null, why, t.changes && !later ? `About ${fmtMinutes(t.now)}: the deposit changes ${t.changes === 1 ? 'once' : `${t.changes} times`}` : null,
-      o.needsVerification && !later ? {late: 'Check the terms first'} : null],
-    amount: dollars(bonusBeforeTax(o)), per: `${dollars(x.r.perHour)} an hour`,
+    subs: [`Open ${x.open <= todayISO() ? 'any day now' : fmtDate(x.open)}`, [dep, asks].filter(Boolean).join(', ') || null, fee > 0 ? `${dollars(o.bonus)}, less ${dollars(fee)} in fees` : null, why, t.changes && !later ? `About ${fmtMinutes(t.now)}: the deposit changes ${t.changes === 1 ? 'once' : `${t.changes} times`}` : null,
+      later ? null : o.needsVerification ? {late: 'Check the terms first'} : offerChecked(o) ? null : 'Terms not checked yet'],
+    amount: dollars(bonusBeforeTax(o)), per: `about ${fmtMinutes(x.r.minutes)}`, perTitle: `${dollars(x.r.perHour)} an hour after tax`,
     end: later ? '' : `<button data-action="acceptPlan" data-a1="${esc(x.key)}">Accept</button><button class="sec" data-action="ignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(x.person)}">Ignore</button>`});
 }
 // An account already opened or planned in the dates.
@@ -87,10 +89,10 @@ export function render_plan(){
   $('#section-detail').innerHTML = `<div class="back-bar"><button class="back" data-action="backFromDetail"><span aria-hidden="true">‹</span>${esc(backLabel())}</button></div>
     <div class="d-head"><h1>Your plan</h1><button class="info-btn" data-action="showHowItWorks" aria-label="How it works">?</button></div>
     <div class="amt d-amt${W.pending ? ' soft' : ''}">${W.pending && !P ? '&nbsp;' : esc(dollars(W.total))}</div>
-    <div class="d-sub">${W.pending ? (P ? 'Updating' : 'Working out your plan') : 'before tax, from accounts opened in these dates'}</div>
+    <div class="d-sub">${W.pending ? (P ? 'Updating' : 'Working out your plan') : `before tax, if you open all ${count(W.suggested.length + W.planned.length + W.opened.length, 'account').replace(' accounts', '')}`}</div>
     <div class="chips plan-chips">${chip('m3', '3 months')}${chip('m6', '6 months')}${chip('m12', '1 year')}${chip('m36', '3 years')}${chip('y0', String(y))}${chip('y1', String(y + 1))}</div>
     <div class="plan-dates"><label>From<input type="date" id="pl_from" value="${esc(R.from)}" data-change="setPlanDates"></label><label>To<input type="date" id="pl_to" value="${esc(R.to)}" data-change="setPlanDates"></label></div>
-    <div class="d-block">${P ? list('Open these', 'firm', firm.map(g => planItemHTML(g.x)).join('') || '<p class="empty">Nothing new to open in the next 3 months of these dates.</p>')
+    <div class="d-block">${P ? list('Suggested', 'firm', firm.map(g => planItemHTML(g.x)).join('') || '<p class="empty">Nothing new to open in the next 3 months of these dates.</p>')
       : W.pending ? '' : '<p class="empty">These dates are past, so there\'s nothing new to plan.</p>'}
     ${later.length ? foldHTML('later', 'Later', later.length, `<p class="prose">Worked out again as the dates get closer.</p>${later.map(g => planItemHTML(g.x)).join('')}`) : ''}
     ${W.planned.length ? foldHTML('pplanned', 'Already planned', W.planned.length, W.planned.map(planAcctHTML).join('')) : ''}
@@ -120,15 +122,17 @@ export function acceptPlan(key){
 }
 
 // --------- Getting started and explainers ---------
-// Shown on Today until the first account exists: the three things to set up,
-// each with the button that does it.
+// On Today until there's an account with a bonus coming: the three things to
+// set up, each with the button that does it, ticked as they're done.
 export function getStartedHTML(){
-  const step = (title, text, btn) => `<div class="how-item"><b>${title}</b><p class="soft">${text}</p>${btn}</div>`;
-  return `<div class="list gs-card"><h2>Get started</h2>
-    <p class="soft">Finds bank bonuses worth your time, plans when to open each one around your paychecks, and tells you what every account still needs.</p>
-    ${step('Your paycheck', 'How much it is, when it lands, and who you open accounts for.', `<button class="sec" data-action="show" data-a1="settings">Open Settings</button>`)}
-    ${step('Accounts you already have', "Open or recently closed ones, so it doesn't suggest a bank you can't get a bonus from again.", `<button class="sec" data-action="addAccount">Add an account</button>`)}
-    ${step('Pick an offer', 'Ranked by what they pay for an hour of your time.', `<button class="sec" data-action="show" data-a1="offers">See offers</button>`)}
+  const paid = !(config.paycheck || {}).example, had = accounts.length > 0;
+  const step = (done, title, text, btn) => `<div class="gs-step${done ? ' step-done' : ''}"><span class="step-check${done ? ' on' : ''}" role="img" aria-label="${done ? 'Done' : 'Not done yet'}"></span><div><b>${title}</b><p class="soft">${text}</p>${btn}</div></div>`;
+  return `<div class="list gs-card"><h2>Bank bonuses</h2>
+    <p class="soft gs-lead">Banks pay you to open an account. This picks the good ones, fits them around your paychecks and tells you what to do next.</p>
+    ${step(paid, 'Your paycheck', 'How much it is and when it lands. Bonuses usually need part of it sent to the new bank.', `<button class="sec" data-action="show" data-a1="settings">Enter your pay</button>`)}
+    ${step(had, 'Accounts you already have', "Open or recently closed ones, so it doesn't suggest a bank you can't get a bonus from again.", `<button class="sec" data-action="addAccount">Add an account</button>`)}
+    ${step(false, 'Pick an offer', 'The ones that pay best for your time come first.', `<button class="sec" data-action="show" data-a1="offers">See offers</button>`)}
+    <p class="soft gs-keep">Everything stays on this device. <button class="link" data-action="show" data-a1="settings">Put the app on your Home Screen</button> so it isn't cleared.</p>
     <button class="link gs-how" data-action="showHowItWorks">How it works</button></div>`;
 }
 // Plain-language meanings, in one dialog.
@@ -136,9 +140,9 @@ export function showHowItWorks(){
   const S = rankSettings();
   const item = (t, d) => `<div class="how-item"><b>${t}</b><p class="soft">${d}</p></div>`;
   modal(`<h2>How it works</h2>
-    ${item('Pay for an hour', 'The bonus after tax, less any fee and lost savings interest, divided by the time it takes to open, move money and close. Offers are in that order.')}
-    ${item('Your plan', `Puts the best offers on dates that fit your paydays and never hold more than ${dollars(S.floatLimit)} at once. Accept adds one to your planned accounts. Ignore takes it out for that person until its terms change.`)}
-    ${item('Cash in accounts', 'Money sitting in a bonus account instead of your savings. The interest it misses counts against the offer.')}
-    ${item('Fees', "A monthly fee is either paid or avoided, whichever leaves you more for your time. If it isn't on file, none is counted.")}
-    ${item('Getting it again', 'Many banks pay again after a wait. Offers someone already had are folded away until that day.')}`);
+    ${item('A bank bonus', 'A bank pays you, often a few hundred dollars, for opening an account and using it the way the offer says. Usually that means sending part of your paycheck there. You wait for the bonus, then move your money back.')}
+    ${item('Direct deposit', 'Pay your employer sends straight to a bank. Payroll can usually split it between accounts.')}
+    ${item('What can go wrong', 'Miss a date, drop below the balance it asks for or close too soon, and you can lose the bonus or pay a fee. Bonuses are taxed. Opening many accounts at once can get you turned down.')}
+    ${item('Your plan', `Puts the best offers on dates that fit your paydays and never hold more than ${dollars(S.floatLimit)} at once. Accept adds one to your planned accounts. Ignore takes it out until its terms change.`)}
+    ${item('Best pay for your time', 'The bonus after tax, less any fee and the savings interest your money misses, for the time it takes to open, use and close the account.')}`);
 }

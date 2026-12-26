@@ -41,7 +41,7 @@ test('a modal that collects input can still be read when it resolves', async ({ 
 for (const [how, close] of [
   ['the cancel button', async (page) => page.locator('.modal-ov [data-mcancel]').click()],
   ['the × button', async (page) => page.locator('.modal-ov').getByRole('button', { name: 'Close dialog' }).click()],
-  ['a confirming button', async (page) => page.locator('.modal-ov [data-mval]').first().click()],
+  ['a confirming button', async (page) => { await page.locator('.modal-ov [required]').first().fill('New Bank'); await page.locator('.modal-ov [data-mval]').first().click() }],
   ['the Escape key', async (page) => page.keyboard.press('Escape')],
   ['a click outside the card', async (page) => page.mouse.click(5, 5)],
 ]) {

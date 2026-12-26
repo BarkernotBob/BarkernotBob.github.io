@@ -7,6 +7,7 @@ import { beside, openView, saveAccounts, show } from './load.js';
 import { reopenDate, reopenRule } from './rules.js';
 import { DECLINE_REASONS, accountFill, accountSteps, fillSays, stepWhen } from './steps.js';
 import { cap } from './today.js';
+import { fitDeposits } from './opening.js';
 import { render_offerList } from './offers.js';
 import { resetDetailView } from './detail.js';
 
@@ -17,7 +18,7 @@ const LISTS = {active: () => render_accountList(), offers: () => render_offerLis
 
 export function filterHTML(tab){
   const f = listFilter[tab];
-  const people = ['all', ...(config.people || [])];
+  const people = (config.people || []).length > 1 ? ['all', ...config.people] : [];   // one person has nothing to pick
   return `<div class="filter" id="filter-${esc(tab)}"><div class="chips">${people.map(p =>
       `<button class="chip${f.person === p ? ' active' : ''}" aria-pressed="${f.person === p}" data-action="setPersonFilter" data-a1="${esc(tab)}" data-a2="${esc(p)}"${p === 'all' ? '' : ` style="--c:${personHue(p)}"`}>${still(p === 'all' ? 'Everyone' : p)}</button>`).join('')}</div>
     <button class="sec search-btn" data-action="openSearch" data-a1="${esc(tab)}"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span class="vh">Search</span></button>
@@ -92,11 +93,11 @@ export async function addAccount(){
   const personOpts = (config.people || []).map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
   const mon = (id, label) => `<div class="row-item"><label class="label" for="${id}">${label}</label><div class="money-field"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="${id}" placeholder="0" data-blur="reformatMoney"></div></div>`;
   const r = await modal(`<h2>Add an account</h2><p class="soft">For a bank that isn't in your offers.</p>
-    <div class="row"><div class="row-item"><label class="label" for="na_inst">Bank</label><input type="text" id="na_inst" autofocus></div>
+    <div class="row"><div class="row-item"><label class="label" for="na_inst">Bank</label><input type="text" id="na_inst" required autofocus></div>
       <div class="row-item"><label class="label" for="na_person">Whose</label><select id="na_person">${personOpts}</select></div></div>
     <div class="row"><div class="row-item"><label class="label" for="na_status">It's</label><select id="na_status"><option value="open">Open already</option><option value="planned">Planned</option></select></div>
       <div class="row-item"><label class="label" for="na_date">Opened, or to open</label><input type="date" id="na_date" value="${esc(todayISO())}"></div></div>
-    <div class="row">${mon('na_bonus', 'Bonus')}${mon('na_dd', 'Direct deposit it needs')}</div>
+    <div class="row">${mon('na_bonus', 'Bonus, if there is one')}${mon('na_dd', 'Direct deposit it needs')}</div>
     <div class="btns"><button class="sec" data-mcancel>Cancel</button><button data-mval="save">Add</button></div>`);
   if(r !== 'save') return;
   const inst = $('#na_inst').value.trim();
@@ -107,7 +108,7 @@ export async function addAccount(){
     bonus: parseMoney($('#na_bonus').value) || 0, referralValue: null,
     directDepositTotal: parseMoney($('#na_dd').value) || 0, requiresMultipleDeposits: false,
     nbDeposits: null, minBalance: null, minBalDays: null, additionalRequirements: '',
-    daysToCompleteReq: 90, bonusTiming: '', avoidFees: '', churnable: false, monthsTillReopen: null, notes: '',
+    daysToCompleteReq: parseMoney($('#na_bonus').value) ? 90 : null, bonusTiming: '', avoidFees: '', churnable: false, monthsTillReopen: null, notes: '',
     dates: { plannedOpen: status === 'planned' ? on : null, opened: status === 'open' ? on : null,
       firstDD: null, bonusPaidOut: null, closed: null, reopenAfter: null },
     tasks: {}, reminders: [], ddPlan: []
@@ -132,6 +133,6 @@ export async function movePlanned(accountId){
   if(v !== 'save') return;
   const on = $('#mv_date').value;
   if(!on || !accounts.includes(a)) return;
-  undoable(['db/accounts.json'], 'Move: ' + a.institution, `${a.institution} moved to ${fmtDate(on)}`, () => { a.dates.plannedOpen = on; });
+  undoable(['db/accounts.json'], 'Move: ' + a.institution, `${a.institution} moved to ${fmtDate(on)}`, () => { a.dates.plannedOpen = on; fitDeposits(a); });
   rerenderCurrent();
 }

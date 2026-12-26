@@ -55,7 +55,7 @@ test('offers come back after they end, and no-wait terms reopen after the months
   const d = await openPlan(page), items = d.locator('.plan-item')
   await expect(d.locator('.facts')).toContainText('1 opening where the bank has to bring its offer back')
   await expect(items).toHaveCount(2)
-  await expect(items.nth(0)).toContainText('Open today')
+  await expect(items.nth(0)).toContainText('Open any day now')
   // More than 3 months off, so it waits under Later with nothing to accept.
   await d.locator('[data-fold="later"] summary').click()
   await expect(items.nth(1)).toContainText('Open October 1')

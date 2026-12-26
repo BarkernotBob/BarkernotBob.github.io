@@ -167,7 +167,7 @@ test("an offer from the old sheet says its terms weren't checked until they are"
   const { errors } = await bootApp(page, { seed: { 'bb_local_db/offers.json': JSON.stringify(offers) } })
   await goTab(page, 'offers')
   const d = await openRow(page, offerCard(page, offers[0].institution, 'Me'))
-  await expect(d.locator('.d-note')).toHaveText("These terms haven't been checked on the bank's page yet.")
+  await expect(d.locator('.d-note')).toHaveText("Nobody has checked these terms yet. Read them on the bank's site before you open anything.")
   // Research stays folded, off the first look.
   await expect(d.getByText('verify current terms')).toBeHidden()
   await page.screenshot({ path: path.join(__dirname, 'screenshots', 'offer-unchecked.png') })

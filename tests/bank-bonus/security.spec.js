@@ -307,7 +307,8 @@ test("a scraped offer links its bank page, but only a plain https address", asyn
   if (offers[2]) offers[2].source = { bank: `https://x.example/"><img src=x onerror="window.__pwned=1">` }
   const { errors } = await bootApp(page, { seed: { 'bb_local_db/offers.json': JSON.stringify(offers) } })
 
-  // The first offer's page gets a Terms link; the bad addresses get none.
+  // The first offer's page gets a Terms link; the others only a search the app
+  // writes itself, never the bad address.
   const hrefs = []
   for (const o of offers) {
     await goTab(page, 'offers')
@@ -316,7 +317,7 @@ test("a scraped offer links its bank page, but only a plain https address", asyn
   }
   expect(hrefs.length).toBeGreaterThan(0)
   for (const [href, rel] of hrefs) {
-    expect(href).toBe('https://bank.example/offer?a=1')
+    if (!/^https:\/\/www\.google\.com\/search\?q=[\w%.'()&~!*-]+$/.test(href)) expect(href).toBe('https://bank.example/offer?a=1')
     expect(rel).toBe('noopener noreferrer')
   }
   expect(await page.locator('a[href^="javascript:"]').count()).toBe(0)

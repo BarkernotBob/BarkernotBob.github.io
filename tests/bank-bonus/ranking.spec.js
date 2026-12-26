@@ -35,14 +35,14 @@ test('Offers are ranked by dollars per hour, with what each uses on its page', a
   const lines = page.locator('[data-list="rank"] .item')
   await expect(lines).toHaveCount(4)
   await expect(lines.nth(0)).toContainText('Testbank & Trust')
-  await expect(lines.nth(0).locator('.per')).toHaveText('$267 an hour')
+  await expect(lines.nth(0).locator('.per')).toHaveAttribute('title', '$267 an hour after tax')
   await expect(lines.nth(1)).toContainText('Testbank & Trust')
   await expect(lines.nth(2)).toContainText('Fixture Federal Credit Union')
-  await expect(lines.nth(2).locator('.per')).toHaveText('$240 an hour')
+  await expect(lines.nth(2).locator('.per')).toHaveAttribute('title', '$240 an hour after tax')
   const f = await facts(page, 'Testbank & Trust')
   await expect(f).toContainText('About 1 hr 30 min')
   await expect(f).toContainText('$2,500, costing $16 in interest')
-  await expect(await facts(page, 'Fixture Federal Credit Union')).toContainText(/Monthly fee\s*No Fees/)
+  await expect(await facts(page, 'Fixture Federal Credit Union')).toContainText(/Monthly fee\s*None/)
   expect(errors).toEqual([])
 })
 
@@ -58,7 +58,7 @@ test('changing how pay for an hour is worked out re-orders the offers and is sav
   const lines = page.locator('[data-list="rank"] .item')
   await expect(lines.nth(0)).toContainText('Fixture Federal Credit Union')
   await expect(lines.nth(2)).toContainText('Testbank & Trust')
-  await expect(lines.nth(2).locator('.per')).toHaveText('$133 an hour')
+  await expect(lines.nth(2).locator('.per')).toHaveAttribute('title', '$133 an hour after tax')
 })
 
 test('a fee is paid or avoided, whichever pays more per hour, and too little cash is flagged', async ({ page }) => {
@@ -70,10 +70,10 @@ test('a fee is paid or avoided, whichever pays more per hour, and too little cas
   offers.find((o) => o.id === 'seed_test_02').minBalance = 30000
   await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  await expect(per(page, 'Fixture Federal Credit Union')).toHaveText('$195 an hour')
-  await expect(await facts(page, 'Fixture Federal Credit Union')).toContainText('Paying it costs $45 in all, and is worth more than skipping it')
+  await expect(per(page, 'Fixture Federal Credit Union')).toHaveAttribute('title', '$195 an hour after tax')
+  await expect(await facts(page, 'Fixture Federal Credit Union')).toContainText("You'd pay $45 in all. Skipping it takes more time or cash than that's worth.")
   await expect(await facts(page, 'Testbank & Trust')).toContainText('$30,000')
-  await expect(page.locator('#section-detail')).toContainText("you have $22,800 to spare")
+  await expect(page.locator('#section-detail')).toContainText("Your limit leaves $22,800")
 })
 
 test('the waiver switch decides pay or avoid, and an offer can set its own minutes', async ({ page }) => {
@@ -86,7 +86,7 @@ test('the waiver switch decides pay or avoid, and an offer can set its own minut
   fcu.time = { open: 60 }
   const { errors } = await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  await expect(per(page, 'Fixture Federal Credit Union')).toHaveText('$120 an hour')
+  await expect(per(page, 'Fixture Federal Credit Union')).toHaveAttribute('title', '$120 an hour after tax')
   const f = await facts(page, 'Fixture Federal Credit Union')
   await expect(f).toContainText('To skip it: 10 purchases a month')
   await expect(f).toContainText('About 2 hr')
@@ -99,12 +99,12 @@ test("a waiver the app can't check (age, another product) only counts once you s
   fcu.fee = { monthly: 15, graceMonths: 1, avoid: [{ type: 'age', kind: 'under', age: 25 }, { type: 'product', text: 'a car loan' }] }
   await boot(page, { 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  await expect(per(page, 'Fixture Federal Credit Union')).toHaveText('$195 an hour')
+  await expect(per(page, 'Fixture Federal Credit Union')).toHaveAttribute('title', '$195 an hour after tax')
   fcu.fee.expectAvoid = true
   await page.evaluate((o) => localStorage.setItem('bb_local_db/offers.json', o), JSON.stringify(offers))
   await page.reload()
   await goTab(page, 'offers')
-  await expect(per(page, 'Fixture Federal Credit Union')).toHaveText('$240 an hour')
+  await expect(per(page, 'Fixture Federal Credit Union')).toHaveAttribute('title', '$240 an hour after tax')
 })
 
 test('older data is brought up to the current version on load and saved with it', async ({ page }) => {
@@ -153,7 +153,7 @@ test('editing an offer saves its terms and fee and re-ranks it', async ({ page }
   await dlg.getByRole('button', { name: 'Remove this way' }).first().click()
   await expect(dlg.locator('.wv-row')).toHaveCount(0)
   await dlg.getByRole('button', { name: 'Save' }).click()
-  await expect(f).toContainText(/Monthly fee\s*No Fees/)
+  await expect(f).toContainText(/Monthly fee\s*None/)
   expect(errors).toEqual([])
 })
 
@@ -222,7 +222,7 @@ test('move money out early is a setting that parks less cash and is saved', asyn
   await setSetting(page, 'early', true)
   expect((await saved(page, 'config')).ranking.moveOutEarly).toBe(true)
   await goTab(page, 'offers')
-  await expect(per(page, 'Testbank & Trust')).toHaveText('$205 an hour')
+  await expect(per(page, 'Testbank & Trust')).toHaveAttribute('title', '$205 an hour after tax')
   const f = await facts(page, 'Testbank & Trust')
   await expect(f).toContainText('$1,500, costing $6 in interest')
   await expect(f).toContainText('About 2 hr')

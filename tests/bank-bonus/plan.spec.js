@@ -23,7 +23,7 @@ async function boot(page, seed) {
 test('the plan suggests dated openings; accept adds a planned account, ignore hides one', async ({ page }) => {
   const { errors } = await boot(page)
   await goTab(page, 'offers')
-  await expect(page.locator('.plan-strip')).toContainText('Next: Testbank & Trust for Me, today')
+  await expect(page.locator('.plan-strip')).toContainText('Next: Testbank & Trust for Me')
   await expect(page.locator('.plan-strip .amt')).toHaveText('$1,600')
   const d = await openPlan(page), items = d.locator('.plan-item')
   await expect(d.locator('.facts')).toContainText('$1,600 from 4 openings, about 5 hours')

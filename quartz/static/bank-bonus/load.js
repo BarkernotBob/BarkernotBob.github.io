@@ -41,8 +41,11 @@ export function viewOf(key){
 }
 const stillThere = v => !!v && (v.kind === 'plan' || (v.kind === 'account' ? accounts : offers).some(x => x.id === v.id && x.status !== 'deleted'));
 
+export const viewThere = () => !view || stillThere(view);
+
 export function renderView(){
   if(!view) return;
+  if(beside() && !stillThere(view)){ setView(firstView(lastTab)); kept[lastTab] = view; }
   if(view.kind === 'account') render_detail();
   else if(view.kind === 'offer') render_offer(view.id, view.person);
   else render_plan();
@@ -135,8 +138,10 @@ if(window.matchMedia) window.matchMedia('(min-width: 1100px)').addEventListener(
 
 // A fresh, personal-data-free starting config.
 export function defaultConfig(){
-  return {owner:'Me', people:['Me'], paycheck:{amount:2000, firstDate:'2025-01-03', intervalDays:14, ddClearDays:21},
-    taxRate:0.1675, notify:[], timezone:'America/New_York', dataVersion: DATA_VERSION};
+  // The paycheck and tax are only examples, and marked so until you put in your
+  // own. A newcomer starts slow: one account a paycheck, half of each paycheck.
+  return {owner:'Me', people:['Me'], paycheck:{amount:2000, firstDate:'2025-01-03', intervalDays:14, ddClearDays:21, example:true, mostPct:50},
+    taxRate:0.22, ranking:{floatLimit:5000}, plan:{perPeriod:1}, notify:[], timezone:'America/New_York', dataVersion: DATA_VERSION};
 }
 
 // First run on this device (local mode): pre-fill the browser store with a
@@ -298,6 +303,11 @@ export async function saveConfig(msg='Update config'){
   await saveJson('db/config.json', config, msg);
 }
 
+// Ask the browser not to clear what's kept on this device.
+function keepData(){
+  try { if(STORE.mode !== 'github' && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch(e){}
+}
+
 // --------- Main init ---------
 export let loadError = '';
 
@@ -333,6 +343,7 @@ export async function init(){
   // reachable) rather than wiping the page.
   if(await loadAll()) {
     loadError = '';
+    keepData();
     mark();
     dataNotices();
     // Reopen the tab you were last on (survives a page refresh).

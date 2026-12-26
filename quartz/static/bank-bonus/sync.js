@@ -1,7 +1,7 @@
 // Bank Bonus Tracker: sync.js, one part of the app (app.js starts it).
 import { API, CACHE, DB, LKEY, LS, OUTBOX, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
 import { $, b64decode, b64encode, confirmModal, currentTab, modalOpen, notice, steady, toast, typingIn, uid } from './ui.js';
-import { RENDERERS, afterAccountsSaved, beside, init, markRow, migrateData, refreshBeside, renderView, tooNew } from './load.js';
+import { RENDERERS, afterAccountsSaved, beside, init, lastTab, markRow, migrateData, refreshBeside, renderView, show, tooNew, viewThere } from './load.js';
 
 // --------- GitHub API ---------
 // Headers for any token (the saved one unless a new one is being checked).
@@ -400,6 +400,8 @@ export function redraw(){
   rerenderCurrent();
 }
 export function rerenderCurrent(){
+  // What was open is gone (its opening was undone): back to the list, not an empty page.
+  if(currentTab() === 'detail' && !beside() && !viewThere()) return show(lastTab);
   const fn = RENDERERS[currentTab()];
   if(fn) steady(fn);
   if(beside() && !typingIn($('#pane'))) renderView();
@@ -419,13 +421,13 @@ window.addEventListener('unhandledrejection', (ev) => {
 // Do something that can be taken back: change() edits the data, the toast
 // carries Undo, and Undo takes back only what change() did, so an edit made in
 // between stays.
-export function undoable(paths, message, label, change, after){
+export function undoable(paths, message, label, change, after, ms = 8000){
   const copy = () => Object.fromEntries(paths.map(p => [p, JSON.parse(JSON.stringify(DATA_VARS[p].get()))]));
   const before = copy();
   const out = change();
   const done = copy();
   background(saveBatch(paths, message));
-  toast(label, 8000, 'Undo', () => {
+  toast(label, ms, 'Undo', () => {
     paths.forEach(p => adopt(p, mergeThreeWay(done[p], DATA_VARS[p].get(), before[p]).value));
     background(saveBatch(paths, 'Undo: ' + message));
     if(after) after();

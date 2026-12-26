@@ -1,11 +1,10 @@
 // Bank Bonus Tracker: paycheck.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, config } from './store.js';
-import { $, money, shiftISO, todayISO } from './ui.js';
+import { money, shiftISO, todayISO } from './ui.js';
 import { isoDiff } from './rules.js';
-import { pct } from './hood.js';
 import { clearDaysFor } from './steps.js';
-import { CAL_KINDS, CAL_SHORT, calDay } from './calendar.js';
+import { CAL_KINDS } from './calendar.js';
 
 // Generate `count` paycheck dates on/after fromISO, from the config schedule.
 export function paycheckDates(fromISO, count){
@@ -125,43 +124,38 @@ export function planDeposits(focus, today = todayISO()){
   return {short};
 }
 
-// Build one month's 7-column grid. Always renders 6 week-rows (42 day cells) so
-// the calendar is the SAME height every month — switching months never shifts
-// anything below it. Payroll days are colored and tappable for a breakdown.
-export function calMonthGrid(ym, allocByDate, today, evByDate = {}){
+// One month's grid, always 6 weeks so every month is the same height and
+// nothing under it moves. A phone shows dots and a bar on paydays; a computer
+// has room for names. `deps` are the deposits, to name them.
+export function calMonthGrid(ym, allocByDate, today, evByDate = {}, deps = []){
   const [y, m] = ym.split('-').map(Number);
   const startDow = new Date(Date.UTC(y, m-1, 1)).getUTCDay();
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const dows = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d => `<div class="cal-dow">${d}</div>`).join('');
+  const KINDS = ['open', 'req', 'bonus', 'close'], SHORT = {open: 'Open', req: 'Due:', bonus: 'Bonus:', close: 'Can close'};
   let cells = '';
   for(let i=0;i<startDow;i++) cells += '<div class="cal-cell cal-empty"></div>';
   for(let d=1; d<=daysInMonth; d++){
-    const iso = `${ym}-${String(d).padStart(2,'0')}`;
-    const alloc = allocByDate[iso];
-    let cls = 'cal-cell cal-day-cell';
+    const iso = `${ym}-${String(d).padStart(2,'0')}`, alloc = allocByDate[iso], pay = isPayday(iso);
+    let cls = 'cal-cell', inner = `<span class="cal-day">${d}</span>`, names = '', said = '';
     if(iso < today) cls += ' cal-past';
     if(iso === today) cls += ' cal-today';
-    const bump = paycheckBump(iso);
-    if(bump != null) cls += ' cal-bump';
-    let inner = `<div class="cal-day">${d}</div>`;
-    if(alloc != null){
-      const cap = paycheckAmountOn(iso);
-      const st = payState(alloc, cap);
+    if(paycheckBump(iso) != null) cls += ' cal-bump';
+    if(pay || alloc != null){
+      const cap = paycheckAmountOn(iso), st = payState(alloc || 0, cap);
       cls += ' cal-pay cal-' + st;
-      const pct = cap > 0 ? Math.min(100, Math.round(alloc / cap * 100)) : 100;
-      const fill = st === 'over' ? 'var(--danger)' : st === 'full' ? 'var(--open)' : 'var(--warn)';
-      inner += `<div class="cal-amt">${money(alloc)}</div><div class="cal-bar"><i style="width:${pct}%;background:${fill}"></i></div><span class="cal-dot"></span>`;
+      inner += `<span class="cal-amt">${esc(money(pay ? cap : alloc))}</span><div class="cal-bar"><i style="width:${cap > 0 ? Math.min(100, Math.round((alloc || 0) / cap * 100)) : alloc ? 100 : 0}%"></i></div>`;
+      said = `, payday, ${money(alloc || 0)} of ${money(cap)} spoken for`;
     }
-    const evs = evByDate[iso] || [];
-    if(evs.length){
-      const n = {};
-      evs.forEach(e => { n[e.kind] = (n[e.kind] || 0) + 1; });
-      inner += `<div class="cal-evs">${['open', 'req', 'bonus', 'close'].filter(k => n[k]).map(k => `<span class="cal-ev cal-ev-${k}" title="${esc(CAL_KINDS[k])}">${esc(CAL_SHORT[k])}${n[k] > 1 ? ' ' + n[k] : ''}</span>`).join('')}</div>`;
-    }
-    cells += `<div class="${cls}" data-action="calDay" data-a1="${esc(iso)}">${inner}</div>`;
+    const evs = (evByDate[iso] || []).slice().sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+    if(evs.length) inner += `<div class="cal-evs">${KINDS.filter(k => evs.some(e => e.kind === k)).map(k => `<span class="cal-ev cal-ev-${k}${evs.every(e => e.kind !== k || e.suggested) ? ' sug' : ''}"></span>`).join('')}</div>`;
+    names = evs.map(e => [e, `<i class="cal-ev cal-ev-${e.kind}"></i> ${esc(SHORT[e.kind])} ${esc(e.inst)}`]).concat(deps.filter(x => x.date === iso).map(x => [x, `${esc(money(x.amount))} ${esc(x.inst)}`]));
+    const more = names.length > 4 ? names.length - 3 : 0;
+    if(names.length) inner += `<div class="cal-names">${names.slice(0, more ? 3 : 4).map(([x, t]) => `<div${x.suggested ? ' class="sug"' : ''}>${t}</div>`).join('')}${more ? `<div class="soft">${more} more</div>` : ''}</div>`;
+    said += evs.map(e => `, ${CAL_KINDS[e.kind]}: ${e.inst}`).join('');
+    cells += `<button class="${cls}" data-action="calDay" data-a1="${esc(iso)}" aria-label="${esc(fmtDay(iso) + said)}">${inner}</button>`;
   }
-  // Pad trailing cells out to a full 6 rows (42 cells) for constant height.
-  const filled = startDow + daysInMonth;
-  for(let i=filled;i<42;i++) cells += '<div class="cal-cell cal-empty"></div>';
+  for(let i=startDow + daysInMonth;i<42;i++) cells += '<div class="cal-cell cal-empty"></div>';
   return `<div class="cal-grid">${dows}${cells}</div>`;
 }
+const fmtDay = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'});

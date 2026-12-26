@@ -1,58 +1,128 @@
 // Bank Bonus Tracker: load.js, one part of the app (app.js starts it).
 import { CACHE, DB, LKEY, LS, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
-import { $, $$, fmtDate, notice, shiftISO, toast, todayISO } from './ui.js';
+import { $, $$, fmtDate, isWide, notice, shiftISO, steady, toast, todayISO, typingIn } from './ui.js';
 import { freshen, loadJson, mark, replayOutbox, saveAllNext, saveJson, tokenExpired } from './sync.js';
 import { termsKey } from './rules.js';
+import { render_plan } from './hood.js';
 import { refreshAppBadge, render_today } from './today.js';
-import { render_active, render_planned } from './accounts.js';
-import { render_offers } from './offers.js';
+import { render_active } from './accounts.js';
+import { render_offer, render_offers } from './offers.js';
 import { render_calendar } from './calendar.js';
 import { render_reports, render_settings } from './settings.js';
-import { render_detail } from './detail.js';
+import { render_detail, setEditingId } from './detail.js';
 
 // --------- Tab navigation ---------
 export let lastTab = 'today';
 
-export function updateAppbarUser(){
-  const u = $('#appbar-user'); if(!u) return;
-  if(STORE.mode === 'github'){
-    const who = LS.login ? '@'+LS.login : 'synced';
-    u.textContent = (LS.me ? LS.me + ' · ' : '') + who;
-  } else u.textContent = '';
-}
-
-// Tab -> renderer. A fixed table, not window['render_'+tab]: this script is a
-// module, so its top-level functions are NOT properties of window and a
-// name-based lookup silently resolves to undefined — every tab would render
-// blank. Same reasoning as the ACTIONS table at the bottom of this file: names
-// that come from data resolve through a table we control, never off a global.
+// Tab -> renderer. A fixed table, not window['render_'+tab]: names that come
+// from data resolve through a table we control, never off a global.
 export const RENDERERS = {
   today: render_today,
   active: render_active,
-  planned: render_planned,
   offers: render_offers,
   calendar: render_calendar,
   reports: render_reports,
   settings: render_settings,
-  detail: render_detail,
+  detail: renderView,
 };
 
-export function show(tab){
-  $$('.section').forEach(s => s.classList.remove('active'));
-  $$('[data-tab]').forEach(b => b.classList.remove('active'));
-  const section = $(`#section-${tab}`);
-  if(section) {
-    section.classList.add('active');
-    // Planned accounts live under the Accounts tab; Settings is the gear in the
-    // top bar. The detail view has no button.
-    const navBtn = $(`[data-tab="${tab === 'planned' ? 'active' : tab}"]`);
-    if(navBtn) navBtn.classList.add('active');
-    if(tab !== 'detail'){ lastTab = tab; localStorage.setItem('bb_tab', tab); }  // remember tab across refreshes
-    const fn = RENDERERS[tab];
-    if(fn) fn();
-  }
-  updateAppbarUser();
+// What the detail screen shows: {kind: 'account', id}, {kind: 'offer', id,
+// person} or {kind: 'plan'}. A phone shows it in place of the list. A computer
+// keeps it beside the list on these tabs, and remembers one for each.
+const LIST_TABS = ['today', 'active', 'offers'];
+export let view = null;
+const kept = {}, scrolled = {};
+export const beside = () => isWide() && LIST_TABS.includes(lastTab);
+const viewKey = v => !v ? '' : v.kind === 'account' ? 'a:' + v.id : v.kind === 'offer' ? 'o:' + v.id + '|' + (v.person || '') : 'plan';
+export function viewOf(key){
+  if(key === 'plan') return {kind: 'plan'};
+  const id = key.slice(2), i = id.lastIndexOf('|');
+  return key[0] === 'a' ? {kind: 'account', id} : {kind: 'offer', id: id.slice(0, i), person: id.slice(i + 1) || null};
 }
+const stillThere = v => !!v && (v.kind === 'plan' || (v.kind === 'account' ? accounts : offers).some(x => x.id === v.id && x.status !== 'deleted'));
+
+export function renderView(){
+  if(!view) return;
+  if(view.kind === 'account') render_detail();
+  else if(view.kind === 'offer') render_offer(view.id, view.person);
+  else render_plan();
+}
+// The row whose account or offer is open beside the list.
+export function markRow(){
+  const key = beside() ? viewKey(view) : null;
+  $$('#main > .section.active [data-sel]').forEach(x => x.classList.toggle('sel', x.dataset.sel === key));
+}
+function setView(v){
+  view = v;
+  setEditingId(v && v.kind === 'account' ? v.id : null);
+}
+// Opened from the plan: Back returns there.
+export let cameFrom = null;
+export function openView(v){
+  const same = viewKey(v) === viewKey(view);
+  if(!same) cameFrom = view && view.kind === 'plan' ? view : null;
+  if(!beside() && !$('#section-detail').classList.contains('active')) scrolled[lastTab] = window.scrollY;
+  setView(v);
+  show('detail');
+  if(beside()){ if(!same) $('#pane').scrollTop = 0; } else window.scrollTo(0, 0);
+}
+// The first thing on the list, when nothing has been picked on this tab yet.
+function firstView(tab){
+  if(stillThere(kept[tab])) return kept[tab];
+  const row = $(`#section-${tab} [data-sel]`);
+  return row ? viewOf(row.dataset.sel) : {kind: 'plan'};
+}
+
+export function show(tab){
+  if(!RENDERERS[tab]) tab = 'today';
+  const detail = $('#section-detail'), back = tab !== 'detail' && detail.classList.contains('active') && detail.parentNode.id === 'main';
+  if(tab !== 'detail'){
+    if(tab !== lastTab) scrolled[tab] = 0;
+    lastTab = tab;
+    localStorage.setItem('bb_tab', tab);   // remembered across refreshes
+  }
+  const paned = beside();
+  detail.classList.remove('fresh');
+  $(paned ? '#pane' : '#main').appendChild(detail);
+  document.body.toggleAttribute('data-wide', !LIST_TABS.includes(lastTab));
+  $$('#main > .section').forEach(s => s.classList.remove('active', 'fresh'));
+  $$('.nav-btn[data-tab]').forEach(b => {
+    const on = b.dataset.tab === lastTab;
+    b.classList.toggle('active', on);
+    if(on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  $('#corner').hidden = tab === 'detail' && !paned;
+  const list = $(`#section-${lastTab}`);
+  if(tab !== 'detail' || paned){
+    list.classList.add('active');
+    if(tab !== 'detail'){ list.classList.add('fresh'); RENDERERS[tab](); }
+  }
+  if(tab === 'detail' || paned){
+    if(paned){ if(tab !== 'detail') setView(firstView(tab)); kept[lastTab] = view; }
+    detail.classList.add('active', 'fresh');
+    renderView();
+    markRow();
+  } else { detail.classList.remove('active'); setView(null); }
+  if(tab !== 'detail') cameFrom = null;
+  if(tab !== 'detail') window.scrollTo(0, back ? scrolled[tab] || 0 : 0);
+}
+// After a change made on one side, draw the other side again.
+let acted = null, besideLater = false;
+export function actedIn(el){ acted = el.closest('#pane') ? 'pane' : el.closest('#main') ? 'main' : acted; }
+export function refreshBeside(){
+  if(besideLater || !beside()) return;
+  besideLater = true;
+  queueMicrotask(() => {
+    besideLater = false;
+    if(!beside()) return;
+    if(acted === 'pane') steady(RENDERERS[lastTab]);
+    else if(!stillThere(view)){ setView(firstView(lastTab)); kept[lastTab] = view; renderView(); }
+    else if(!typingIn($('#pane'))) renderView();
+    markRow();
+  });
+}
+// Turning a tablet or resizing a window moves between the two layouts.
+if(window.matchMedia) window.matchMedia('(min-width: 1100px)').addEventListener('change', () => { if($('#section-detail')) show(lastTab); });
 
 // --------- Data load ---------
 
@@ -233,7 +303,6 @@ export async function init(){
     main.innerHTML = `
       <div id="section-today" class="section"></div>
       <div id="section-active" class="section"></div>
-      <div id="section-planned" class="section"></div>
       <div id="section-offers" class="section"></div>
       <div id="section-calendar" class="section"></div>
       <div id="section-reports" class="section"></div>
@@ -260,9 +329,8 @@ export async function init(){
     mark();
     dataNotices();
     // Reopen the tab you were last on (survives a page refresh).
-    const TABS = ['today','active','planned','offers','calendar','reports','settings'];
     const saved = localStorage.getItem('bb_tab');
-    show(TABS.includes(saved) ? saved : 'today');
+    show(saved && saved !== 'detail' ? saved : 'today');
   } else {
     loadError = loadFailMsg || (STORE.mode === 'github'
       ? 'Could not load from GitHub. Check your repo name and token below.'

@@ -3,7 +3,7 @@
    holds the click table. The rest is in one module per part, listed below in
    source order: store (saved keys and the shared data), ui, sync (GitHub and
    saving), load (tabs and loading), rules (deadlines, ranking, the plan), hood
-   (the plan window and explainers), steps, opening, today, accounts, offers,
+   (the plan and explainers), steps, opening, today, accounts, offers,
    paycheck (paychecks and direct deposit planning), calendar, settings
    (reports, settings, backup) and detail (the account screen).
    Keep the import './x.js' lines one to a line and in that order:
@@ -26,7 +26,6 @@
 
    starter-offers.js stays a classic script in index.html: it is
    parser-blocking, so its global is set before this deferred module runs. ---- */
-import { esc } from '/static/shared/text.js';
 import './store.js';
 import './ui.js';
 import './sync.js';
@@ -42,25 +41,22 @@ import './paycheck.js';
 import './calendar.js';
 import './settings.js';
 import './detail.js';
-import { offers } from './store.js';
-import { applyTheme, el, holdPlace, markPlace, reformatMoney, showShortcuts, toggleTheme } from './ui.js';
+import { holdPlace, markPlace, reformatMoney, showShortcuts } from './ui.js';
 import { disconnectGitHub, reportSaveError, syncNow } from './sync.js';
-import { init, show } from './load.js';
+import { actedIn, init, show } from './load.js';
 import { ignoreOffer, showFloat, togglePlanInclude, unignoreOffer } from './rules.js';
-import { openPlan, showHowItWorks } from './hood.js';
-import { addPurchase, markDeclined, markStep, setDDMethod, undoStep } from './steps.js';
-import { approveApplied, declineApplied, futureReminders, openChecklist, snoozeStep } from './opening.js';
-import { markReminderDone, nudgeOnOpen } from './today.js';
-import { addAccount, openPlanned, quickUpdateDate, setPersonFilter, setSearchFilter, setStatusFilter } from './accounts.js';
-import { addOffer, addWaiverRow, deleteOffer, editOffer, editReopenRule, editTimeTotal, promoteOffer, removeWaiverRow, waiverTypeChange } from './offers.js';
-import { backToCalendar, calDay, calJumpUpcoming, calNav, calToday, shiftMonth, showCalTotalDD, showOverAllocated } from './calendar.js';
-import { addPaycheckAmount, addPerson, enableNotifications, exportData, importData, removePaycheckAmount, removePerson, restoreVersion, saveMe, savePaycheckSettings, saveRankingSettings, saveSettings, saveState, setReportPerson, showToken, testNotification } from './settings.js';
-import { addDD, addReminder, autosaveDetail, backFromDetail, closeAccountDetail, deleteAccountDetail, deleteDD, deleteReminder, detailMore, editAccount, moveToOffers, onStatusSelectChange, saveAccountDetail, setDetailTab, suggestDD, toggleAddDD, toggleAddReminder, toggleEditTerms, toggleReminderDetail, toggleTask, transferMoney } from './detail.js';
+import { acceptPlan, openPlan, setPlanDates, setPlanRange, showHowItWorks } from './hood.js';
+import { addPurchase, markStep, setDDMethod, undoStep } from './steps.js';
+import { approveApplied, declineApplied, openChecklist, openPlanned, snoozeStep } from './opening.js';
+import { keepOpen, markReminderDone, nudgeOnOpen } from './today.js';
+import { addAccount, closeSearch, movePlanned, openSearch, setPersonFilter, setSearch } from './accounts.js';
+import { addOffer, addWaiverRow, editOffer, editReopenRule, editTimeTotal, removeWaiverRow, viewOffer, waiverTypeChange } from './offers.js';
+import { calDay, calNav, calToday } from './calendar.js';
+import { addPaycheckAmount, addPerson, enableNotifications, exportData, importData, removePaycheckAmount, removePerson, restoreVersion, saveSettings, setReportPerson, setSetting, showToken, testNotification } from './settings.js';
+import { autosaveDetail, backFromDetail, closeAccount, deleteDD, deleteReminder, detailMore, editAccount, editDetailTerms, newDD, newReminder, setDetailTab, suggestDD, toggleReminderDetail, transferMoney } from './detail.js';
 
-// Initialize — apply theme, then load (local-first; no sign-in round-trip).
-// Once data is in, fire the on-open badge + notification nudge.
+// Load the data and open the last tab, then the count on the icon.
 (async ()=>{
-  applyTheme();
   await init();
   nudgeOnOpen();
 })();
@@ -93,90 +89,79 @@ const ACTIONS = {
   // Read off the element, where the attribute used to say `this`.
   reformatMoney: (el) => reformatMoney(el),
   importData: (el) => importData(el),
-  saveMe: (el) => saveMe(el.value),
-  saveState: (el) => saveState(el.value),
-  onStatusSelectChange: (el) => onStatusSelectChange(el),
-  setSearchFilter: (el, tab) => setSearchFilter(tab, el.value),
-  quickUpdateDate: (el, id, field) => quickUpdateDate(id, field, el.value),
-
-  // Were multi-statement or expression handlers; now each has a name.
-  openImportPicker: () => document.getElementById('importFile').click(),
+  setSetting: (el, key) => setSetting(el, key),
+  setSearch: (el, tab) => setSearch(tab, el.value),
+  setDDMethod: (el, id) => setDDMethod(el, id),
+  waiverTypeChange: (el, i) => waiverTypeChange(el, i),
+  editReopenRule: (el) => editReopenRule(el),
 
   show: (el, tab) => show(tab),
-  editAccount: (el, id) => editAccount(id),
-  addAccount: (el, status) => addAccount(status),
+  // Today and the steps
   openPlanned: (el, id) => openPlanned(id),
-  promoteOffer: (el, id, status) => promoteOffer(id, status),
-  openOffer: (el, id, person) => openChecklist(id, person || undefined),
-  snoozeStep: (el, id, step) => snoozeStep(el, id, step),
+  movePlanned: (el, id) => movePlanned(id),
   approveApplied: (el, id) => approveApplied(el, id),
   declineApplied: (el, id) => declineApplied(el, id),
-  futureReminders: (el, id) => futureReminders(id),
+  markStep: (el, id, step) => markStep(el, id, step),
+  undoStep: (el, id, step) => undoStep(el, id, step),
+  snoozeStep: (el, id, step) => snoozeStep(el, id, step),
+  addPurchase: (el, id, n) => addPurchase(el, id, n),
+  markReminderDone: (el, accountId, id) => markReminderDone(el, accountId, id),
+  closeAccount: (el, id) => closeAccount(el, id),
+  keepOpen: (el, id) => keepOpen(el, id),
+  showFloat: () => showFloat(),
+  // Lists
+  setPersonFilter: (el, tab, person) => setPersonFilter(tab, person),
+  openSearch: (el, tab) => openSearch(tab),
+  closeSearch: (el, tab) => closeSearch(tab),
+  addAccount: () => addAccount(),
+  // Offers and the plan
+  addOffer: () => addOffer(),
+  viewOffer: (el, id, person) => viewOffer(id, person || null),
+  openOffer: (el, id, person) => openChecklist(id, person || undefined),
   ignoreOffer: (el, id, person) => ignoreOffer(id, person || null),
   unignoreOffer: (el, id, person) => unignoreOffer(id, person || null),
   togglePlanInclude: (el, id) => togglePlanInclude(id),
+  editOffer: (el, id) => editOffer(id),
   addOfferLink: (el, id) => editOffer(id, 'link'),
   addWaiverRow: () => addWaiverRow(),
   removeWaiverRow: (el, i) => removeWaiverRow(i),
-  waiverTypeChange: (el, i) => waiverTypeChange(el, i),
-  editReopenRule: (el) => editReopenRule(el),
   editTimeTotal: () => editTimeTotal(),
-  deleteOffer: (el, id) => deleteOffer(id),
-  editOffer: (el, id) => editOffer(id),
   openPlan: () => openPlan(),
+  setPlanRange: (el, k) => setPlanRange(k),
+  setPlanDates: () => setPlanDates(),
+  acceptPlan: (el, key) => acceptPlan(key),
   showHowItWorks: () => showHowItWorks(),
-  showFloat: () => showFloat(),
-  markReminderDone: (el, accountId, id) => markReminderDone(el, accountId, id),
-  setPersonFilter: (el, tab, person) => setPersonFilter(tab, person),
-  setStatusFilter: (el, status) => setStatusFilter(status),
-  setReportPerson: (el, person) => setReportPerson(person),
-  removePerson: (el, person) => removePerson(person),
-  calDay: (el, iso) => calDay(iso),
-  toggleTask: (el, key) => toggleTask(key),
-  markStep: (el, id, step) => markStep(el, id, step),
-  undoStep: (el, id, step) => undoStep(el, id, step),
-  addPurchase: (el, id, n) => addPurchase(el, id, n),
-  setDDMethod: (el, id) => setDDMethod(el, id),
-  markDeclined: () => markDeclined(),
+  // One account
+  editAccount: (el, id) => editAccount(id),
+  backFromDetail: () => backFromDetail(),
+  detailTab: (el, t) => setDetailTab(t),
+  detailMore: () => detailMore(),
+  editDetailTerms: () => editDetailTerms(),
+  autosaveDetail: () => autosaveDetail(),
+  transferMoney: () => transferMoney(),
+  newReminder: () => newReminder(),
   toggleReminderDetail: (el, id) => toggleReminderDetail(id),
   deleteReminder: (el, id) => deleteReminder(id),
-
-  addOffer: () => addOffer(),
-  addPerson: () => addPerson(),
-  addReminder: () => addReminder(),
-  addDD: () => addDD(),
-  addPaycheckAmount: () => addPaycheckAmount(),
+  newDD: () => newDD(),
   suggestDD: () => suggestDD(),
-  saveAccountDetail: () => saveAccountDetail(),
-  closeAccountDetail: () => closeAccountDetail(),
-  deleteAccountDetail: () => deleteAccountDetail(),
-  moveToOffers: () => moveToOffers(),
-  detailTab: (el, t) => setDetailTab(t),
-  editDetailTerms: () => toggleEditTerms(),
-  toggleAddReminder: () => toggleAddReminder(),
-  toggleAddDD: () => toggleAddDD(),
-  autosaveDetail: () => autosaveDetail(),
-  detailMore: () => detailMore(),
-  transferMoney: () => transferMoney(),
-  saveSettings: () => saveSettings(),
-  savePaycheckSettings: () => savePaycheckSettings(),
-  saveRankingSettings: () => saveRankingSettings(),
-  testNotification: () => testNotification(),
-  enableNotifications: () => enableNotifications(),
-  exportData: () => exportData(),
-  disconnectGitHub: () => disconnectGitHub(),
-  toggleTheme: () => toggleTheme(),
-  showShortcuts: () => showShortcuts(),
-  showCalTotalDD: () => showCalTotalDD(),
-  showOverAllocated: () => showOverAllocated(),
-  calJumpUpcoming: () => calJumpUpcoming(),
+  // Calendar, Reports, Settings
+  calDay: (el, iso) => calDay(iso),
   calToday: () => calToday(),
-  backToCalendar: () => backToCalendar(),
-  backFromDetail: () => backFromDetail(),
+  setReportPerson: (el, person) => setReportPerson(person),
+  addPaycheckAmount: () => addPaycheckAmount(),
+  addPerson: () => addPerson(),
+  removePerson: (el, person) => removePerson(person),
+  enableNotifications: () => enableNotifications(),
+  testNotification: () => testNotification(),
+  exportData: () => exportData(),
+  openImportPicker: () => document.getElementById('importFile').click(),
+  restoreVersion: () => restoreVersion(),
+  showToken: () => showToken(),
+  saveSettings: () => saveSettings(),
+  disconnectGitHub: () => disconnectGitHub(),
+  showShortcuts: () => showShortcuts(),
   reloadApp: () => reloadApp(),
   syncNow: () => syncNow(),
-  showToken: () => showToken(),
-  restoreVersion: () => restoreVersion(),
 };
 
 // One listener per event type the markup uses. `data-stop` and `data-prevent`
@@ -194,7 +179,8 @@ function dispatch(attr, e) {
   if (typeof fn !== 'function') return;
   // A tap inside a tab keeps the tapped card where it is through the redraw
   // (markPlace in ui.js). Changing tabs is left alone.
-  const place = attr === 'data-action' && name !== 'show' ? markPlace(el.closest('.section'), el) : null;
+  const place = attr === 'data-action' && name !== 'show' ? markPlace(el.closest('#main > .section'), el) : null;
+  actedIn(el);
   const r = fn(el, el.getAttribute('data-a1'), el.getAttribute('data-a2'));
   if(place){
     holdPlace(place);

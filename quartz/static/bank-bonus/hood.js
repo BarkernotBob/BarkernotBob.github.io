@@ -1,13 +1,11 @@
 // Bank Bonus Tracker: hood.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, offers } from './store.js';
-import { $, fmtDate, modal, money, toast, todayISO, uid } from './ui.js';
-import { saveAccounts, show } from './load.js';
-import { background } from './sync.js';
-import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, ignoreOffer, isBusinessOffer, planSpan, planTotalsHTML, planWindow, rankSettings, reopenRule, timeOverrides } from './rules.js';
-import { render_today } from './today.js';
-import { addAccount, render_planned } from './accounts.js';
-import { fmtMinutes, render_offers } from './offers.js';
+import { $, count, fmtDate, foldHTML, itemHTML, modal, money, toast, todayISO } from './ui.js';
+import { openView } from './load.js';
+import { rerenderCurrent, undoable } from './sync.js';
+import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, isBusinessOffer, isLongTerm, planWindow, rankSettings, timeOverrides } from './rules.js';
+import { accountFrom, backLabel, factsHTML, fmtMinutes } from './offers.js';
 
 // Time, best case and now: the ranking's minutes are the best case. A plan
 // that has to split the direct deposit (a small one now, raised later because
@@ -24,156 +22,122 @@ export function planTime(x){
 export function reopenWhy(o){
   const m = o.monthsTillReopen || 0;
   const from = {closed: 'closing', opened: 'opening'}[o.reopenFrom] || 'the bonus paying';
-  return m ? `${m} month${m === 1 ? '' : 's'} after ${from}` : 'once the last one is closed';
+  return m ? `${count(m, 'month')} after ${from}` : 'once the last one is closed';
 }
-export function pct(v){ return `${Math.round((v || 0) * 1000) / 10}%`; }
 // A planned account's paycheck deposits: one amount every paycheck from the
 // first to the last, as payroll is set up, or each one when they differ.
 export function depositsText(deps){
-  if(!deps.length) return 'none';
+  if(!deps.length) return '';
   const same = deps.length > 1 && deps.every(d => Math.abs(d.amount - deps[0].amount) < 1);
   // Cents show when there are any, since that's the amount payroll is set to.
-  const amt = v => Math.abs(v - Math.round(v)) < 0.005 ? dollars(v) : money(v);
-  return same ? `${amt(deps[0].amount)} a paycheck, ${fmtDate(deps[0].payrollDate)} to ${fmtDate(deps[deps.length - 1].payrollDate)} (${deps.length} paychecks)`
-    : deps.map(d => `${fmtDate(d.payrollDate)} ${amt(d.amount)}`).join(', ');
+  return same ? `${money(deps[0].amount)} from ${deps.length} paychecks, ${fmtDate(deps[0].payrollDate, true)} to ${fmtDate(deps[deps.length - 1].payrollDate, true)}`
+    : deps.map(d => `${money(d.amount)} on ${fmtDate(d.payrollDate, true)}`).join(', ');
 }
 // Why a planned account opens before a paycheck can take its deposit.
 export function earlyWhy(x){
   const e = x.early;
   return e.joins === e.target
-    ? `Opens by ${fmtDate(e.ends)}, when the offer ends`
-    : `Opens early because the offer ends ${fmtDate(e.ends)}, before a paycheck can take its deposit`;
+    ? `Open by ${fmtDate(e.ends)}, when the offer ends`
+    : `Opens early: the offer ends ${fmtDate(e.ends)}, before a paycheck can take its deposit`;
 }
+
+// ---- The line on Offers ----
+export function planStripHTML(){
+  const W = planWindow(), next = W.suggested[0];
+  const sub = W.pending && !W.P ? 'Working it out' : !W.P ? 'Those dates are past' : !next ? 'Nothing new fits in these dates'
+    : `Next: ${next.x.offer.institution} for ${next.x.person}, ${next.open <= todayISO() ? 'today' : fmtDate(next.open)}`;
+  return `<button class="plan-strip" data-sel="plan" data-action="openPlan"><span><b>Your plan</b><span class="soft sm">${esc(sub)}</span></span>
+    <span class="amt${W.pending ? ' soft' : ''}">${W.pending && !W.P ? '' : esc(dollars(W.total))}</span></button>`;
+}
+export function openPlan(){ openView({kind: 'plan'}); }
+
+// ---- The plan page ----
 export function planItemHTML(x){
-  const deps = depositsText(x.deps);
-  const fee = x.r.feeCost || 0;
-  return `<div class="plan-item">
-    <div class="plan-when">${esc(fmtDate(x.open))} · ${esc(x.offer.institution)} (${esc(x.person)})</div>
-    <div class="plan-sub">${dollars(bonusBeforeTax(x.offer))} before tax${fee > 0.005 ? ` (after ${dollars(fee)} in fees)` : ''} · ${dollars(x.r.perHour)}/hr${x.offer.needsVerification ? ' · verify terms first' : ''}</div>
-    <div class="plan-sub">${isBusinessOffer(x.offer) ? `Business deposit: ${x.offer.directDepositTotal ? dollars(x.offer.directDepositTotal) + ' moved in when you open it' : 'none'}` : `Paycheck deposits: ${esc(deps)}`}</div>
-    <div class="plan-sub">${(t => `Time: ${esc(fmtMinutes(t.best))} best case${t.changes ? `, ${esc(fmtMinutes(t.now))} now: the deposit split changes ${t.changes === 1 ? 'once' : t.changes + ' times'}` : ''}`)(planTime(x))}</div>
-    ${x.movedUp ? `<div class="plan-sub rank-ends">Moved up because it ends ${esc(fmtDate(x.offer.expires))}</div>` : ''}
-    ${x.early ? `<div class="plan-sub rank-ends">${esc(earlyWhy(x))}</div>` : ''}
-    ${x.cycle > 1 ? `<div class="plan-sub">Reopen ${x.cycle - 1}: ${esc(reopenWhy(x.offer))}</div>` : ''}
-    ${x.comesBack ? `<div class="plan-sub rank-ends">Counts on ${esc(x.offer.institution)} bringing this offer back${x.offer.expires ? ` after ${esc(fmtDate(x.offer.expires))}` : ''}</div>` : ''}
-    ${x.cycle === 1 && !reopenRule(x.offer) && x.firm !== undefined ? `<div class="plan-sub">No reopen rule on file, so it counts once</div>` : ''}
-    ${x.firm === false ? `<div class="plan-sub">Pencilled in: worked out again as the date gets closer</div>`
-      : `<div class="row plan-btns"><button data-mval="accept:${esc(x.key)}">Accept</button><button class="sec" data-mval="ignore:${esc(x.key)}">Ignore</button></div>`}
-  </div>`;
+  const t = planTime(x), later = x.firm === false, o = x.offer;
+  const dep = isBusinessOffer(o) ? (o.directDepositTotal ? `${dollars(o.directDepositTotal)} moved in when you open it` : '') : depositsText(x.deps);
+  const why = x.early ? {late: earlyWhy(x)} : x.movedUp ? {late: `Moved up: it ends ${fmtDate(o.expires)}`}
+    : x.comesBack ? `Counts on the offer coming back${o.expires ? ` after ${fmtDate(o.expires)}` : ''}` : x.cycle > 1 ? `Again, ${reopenWhy(o)}` : null;
+  return itemHTML({key: 'plan:' + x.key + ':' + x.cycle, cls: 'plan-item', action: 'viewOffer', a1: o.id, a2: x.person, title: o.institution, person: x.person,
+    subs: [`Open ${x.open <= todayISO() ? 'today' : fmtDate(x.open)}`, dep || null, why, t.changes && !later ? `About ${fmtMinutes(t.now)}: the deposit changes ${t.changes === 1 ? 'once' : `${t.changes} times`}` : null,
+      o.needsVerification && !later ? {late: 'Check the terms first'} : null],
+    amount: dollars(bonusBeforeTax(o)), per: `${dollars(x.r.perHour)} an hour`,
+    end: later ? '' : `<button data-action="acceptPlan" data-a1="${esc(x.key)}">Accept</button><button class="sec" data-action="ignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(x.person)}">Ignore</button>`});
 }
-// Accounts already opened or planned in the dates, one line each.
-export function planAcctHTML(o, paidLabel){
-  const a = o.a;
-  return `<div class="plan-acct"><span>${esc(fmtDate(o.open))} · ${esc(a.institution)} (${esc(a.person)})</span><span>${dollars(o.earn)}${paidLabel ? ` · ${paidLabel(a)}` : ''}</span></div>`;
+// An account already opened or planned in the dates.
+function planAcctHTML(x){
+  const a = x.a, paid = a.dates.bonusPaidOut;
+  return itemHTML({key: 'pa:' + a.id, action: 'editAccount', a1: a.id, title: a.institution, person: a.person,
+    subs: [a.status === 'planned' ? `Open ${fmtDate(x.open)}` : `Opened ${fmtDate(x.open)}${paid ? ', bonus paid' : ''}`], amount: dollars(x.earn)});
 }
-export function planRangeHTML(R){
-  const chip = (k, label) => `<button class="chip${R.kind === k ? ' active' : ''}" data-mval="range:${k}">${label}</button>`;
-  const y = +todayISO().slice(0, 4);
-  return `<div class="plan-range">
-    <div class="plan-chips">${chip('m3', '3 months')}${chip('m6', '6 months')}${chip('m12', '12 months')}${chip('m36', '36 months')}${chip('y0', String(y))}${chip('y1', String(y + 1))}</div>
-    <div class="plan-dates"><label>From <input type="date" id="pl_from" value="${esc(R.from)}"></label><label>To <input type="date" id="pl_to" value="${esc(R.to)}"></label><button class="sec" data-mval="range:custom">Show</button></div>
-  </div>`;
+export function render_plan(){
+  const W = planWindow(), P = W.P, R = W.R, y = +todayISO().slice(0, 4), S = rankSettings();
+  const chip = (k, label) => `<button class="chip${R.kind === k || (!R.kind && isLongTerm() && k === 'm36') ? ' active' : ''}" data-action="setPlanRange" data-a1="${k}">${label}</button>`;
+  const firm = W.suggested.filter(g => g.x.firm !== false), later = W.suggested.filter(g => g.x.firm === false);
+  const list = (title, n, html) => `<div class="list" data-list="${n}"><div class="sec-head"><h2>${title}</h2></div>${html}</div>`;
+  const facts = [
+    W.opened.length ? ['Opened', `${dollars(W.sums.opened)} from ${count(W.opened.length, 'account')}, ${W.paid.length} paid`] : null,
+    W.planned.length ? ['Planned', `${dollars(W.sums.planned)} from ${count(W.planned.length, 'account')}`] : null,
+    P ? ['Suggested', `${dollars(W.sums.suggested)} from ${count(W.suggested.length, 'opening')}, about ${Math.round(W.minutes / 60)} hours`] : null,
+    P && P.peak > 0.5 ? ['Most cash held', `${dollars(P.peak)} on ${fmtDate(P.peakOn)}${P.peak > S.floatLimit + 0.005 ? `, over your ${dollars(S.floatLimit)}` : ''}`] : null,
+    P && P.comesBack.length ? ['Counts on', `${count(P.comesBack.length, 'opening')} where the bank has to bring its offer back`] : null,
+    W.before ? ['Before then', `${count(W.before, 'more opening')} before ${fmtDate(R.from)}`] : null,
+    P && P.notFit.length ? ['Left out', `${count(P.notFit.length, 'offer')} that don't fit your paychecks or cash in this time`] : null,
+  ];
+  $('#section-detail').innerHTML = `<div class="back-bar"><button class="back" data-action="backFromDetail"><span aria-hidden="true">‹</span>${esc(backLabel())}</button></div>
+    <div class="d-head"><h1>Your plan</h1><button class="info-btn" data-action="showHowItWorks" aria-label="How it works">?</button></div>
+    <div class="amt d-amt${W.pending ? ' soft' : ''}">${W.pending && !P ? '&nbsp;' : esc(dollars(W.total))}</div>
+    <div class="d-sub">${W.pending ? (P ? 'Updating' : 'Working out your plan') : 'before tax, from accounts opened in these dates'}</div>
+    <div class="chips plan-chips">${chip('m3', '3 months')}${chip('m6', '6 months')}${chip('m12', '1 year')}${chip('m36', '3 years')}${chip('y0', String(y))}${chip('y1', String(y + 1))}</div>
+    <div class="plan-dates"><label>From<input type="date" id="pl_from" value="${esc(R.from)}" data-change="setPlanDates"></label><label>To<input type="date" id="pl_to" value="${esc(R.to)}" data-change="setPlanDates"></label></div>
+    <div class="d-block">${P ? list('Open these', 'firm', firm.map(g => planItemHTML(g.x)).join('') || '<p class="empty">Nothing new to open in the next 3 months of these dates.</p>')
+      : W.pending ? '' : '<p class="empty">These dates are past, so there\'s nothing new to plan.</p>'}
+    ${later.length ? foldHTML('later', 'Later', later.length, `<p class="prose">Worked out again as the dates get closer.</p>${later.map(g => planItemHTML(g.x)).join('')}`) : ''}
+    ${W.planned.length ? foldHTML('pplanned', 'Already planned', W.planned.length, W.planned.map(planAcctHTML).join('')) : ''}
+    ${W.opened.length ? foldHTML('popened', 'Opened', W.opened.length, W.opened.map(planAcctHTML).join('')) : ''}</div>
+    ${W.pending && !P ? '' : `<div class="d-block"><h2>How it adds up</h2>${factsHTML(facts)}
+      ${P && P.long && P.noRule.length ? foldHTML('norule', 'Counted once', P.noRule.length, `<p class="prose">${esc('The terms on file don\'t say if these pay again: ' + P.noRule.map(c => `${c.offer.institution} (${c.person})`).join(', '))}.</p>`) : ''}</div>`}`;
 }
-export async function openPlan(){
-  for(;;){
-    const W = planWindow(), P = W.P;
-    const more = [];
-    if(W.before) more.push(`${W.before} more open before ${fmtDate(W.R.from)}.`);
-    if(P && P.notFit.length) more.push(`${P.notFit.length} more don't fit your paychecks or float in this time.`);
-    if(P && P.notEligible.length) more.push(`${P.notEligible.length} aren't open to you in this time.`);
-    const paidLabel = a => a.dates.bonusPaidOut ? 'paid' : 'not paid yet';
-    const sec = (title, body) => body ? `<div class="plan-sec">${title}</div>${body}` : '';
-    const v = await modal(`<p><strong>Opening plan</strong></p>
-      ${planRangeHTML(W.R)}
-      ${planTotalsHTML(W)}
-      ${sec('Opened', W.opened.map(o => planAcctHTML(o, paidLabel)).join(''))}
-      ${sec('Planned', W.planned.map(o => planAcctHTML(o)).join(''))}
-      ${P ? `<div class="plan-sec">Suggested</div>
-      <p class="plan-text">${P.long ? `The order that makes the most over ${planSpan(P)}, reopens included, on dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds one in the next 3 months to Planned with its deposits.`
-        : `Best $/hr first, reopens included, on the earliest dates that fit your paydays and keep parked cash under ${dollars(rankSettings().floatLimit)} every day. Accept adds it to Planned with its deposits.`}</p>
-      ${P.long && P.noRule.length ? `<p class="plan-text">No reopen rule on file, counted once: ${esc(P.noRule.map(c => c.offer.institution + ' (' + c.person + ')').join(', '))}.</p>` : ''}
-      ${W.suggested.map(o => planItemHTML(o.x)).join('') || '<p class="plan-text">Nothing new fits in these dates.</p>'}` : ''}
-      ${more.length ? `<p class="plan-text">${esc(more.join(' '))}</p>` : ''}
-      <div class="row" style="justify-content:flex-end">
-        <button class="sec" data-mcancel>Close</button>
-      </div>`);
-    if(!v) return;
-    if(v.startsWith('range:')){
-      const k = v.slice(6);
-      let pick = null;
-      if(/^m\d+$/.test(k)) pick = {kind: 'months', n: +k.slice(1)};
-      else if(k === 'y0' || k === 'y1') pick = {kind: 'year', y: +k.slice(1)};
-      else if(k === 'custom'){
-        const f = ($('#pl_from') || {}).value || '', t = ($('#pl_to') || {}).value || '';
-        if(!f || !t || f > t){ toast('Pick a From date on or before the To date'); continue; }
-        pick = {kind: 'custom', from: f, to: t};
-      }
-      if(pick){ localStorage.setItem(PLAN_RANGE_KEY, JSON.stringify(pick)); render_offers(); }
-      continue;
-    }
-    const [act, ...rest] = v.split(':');
-    const key = rest.join(':');
-    const x = P && P.items.find(i => i.key === key);
-    if(!x) continue;
-    if(act === 'ignore'){ await ignoreOffer(x.offer.id, x.person); continue; }
-    if(act === 'accept'){ await acceptPlanItem(x); continue; }
-  }
+export function setPlanRange(k){
+  const pick = /^m\d+$/.test(k) ? {kind: 'months', n: +k.slice(1)} : {kind: 'year', y: +k.slice(1)};
+  localStorage.setItem(PLAN_RANGE_KEY, JSON.stringify(pick));
+  rerenderCurrent();
 }
-export async function acceptPlanItem(x){
-  const o = offers.find(q => q.id === x.offer.id);
+export function setPlanDates(){
+  const from = $('#pl_from').value, to = $('#pl_to').value;
+  if(!from || !to) return;
+  if(from > to){ toast('Pick a From date on or before the To date'); return; }
+  localStorage.setItem(PLAN_RANGE_KEY, JSON.stringify({kind: 'custom', from, to}));
+  rerenderCurrent();
+}
+// Accept one: it becomes a planned account with the deposits the plan gave it.
+export function acceptPlan(key){
+  const P = planWindow().P, x = P && P.items.find(i => i.key === key), o = x && offers.find(q => q.id === x.offer.id);
   if(!o) return;
-  const acc = {
-    id: uid('a'), offerId: o.id, institution: o.institution, person: x.person, status: 'planned',
-    bonus: o.bonus, referralValue: o.referralValue, directDepositTotal: o.directDepositTotal,
-    requiresMultipleDeposits: o.requiresMultipleDeposits, nbDeposits: o.nbDeposits,
-    minBalance: o.minBalance, minBalDays: o.minBalDays, additionalRequirements: o.additionalRequirements,
-    daysToCompleteReq: o.daysToCompleteReq, bonusTiming: o.bonusTiming, avoidFees: o.avoidFees,
-    fee: o.fee ? JSON.parse(JSON.stringify(o.fee)) : undefined, keepOpenDays: o.keepOpenDays ?? null,
-    churnable: o.churnable, monthsTillReopen: o.monthsTillReopen,
-    ...(o.reopenRule ? {reopenRule: o.reopenRule} : {}), ...(o.reopenFrom ? {reopenFrom: o.reopenFrom} : {}),
-    notes: o.notes,
-    source: o.source ? JSON.parse(JSON.stringify(o.source)) : undefined,
-    dates: {plannedOpen: x.open, opened: null, firstDD: null, bonusPaidOut: null, closed: null, reopenAfter: null},
-    tasks: {estatements: false, alerts: false, ddSetup: false, documented: false, reminders: false, referrals: false},
-    reminders: [],
-    ddPlan: x.deps.map(d => ({payrollDate: d.payrollDate, amount: d.amount, auto: true})),
-  };
-  accounts.push(acc);
-  render_offers();
-  render_planned();
-  render_today();
-  toast(o.institution + ' added to Planned for ' + fmtDate(x.open));
-  background(saveAccounts('Plan: open ' + o.institution + ' (' + x.person + ')'));
+  const acc = accountFrom(o, x.person, 'planned', {dates: {plannedOpen: x.open}, ddPlan: x.deps.map(d => ({payrollDate: d.payrollDate, amount: d.amount, auto: true}))});
+  undoable(['db/accounts.json'], 'Plan: open ' + o.institution + ' (' + x.person + ')', `${o.institution} planned for ${fmtDate(x.open)}`, () => { accounts.push(acc); });
+  rerenderCurrent();
 }
 
 // --------- Getting started and explainers ---------
 // Shown on Today until the first account exists: the three things to set up,
 // each with the button that does it.
 export function getStartedHTML(){
-  const step = (n, title, text, btn) => `<div class="gs-step"><div class="gs-n">${n}</div><div class="gs-body">
-    <div class="gs-title">${title}</div><div class="gs-text">${text}</div>${btn}</div></div>`;
-  return `<div class="card gs-card">
-    <div class="card-header">Get started</div>
-    <p class="gs-text" style="margin:0 0 12px">This app finds bank bonuses worth your time, plans when to open each one around your paychecks, and reminds you what each account still needs.</p>
-    ${step(1, 'Tell it about your paycheck', 'Who you open accounts for, how much each paycheck is and when it lands, your tax rate, and how much cash you can leave parked in bank accounts.',
-      `<button class="sec" data-action="show" data-a1="settings">Open Settings</button>`)}
-    ${step(2, 'Add accounts you already have', "Open or recently closed ones, so it doesn't suggest a bank you can't get a bonus from again.",
-      `<button class="sec" data-action="addAccount" data-a1="open">+ Add Account</button>`)}
-    ${step(3, 'Pick from the offers', 'Offers are ranked by what they pay per hour of your time, and the opening plan says when to open each one. Accept a plan item to add it to Planned.',
-      `<button class="sec" data-action="show" data-a1="offers">See offers</button>`)}
-    <button class="sec gs-how" data-action="showHowItWorks">How it works</button>
-  </div>`;
+  const step = (title, text, btn) => `<div class="how-item"><b>${title}</b><p class="soft">${text}</p>${btn}</div>`;
+  return `<div class="list gs-card"><h2>Get started</h2>
+    <p class="soft">Finds bank bonuses worth your time, plans when to open each one around your paychecks, and tells you what every account still needs.</p>
+    ${step('Your paycheck', 'How much it is, when it lands, and who you open accounts for.', `<button class="sec" data-action="show" data-a1="settings">Open Settings</button>`)}
+    ${step('Accounts you already have', "Open or recently closed ones, so it doesn't suggest a bank you can't get a bonus from again.", `<button class="sec" data-action="addAccount">Add an account</button>`)}
+    ${step('Pick an offer', 'Ranked by what they pay for an hour of your time.', `<button class="sec" data-action="show" data-a1="offers">See offers</button>`)}
+    <button class="link gs-how" data-action="showHowItWorks">How it works</button></div>`;
 }
-// Plain-language meanings of the app's terms, in one dialog.
+// Plain-language meanings, in one dialog.
 export function showHowItWorks(){
-  const item = (t, d) => `<div class="how-item"><div class="how-term">${t}</div><div class="how-def">${d}</div></div>`;
-  modal(`<p><strong>How it works</strong></p>
-    ${item('Bonus', 'Cash a bank pays you for opening an account and meeting its requirements, usually direct deposits, a balance or debit card purchases, by a deadline.')}
-    ${item('Direct deposit (DD)', 'Part of your paycheck sent to the new account. Each paycheck can only be split so far, so the app keeps track of what every account takes from each payday.')}
-    ${item('Float', "Cash sitting in bonus accounts instead of your savings. It's capped by the float you can park (Settings), and the interest it would have earned counts as a cost.")}
-    ${item('$/hr', 'What an offer pays per hour of your time: the bonus after tax, minus fees and lost interest, divided by the minutes it takes to open, move money, keep it up and close.')}
-    ${item('Opening plan', "The best offers placed on the earliest dates that fit your paydays and keep float under your limit every day. Accept adds one to Planned; Ignore takes it out of the plan for that person.")}
-    ${item('Fees', 'A monthly fee is either paid or avoided, whichever leaves more per hour. "Fee not on file" means the ranking assumes no fee; tap the offer to add it.')}
-    ${item('Reopen', 'Banks only pay a bonus again after some months. Offers you or everyone already had sit lower in the list until you can open them again.')}
-    <div class="row" style="justify-content:flex-end"><button class="sec" data-mcancel>Close</button></div>`);
+  const S = rankSettings();
+  const item = (t, d) => `<div class="how-item"><b>${t}</b><p class="soft">${d}</p></div>`;
+  modal(`<h2>How it works</h2>
+    ${item('Pay for an hour', 'The bonus after tax, less any fee and lost savings interest, divided by the time it takes to open, move money and close. Offers are in that order.')}
+    ${item('Your plan', `Puts the best offers on dates that fit your paydays and never hold more than ${dollars(S.floatLimit)} at once. Accept adds one to your planned accounts. Ignore takes it out for that person until its terms change.`)}
+    ${item('Cash in accounts', 'Money sitting in a bonus account instead of your savings. The interest it misses counts against the offer.')}
+    ${item('Fees', "A monthly fee is either paid or avoided, whichever leaves you more for your time. If it isn't on file, none is counted.")}
+    ${item('Getting it again', 'Many banks pay again after a wait. Offers someone already had are folded away until that day.')}`);
 }

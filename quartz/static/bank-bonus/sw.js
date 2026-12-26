@@ -1,12 +1,15 @@
-/* Bank Bonus Tracker — Service Worker
+/* Bank Bonus Tracker: service Worker
    Stale-while-revalidate for the app shell: serve cache instantly, fetch
    fresh in the background so the next open always has the latest version.
    GitHub API calls always go to the network. */
 
-const CACHE = 'bb-v30';
+const CACHE = 'bb-v31';
 const SHELL = [
   '/static/bank-bonus/',
   '/static/bank-bonus/index.html',
+  '/static/bank-bonus/app.css',
+  '/static/bank-bonus/fonts/besley-600.woff2',
+  '/static/bank-bonus/fonts/instrument-sans.woff2',
   '/static/bank-bonus/app.js',
   '/static/bank-bonus/store.js',
   '/static/bank-bonus/ui.js',

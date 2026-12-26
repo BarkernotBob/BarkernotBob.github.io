@@ -1,7 +1,7 @@
 // Bank Bonus Tracker: sync.js, one part of the app (app.js starts it).
 import { API, CACHE, DB, LKEY, LS, OUTBOX, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
-import { $, b64decode, b64encode, confirmModal, currentTab, modalOpen, notice, steady, toast, uid } from './ui.js';
-import { RENDERERS, init, lastTab, migrateData, tooNew } from './load.js';
+import { $, b64decode, b64encode, confirmModal, currentTab, modalOpen, notice, steady, toast, typingIn, uid } from './ui.js';
+import { RENDERERS, afterAccountsSaved, beside, init, markRow, migrateData, refreshBeside, renderView, tooNew } from './load.js';
 
 // --------- GitHub API ---------
 // Headers for any token (the saved one unless a new one is being checked).
@@ -175,6 +175,8 @@ function guard(paths){
 
 export function saveJson(path, value, message){ return saveBatch([path], message); }
 export async function saveBatch(paths, message, {replacing = false} = {}){
+  refreshBeside();
+  if(paths.includes('db/accounts.json')) afterAccountsSaved();
   if(saveAll){ paths = PATHS; saveAll = false; }
   if(tooNew()){ backToSaved(paths); throw new SaveError('A newer version of the app saved this data. Reload, then make the change again.'); }
   if(!replacing) try { guard(paths); } catch(e){ backToSaved(paths); throw e; }
@@ -340,7 +342,6 @@ export function syncNow(){
 
 // The mark in the top bar (phone) or side menu (computer): always the same size.
 const MARKS = {saved: 'Saved', saving: 'Saving', waiting: 'Waiting to sync'};
-let markTimer = null;
 export function mark(state = waiting().length ? (running ? 'saving' : 'waiting') : 'saved'){
   document.querySelectorAll('.sync-mark').forEach(m => {
     m.hidden = STORE.mode !== 'github';
@@ -401,6 +402,8 @@ export function redraw(){
 export function rerenderCurrent(){
   const fn = RENDERERS[currentTab()];
   if(fn) steady(fn);
+  if(beside() && !typingIn($('#pane'))) renderView();
+  markRow();
 }
 
 // Start a save without waiting for it, so the screen moves on at once.

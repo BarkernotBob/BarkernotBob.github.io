@@ -129,3 +129,15 @@ test('an offer shows when its terms were checked, and saving in Edit terms recor
   await expect.poll(async () => (await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/offers.json'))))[1].checked).toBe('2026-12-12')
   expect(errors, errors.join('\n')).toEqual([])
 })
+
+// Dec 26: banks write "20+ debit card purchases", and the plus sign hid the
+// step, so an account that needed 20 purchases never said so.
+test('"20+ purchases" counts as 20, and money amounts are never read as a count', async ({ page }) => {
+  await bootApp(page)
+  const counts = await page.evaluate(async () => {
+    const { bonusPurchases } = await import('/static/bank-bonus/rules.js')
+    return ['2+ direct deposits totaling $2,000+ and 20+ qualifying debit card purchases', '30 debit card transactions', '$500+ qualifying debit purchases', '$1,000+ in purchases']
+      .map((t) => bonusPurchases({ additionalRequirements: t }).count)
+  })
+  expect(counts).toEqual([20, 30, 0, 0])
+})

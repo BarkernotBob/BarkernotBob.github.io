@@ -15,58 +15,56 @@ async function boot(page) {
   await page.clock.setFixedTime(new Date('2026-11-26T17:00:00Z'))
   return bootApp(page, {})
 }
-const day = (page, iso) => page.locator(`[data-action="calDay"][data-a1="${iso}"]`)
+const day = (page, iso) => page.locator(`.cal-cell[data-action="calDay"][data-a1="${iso}"]`)
 
-test('the calendar shows the plan: openings, deposits and each dated step', async ({ page }, testInfo) => {
+test('the calendar shows the plan: openings, deposits and each dated step', async ({ page }) => {
   const { errors } = await boot(page)
   await goTab(page, 'calendar')
   const cal = page.locator('#section-calendar')
-  await expect(cal.locator('.cal-month-sub')).toHaveText('3 to open')
-  await expect(day(page, '2026-11-26').locator('.cal-ev-open')).toHaveText('Open 3')
+  await expect(cal.locator('.cal-sub')).toHaveText('3 accounts to open')
+  await expect(day(page, '2026-11-26').locator('.cal-evs .cal-ev-open')).toHaveCount(1)
 
   await day(page, '2026-11-26').click()
   const dlg = page.locator('.modal-ov:not([data-closing])')
-  const rows = dlg.locator('.cal-day-evs .reminder-item')
+  const rows = dlg.locator('.cal-day-evs .item')
   await expect(rows).toHaveCount(3)
-  await expect(rows.nth(0)).toContainText('Open')
   await expect(rows.nth(0)).toContainText('Testbank & Trust')
-  await expect(rows.nth(0)).toContainText('suggested')
+  await expect(rows.nth(0)).toContainText('Open it, if you take your plan')
   // A suggested account opens the plan, where it can be accepted.
-  await rows.nth(0).click()
-  await expect(page.locator('.modal-ov:not([data-closing]) .plan-item')).toHaveCount(4)
-  await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Close', exact: true }).click()
+  await rows.nth(0).locator('.item-main').click()
+  await expect(page.locator('#section-detail .plan-item')).toHaveCount(4)
+  await goTab(page, 'calendar')
 
   await page.getByRole('button', { name: 'Next month' }).click()
-  await expect(cal.locator('.cal-month-sub')).toHaveText('$2,000.00 planned · 1 to open')
+  await expect(cal.locator('.cal-sub')).toHaveText('1 account to open, $2,000 of paychecks spoken for')
   await expect(day(page, '2026-12-18')).toHaveClass(/cal-full/)
   await day(page, '2026-12-18').click()
   await expect(dlg).toContainText('Testbank & Trust')
-  await expect(dlg).toContainText('$1,250.00')
-  await expect(dlg).toContainText('$500.00')
-  await expect(dlg).toContainText('$250.00')
-  await expect(dlg).toContainText('$2,000.00 of $2,000.00')
-  await dlg.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dlg).toContainText('$1,250')
+  await expect(dlg).toContainText('$500')
+  await expect(dlg).toContainText('$250')
+  await expect(dlg).toContainText('$2,000 of $2,000 spoken for')
+  await page.keyboard.press('Escape')
   // The Planned account's requirements fall due Dec 3.
-  await expect(day(page, '2026-12-03').locator('.cal-ev-req')).toHaveText('Due')
-  await page.locator('#section-calendar .card').screenshot({ path: path.join(__dirname, 'screenshots', 'calendar-plan.png') })
-  await testInfo.attach('calendar-plan', { path: path.join(__dirname, 'screenshots', 'calendar-plan.png'), contentType: 'image/png' })
+  await expect(day(page, '2026-12-03').locator('.cal-evs .cal-ev-req')).toHaveCount(1)
+  await page.screenshot({ path: path.join(__dirname, 'screenshots', 'calendar-plan.png') })
 
   await page.getByRole('button', { name: 'Next month' }).click()
-  await expect(day(page, '2027-01-25').locator('.cal-ev-req')).toHaveText('Due')
+  await expect(day(page, '2027-01-25').locator('.cal-evs .cal-ev-req')).toHaveCount(1)
   await page.getByRole('button', { name: 'Next month' }).click()
   const feb24 = day(page, '2027-02-24')
-  await expect(feb24.locator('.cal-ev-bonus')).toHaveText('Bonus')
-  await expect(feb24.locator('.cal-ev-close')).toHaveText('Close')
-  await expect(feb24.locator('.cal-ev-req')).toHaveText('Due 2')
+  await expect(feb24.locator('.cal-evs .cal-ev-bonus')).toHaveCount(1)
+  await expect(feb24.locator('.cal-evs .cal-ev-close')).toHaveCount(1)
+  await expect(feb24.locator('.cal-evs .cal-ev-req')).toHaveCount(1)
   await feb24.click()
-  await expect(dlg.locator('.cal-day-evs .reminder-item')).toHaveCount(4)
+  await expect(dlg.locator('.cal-day-evs .item')).toHaveCount(4)
   await expect(dlg).toContainText('Bonus should post')
   await expect(dlg).toContainText('Can close')
   expect(errors).toEqual([])
 })
 
 // Isaiah, Dec 5 ("This req due is spilling out"): on a phone, a day's
-// "Requirements due" row ran its Suggested pill and › past the card's edge.
+// "Requirements due" row ran past the card's edge.
 // Every row now wraps inside the card.
 test('on a narrow phone, every row in a day popup stays inside the card', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 })
@@ -76,7 +74,7 @@ test('on a narrow phone, every row in a day popup stays inside the card', async 
     const card = document.querySelector('.modal-ov:not([data-closing]) .modal-card')
     const edge = card.getBoundingClientRect().right
     const bad = []
-    card.querySelectorAll('.reminder-item, .reminder-item *').forEach((el) => {
+    card.querySelectorAll('.item, .item *').forEach((el) => {
       const r = el.getBoundingClientRect()
       if (r.width && r.right > edge - 1) bad.push(el.className + ' ' + el.textContent.trim().slice(0, 30))
     })
@@ -86,7 +84,7 @@ test('on a narrow phone, every row in a day popup stays inside the card', async 
   for (const [iso, months] of [['2026-11-26', 0], ['2026-12-18', 1], ['2027-01-25', 1]]) {
     for (let i = 0; i < months; i++) await page.getByRole('button', { name: 'Next month' }).click()
     await day(page, iso).click()
-    await expect(dlg.locator('.reminder-item').first()).toBeVisible()
+    await expect(dlg.locator('.item').first()).toBeVisible()
     expect(await overflow(), iso).toEqual([])
     // and the popup never scrolls sideways
     const side = await page.evaluate(() => {
@@ -96,7 +94,7 @@ test('on a narrow phone, every row in a day popup stays inside the card', async 
     })
     expect(side.x).toBe('hidden')
     expect(side.wide, iso).toBeLessThanOrEqual(0)
-    await dlg.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.keyboard.press('Escape')
     await expect(dlg).toHaveCount(0)
   }
   expect(errors, errors.join('\n')).toEqual([])

@@ -1,222 +1,180 @@
+const path = require('path')
 const { test, expect } = require('@playwright/test')
-const { bootApp, goTab, offerCard, approveOpen } = require('./support/boot')
+const { bootApp, goTab, dialog, row, offerCard, openRow, approveOpen, accountPage, saved, fixture } = require('./support/boot')
 
 // GAP-W2 class 2: a smoke test per main flow. Each one asserts the change
-// actually landed in the browser store, not just that a screen redrew — a
+// actually landed in the browser store, not just that a screen redrew: a
 // render that forgets to save is exactly the class of bug that used to get
 // found on a phone.
 
-const accountsInStore = (page) =>
-  page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/accounts.json') || '[]'))
-const offersInStore = (page) =>
-  page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/offers.json') || '[]'))
-const configInStore = (page) =>
-  page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json') || '{}'))
-
-test('Today summarises the fixtures: 3 open, 1 planned, 1 closed', async ({ page }) => {
-  // Pinned to a day when nothing in the fixtures is due, so the summary shows.
-  await page.clock.setFixedTime(new Date('2026-08-20T16:00:00Z'))
-  await bootApp(page)
-  const today = page.locator('#section-today')
-  await expect(today).toContainText('5 accounts')
-  const text = await today.innerText()
-  // Rendered as a label above its number, so assert on the pairing.
-  expect(text).toMatch(/Open\s*\n?\s*3/)
-  expect(text).toMatch(/Planned\s*\n?\s*1/)
-  expect(text).toMatch(/Closed\s*\n?\s*1/)
-})
-
-test('Active: the Closed filter swaps which accounts are listed', async ({ page }) => {
+test('Accounts: planned and open are listed, closed ones fold away and open again', async ({ page }) => {
   const { errors } = await bootApp(page)
   await goTab(page, 'active')
   const active = page.locator('#section-active')
-  await active.getByText('Closed', { exact: true }).first().click()
-  await expect(active).toContainText('Closed Cooperative')
-  await expect(active).not.toContainText('Openbank One')
-  await active.getByText('Open', { exact: true }).first().click()
-  await expect(active).toContainText('Openbank One')
-  await expect(active).not.toContainText('Closed Cooperative')
+  await expect(active.locator('[data-list="planned"] .item')).toHaveCount(1)
+  await expect(active.locator('[data-list="open"] .item')).toHaveCount(3)
+  const closed = active.locator('[data-fold="closed"]')
+  await expect(closed.locator('summary')).toHaveText('Closed1')
+  await closed.locator('summary').click()
+  await expect(closed.getByText('Closed Cooperative')).toBeVisible()
+  // The fold stays open when the list redraws.
+  await goTab(page, 'offers')
+  await goTab(page, 'active')
+  await expect(page.locator('[data-fold="closed"]')).toHaveAttribute('open', '')
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('Active: the person filter narrows to one person', async ({ page }) => {
+test('Accounts: the person filter and search narrow the list', async ({ page }) => {
   await bootApp(page)
   await goTab(page, 'active')
   const active = page.locator('#section-active')
-  await active.getByText('Sam', { exact: true }).first().click()
+  await active.locator('.chip', { hasText: 'Sam' }).click()
   await expect(active).toContainText('Second Savings') // Sam's
   await expect(active).not.toContainText('Openbank One') // Me's
-  await active.getByText('Everyone', { exact: true }).first().click()
+  await active.locator('.chip', { hasText: 'Everyone' }).click()
+  await active.getByRole('button', { name: 'Search' }).click()
+  await active.getByRole('searchbox').fill('coop')
+  // A search looks inside the folds too.
+  await expect(active.getByText('Closed Cooperative')).toBeVisible()
+  await expect(active).not.toContainText('Openbank One')
+  await active.getByRole('button', { name: 'Cancel' }).click()
   await expect(active).toContainText('Openbank One')
 })
 
-test('Planned: "Mark as opened" opens the account and saves it', async ({ page }) => {
+test('a planned account opens through the Opening checklist and is saved', async ({ page }) => {
   const { errors } = await bootApp(page)
-  await goTab(page, 'planned')
-  await page.getByRole('button', { name: 'Mark as opened' }).first().click()
-
-  await expect
-    .poll(async () => (await accountsInStore(page)).find((a) => a.id === 'a_planned_1').status)
-    .toBe('open')
-  const acct = (await accountsInStore(page)).find((a) => a.id === 'a_planned_1')
+  const d = await accountPage(page, 'Planned Provident')
+  await d.getByRole('button', { name: 'Open account' }).click()
+  await dialog(page).getByRole('button', { name: 'Approved', exact: true }).click()
+  await dialog(page).locator('#oc_opened').waitFor()
+  await dialog(page).locator('.modal-x').click()
+  const acct = (await saved(page, 'accounts')).find((a) => a.id === 'a_planned_1')
+  expect(acct.status).toBe('open')
   expect(acct.dates.opened, 'opening an account must stamp the date').toBeTruthy()
-
-  // And it has moved between the two views.
   await goTab(page, 'active')
-  await expect(page.locator('#section-active')).toContainText('Planned Provident')
-  await goTab(page, 'planned')
-  await expect(page.locator('#section-planned')).not.toContainText('Planned Provident')
+  await expect(page.locator('[data-list="open"]')).toContainText('Planned Provident')
+  await expect(page.locator('[data-list="planned"]')).not.toContainText('Planned Provident')
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('Offers: promoting an offer creates a tracked account for the chosen person', async ({ page }) => {
+test('Offers: opening an offer creates a tracked account for the chosen person', async ({ page }) => {
   const { errors } = await bootApp(page)
   await goTab(page, 'offers')
-  const before = (await accountsInStore(page)).length
-
-  // Each person has a card; Open on Sam's opens it for Sam.
+  const before = (await saved(page, 'accounts')).length
   await approveOpen(page, offerCard(page, 'Fixture Federal Credit Union', 'Sam'))
-
-  await expect.poll(async () => (await accountsInStore(page)).length).toBe(before + 1)
-  const created = (await accountsInStore(page)).at(-1)
-  expect(created.institution).toBe('Fixture Federal Credit Union')
-  expect(created.person).toBe('Sam')
-  expect(created.status).toBe('open')
+  await expect.poll(async () => (await saved(page, 'accounts')).length).toBe(before + 1)
+  const created = (await saved(page, 'accounts')).at(-1)
   // Carries the offer's terms across, and remembers where it came from.
-  expect(created.bonus).toBe(300)
-  expect(created.directDepositTotal).toBe(1000)
-  expect(created.offerId).toBe('seed_test_01')
+  expect(created).toMatchObject({ institution: 'Fixture Federal Credit Union', person: 'Sam', status: 'open', bonus: 300, directDepositTotal: 1000, offerId: 'seed_test_01' })
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('Offers: an offer can be deleted from its edit dialog, and stays on file as deleted', async ({ page }) => {
+test('Offers: deleting an offer needs no question, keeps it on file, and can be undone', async ({ page }) => {
   await bootApp(page)
   await goTab(page, 'offers')
-  await offerCard(page, 'Testbank & Trust').first().locator('.card-title').click()
-  await page.locator('.modal-ov').getByRole('button', { name: 'Delete' }).click()
-  await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Delete' }).click()
-  await expect.poll(async () => (await offersInStore(page)).find((o) => o.id === 'seed_test_02').status).toBe('deleted')
+  const status = async () => (await saved(page, 'offers')).find((o) => o.id === 'seed_test_02').status
+  const d = await openRow(page, offerCard(page, 'Testbank & Trust', 'Me'))
+  await d.getByRole('button', { name: 'Edit terms' }).click()
+  await dialog(page).getByRole('button', { name: 'Delete' }).click()
+  await expect.poll(status).toBe('deleted')
+  await goTab(page, 'offers')
   await expect(offerCard(page, 'Testbank & Trust')).toHaveCount(0)
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
+  await expect.poll(status).toBe('backlog')
+  await expect(offerCard(page, 'Testbank & Trust')).toHaveCount(2)
 })
 
-test('Active: a new account can be added by hand', async ({ page }) => {
+test('Accounts: a new account can be added by hand', async ({ page }) => {
   const { errors } = await bootApp(page)
   await goTab(page, 'active')
-  const before = (await accountsInStore(page)).length
-
-  await page.getByRole('button', { name: '+ Add Account' }).first().click()
-  const dialog = page.locator('.modal-ov')
-  await dialog.locator('#na_inst').fill('Hand Typed Bank')
-  await dialog.locator('#na_person').selectOption('Me')
-  await dialog.locator('#na_bonus').fill('750')
-  await dialog.locator('#na_dd').fill('2000')
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-
-  await expect.poll(async () => (await accountsInStore(page)).length).toBe(before + 1)
-  const created = (await accountsInStore(page)).at(-1)
-  expect(created.institution).toBe('Hand Typed Bank')
-  expect(created.bonus).toBe(750)
-  expect(created.directDepositTotal).toBe(2000)
+  const before = (await saved(page, 'accounts')).length
+  await page.locator('#section-active').getByRole('button', { name: 'Add', exact: true }).click()
+  const dlg = dialog(page)
+  await dlg.locator('#na_inst').fill('Hand Typed Bank')
+  await dlg.locator('#na_person').selectOption('Me')
+  await dlg.locator('#na_bonus').fill('750')
+  await dlg.locator('#na_dd').fill('2000')
+  await dlg.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect.poll(async () => (await saved(page, 'accounts')).length).toBe(before + 1)
+  expect((await saved(page, 'accounts')).at(-1)).toMatchObject({ institution: 'Hand Typed Bank', bonus: 750, directDepositTotal: 2000, status: 'open' })
+  await expect(row(page, 'active', 'Hand Typed Bank')).toBeVisible()
   expect(errors, errors.join('\n')).toEqual([])
 })
 
 test('Offers: a new offer can be added by hand', async ({ page }) => {
   const { errors } = await bootApp(page)
   await goTab(page, 'offers')
-  const before = (await offersInStore(page)).length
-
-  await page.getByRole('button', { name: '+ Add Offer' }).first().click()
-  const dialog = page.locator('.modal-ov')
-  await dialog.locator('#off_inst').fill('Typed Offer Bank')
-  await dialog.locator('#off_bonus').fill('425')
-  await dialog.locator('#off_dd').fill('1500')
-  await dialog.getByRole('button', { name: /^(Add|Save)$/ }).first().click()
-
-  await expect.poll(async () => (await offersInStore(page)).length).toBe(before + 1)
-  const created = (await offersInStore(page)).at(-1)
-  expect(created.institution).toBe('Typed Offer Bank')
-  expect(created.bonus).toBe(425)
-  expect(created.directDepositTotal).toBe(1500)
+  const before = (await saved(page, 'offers')).length
+  await page.locator('#section-offers').getByRole('button', { name: 'Add', exact: true }).click()
+  const dlg = dialog(page)
+  await dlg.locator('#off_inst').fill('Typed Offer Bank')
+  await dlg.locator('#off_bonus').fill('425')
+  await dlg.locator('#off_dd').fill('1500')
+  await dlg.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect.poll(async () => (await saved(page, 'offers')).length).toBe(before + 1)
+  expect((await saved(page, 'offers')).at(-1)).toMatchObject({ institution: 'Typed Offer Bank', bonus: 425, directDepositTotal: 1500 })
+  // It opens on its own page, where the rest of the terms go.
+  await expect(page.locator('#section-detail h1')).toHaveText('Typed Offer Bank')
   expect(errors, errors.join('\n')).toEqual([])
 })
 
 test('Reports: the money adds up to the fixtures', async ({ page }) => {
   await bootApp(page)
   await goTab(page, 'reports')
-  const reports = page.locator('#section-reports')
-  // Fixtures: earned = closed 250 + paid-but-open 400 = 650; pending = open
-  // unpaid 300+500 = 800; planned 200; total 1650. (#15: a paid bonus on an
-  // open account is earned, not pending.)
-  // Match the Bonuses table's label cell exactly ("Planned" also appears in
-  // the All accounts table).
-  const row = (label) => reports.locator('tr').filter({ has: page.locator('td:first-child', { hasText: new RegExp('^' + label.replace(/[()]/g, '\\$&') + '$') }) })
-  await expect(row('Earned (paid or closed)')).toContainText('$650.00')
-  await expect(row('Earned (paid or closed)').locator('td').last()).toHaveText('2')
-  await expect(row('Pending (open, unpaid)')).toContainText('$800.00')
-  await expect(row('Pending (open, unpaid)').locator('td').last()).toHaveText('2')
-  await expect(row('Planned')).toContainText('$200.00')
-  await expect(row('Total projected')).toContainText('$1,650.00')
-  await expect(reports).toContainText('Earned includes 1 paid bonus on accounts still open')
-  // After-tax at the fixture's 16.75% marginal rate.
-  await expect(reports).toContainText('16.75%')
+  const r = page.locator('#section-reports')
+  // Fixtures: earned = closed 250 + paid-but-open 400; on the way = open and
+  // unpaid 300 + 500; planned 200. (#15: a paid bonus on an open account is
+  // earned.)
+  await expect(r.locator('.big3 > div')).toHaveText(['Earned$6502 accounts', 'On the way$8002 accounts', 'Planned$2001 account'])
+  // By year and person: 2026 is mine, 2025 is Sam's.
+  await expect(r.locator('tbody tr')).toHaveText(['2026$400$0$400', '2025$0$250$250', 'All$400$250$650'])
+  await expect(r).toContainText('at 16.75% tax')
+  await r.locator('.rep-chips .chip', { hasText: 'Sam' }).click()
+  await expect(r.locator('.big3 > div').first()).toHaveText('Earned$2501 account')
 })
 
-test('Reports: a payout date still in the future stays pending', async ({ page }) => {
-  const fs = require('fs')
-  const accounts = JSON.parse(fs.readFileSync(require('path').join(__dirname, 'fixtures', 'db', 'accounts.json'), 'utf8'))
+test('Reports: a payout date still in the future stays on the way', async ({ page }) => {
+  const accounts = JSON.parse(fixture('accounts.json'))
   accounts.find((a) => a.id === 'a_open_1').dates.bonusPaidOut = '2099-01-01'
   await bootApp(page, { seed: { 'bb_local_db/accounts.json': JSON.stringify(accounts) } })
   await goTab(page, 'reports')
-  const pending = page.locator('#section-reports tr').filter({ has: page.locator('td:first-child', { hasText: /^Pending \(open, unpaid\)$/ }) })
-  await expect(pending).toContainText('$800.00')
+  await expect(page.locator('#section-reports .big3 > div').nth(1)).toHaveText('On the way$8002 accounts')
 })
 
-test('Calendar renders a month grid', async ({ page }) => {
+test('Settings: a setting saves when you change it, and Undo puts it back', async ({ page }) => {
   const { errors } = await bootApp(page)
-  await goTab(page, 'calendar')
-  await expect(page.locator('#section-calendar')).toContainText('Tap any day')
+  await goTab(page, 'settings')
+  await page.locator('#set_ddclear').fill('10')
+  await page.locator('#set_ddclear').blur()
+  await expect.poll(async () => (await saved(page, 'config')).paycheck.ddClearDays).toBe(10)
+  await expect(page.locator('.toast')).toContainText('Saved')
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
+  await expect.poll(async () => (await saved(page, 'config')).paycheck.ddClearDays).toBe(21)
+  await expect(page.locator('#set_ddclear')).toHaveValue('21')
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('Settings: switching person persists across a reload', async ({ page }) => {
+test('Settings says data is on this device only until GitHub is connected', async ({ page }) => {
   await bootApp(page)
   await goTab(page, 'settings')
-  const settings = page.locator('#section-settings')
-  await settings.locator('#set_me').selectOption('Sam')
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('bb_me'))).toBe('Sam')
-  await page.reload()
-  await page.locator('.nav-btn[data-tab="today"]').waitFor({ state: 'visible' })
-  expect(await page.evaluate(() => localStorage.getItem('bb_me'))).toBe('Sam')
+  await expect(page.locator('#set-data')).toContainText('Kept on this device only')
 })
 
-test('Settings still says data is local until GitHub is connected', async ({ page }) => {
-  await bootApp(page)
-  await goTab(page, 'settings')
-  await expect(page.locator('#section-settings')).toContainText('Saved on this device only')
-  expect(await configInStore(page)).toBeTruthy()
-})
-
-test('Offers: an offer from the old sheet shows "Verify terms" until its terms are confirmed', async ({ page }, testInfo) => {
-  const offers = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'fixtures', 'db', 'offers.json'), 'utf8'))
+test("an offer from the old sheet says its terms weren't checked until they are", async ({ page }) => {
+  const offers = JSON.parse(fixture('offers.json'))
   offers[0].needsVerification = true
   offers[0].notes = 'From the old sheet: verify current terms before opening.'
   const { errors } = await bootApp(page, { seed: { 'bb_local_db/offers.json': JSON.stringify(offers) } })
   await goTab(page, 'offers')
-  const card = offerCard(page, offers[0].institution, 'Me')
-  await expect(card.locator('.pill-verify')).toHaveText('Verify terms')
-  await expect(card).toContainText('verify current terms')
-  // One card per person, each flagged.
-  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(2)
-  await testInfo.attach('offers-verify-mobile.png', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-  await card.screenshot({ path: require('path').join(__dirname, 'screenshots', 'offers-verify-card.png') })
-  // Confirm in the edit dialog is the review: the flag goes.
-  await card.locator('.card-title').click()
-  await page.locator('.modal-ov').getByRole('button', { name: 'Confirm' }).click()
-  await expect.poll(async () => (await offersInStore(page))[0].needsVerification).toBeUndefined()
-  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(0)
-  await expect(card).toContainText('verify current terms')
-  await page.reload()
-  await goTab(page, 'offers')
-  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(0)
+  const d = await openRow(page, offerCard(page, offers[0].institution, 'Me'))
+  await expect(d.locator('.d-note')).toHaveText("These terms haven't been checked on the bank's page yet.")
+  // Research stays folded, off the first look.
+  await expect(d.getByText('verify current terms')).toBeHidden()
+  await page.screenshot({ path: path.join(__dirname, 'screenshots', 'offer-unchecked.png') })
+  // Saving in Edit terms is the check: the flag goes.
+  await d.getByRole('button', { name: 'Edit terms' }).click()
+  await dialog(page).getByRole('button', { name: 'Save' }).click()
+  await expect.poll(async () => (await saved(page, 'offers'))[0].needsVerification).toBeUndefined()
+  await expect(d.locator('.d-note')).toHaveCount(0)
   expect(errors, errors.join('\n')).toEqual([])
 })

@@ -1,12 +1,14 @@
 const { test, expect } = require('@playwright/test')
 const { bootApp, goTab } = require('./support/boot')
 
+const add = (page, tab) => page.locator(`#section-${tab}`).getByRole('button', { name: 'Add', exact: true })
+
 // Regression cover for the bug this suite found on its first run.
 //
 // modal() used to remove the overlay from the DOM and only then resolve its
 // promise. Every caller that collects input reads its fields on the line after
 // `await modal(...)` — so `$('#na_inst').value` was read off null, threw, and
-// created nothing. "+ Add Account" and "+ Add Offer", the two ways to enter
+// created nothing. Adding an account and adding an offer, the two ways to enter
 // anything by hand, both did nothing at all, silently.
 //
 // The fix keeps the overlay attached until the caller has resumed. These tests
@@ -18,7 +20,7 @@ test('a modal that collects input can still be read when it resolves', async ({ 
   const { errors } = await bootApp(page)
   await goTab(page, 'active')
 
-  await page.getByRole('button', { name: '+ Add Account' }).first().click()
+  await add(page, 'active').click()
   await page.locator('.modal-ov #na_inst').fill('Readback Bank')
   await page.locator('.modal-ov button[data-mval="save"]').click()
 
@@ -47,7 +49,7 @@ for (const [how, close] of [
     const { errors } = await bootApp(page)
     await goTab(page, 'offers')
 
-    await page.getByRole('button', { name: '+ Add Offer' }).first().click()
+    await add(page, 'offers').click()
     await expect(page.locator('.modal-ov')).toBeVisible()
     await close(page)
 
@@ -64,11 +66,12 @@ test('two modals in a row: the second opens with its own empty fields', async ({
   const { errors } = await bootApp(page)
   await goTab(page, 'offers')
 
-  await page.getByRole('button', { name: '+ Add Offer' }).first().click()
+  await add(page, 'offers').click()
   await page.locator('.modal-ov #off_inst').fill('First Offer Bank')
   await page.locator('.modal-ov button[data-mval]').first().click()
+  await goTab(page, 'offers')
 
-  await page.getByRole('button', { name: '+ Add Offer' }).first().click()
+  await add(page, 'offers').click()
   await expect(page.locator('.modal-ov')).toHaveCount(1)
   await expect(page.locator('.modal-ov #off_inst')).toHaveValue('')
   expect(errors, errors.join('\n')).toEqual([])
@@ -78,11 +81,9 @@ test('two modals in a row: the second opens with its own empty fields', async ({
 // Close button at the very bottom and almost no backdrop to tap, so there was
 // no way out. Every dialog now has an × that stays in view while it scrolls.
 test('a tall dialog on a phone keeps its × in view and it closes the dialog', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 500 })
-  await page.clock.setFixedTime(new Date('2026-11-26T17:00:00Z'))
-  const { errors } = await bootApp(page)
+  const { errors } = await bootApp(page, { viewport: { width: 375, height: 500 } })
   await goTab(page, 'offers')
-  await page.locator('#section-offers .plan-card').getByRole('button', { name: 'See the plan' }).click()
+  await page.getByRole('button', { name: 'How it works' }).click()
   const card = page.locator('.modal-card')
   await expect(card).toHaveAttribute('role', 'dialog')
   const x = card.getByRole('button', { name: 'Close dialog' })
@@ -97,27 +98,24 @@ test('a tall dialog on a phone keeps its × in view and it closes the dialog', a
 })
 
 // iPhone Home Screen app: the page behind a dialog kept scrolling, and the
-// overlay's blur (and the header's) was drawn over the dialog's top, hazing its
+// overlay's blur was drawn over the dialog's top, hazing its
 // title and ×. The page is now pinned while any dialog is open and put back
 // where it was on close, and no blur layer sits behind a dialog.
 test('an open dialog pins the page behind it and puts it back on close', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 500 })
-  const { errors } = await bootApp(page)
+  const { errors } = await bootApp(page, { viewport: { width: 375, height: 500 } })
   await goTab(page, 'offers')
-  const y0 = await page.evaluate(() => { window.scrollTo(0, 400); return window.scrollY })
-  expect(y0).toBeGreaterThan(100)
+  const y0 = await page.evaluate(() => { window.scrollTo(0, 200); return window.scrollY })
+  expect(y0).toBeGreaterThan(50)
   await page.evaluate(() => import('/static/bank-bonus/ui.js').then((m) => { window.__p = m.confirmModal('Test?', 'OK') }))
   await expect(page.locator('.modal-card')).toBeVisible()
   const locked = await page.evaluate(() => ({
     pos: getComputedStyle(document.body).position,
     top: document.body.style.top,
     ovBlur: getComputedStyle(document.querySelector('.modal-ov')).backdropFilter,
-    barBlur: getComputedStyle(document.querySelector('#appbar')).backdropFilter,
   }))
   expect(locked.pos).toBe('fixed')
   expect(locked.top).toBe(`-${y0}px`)
   expect(locked.ovBlur).toBe('none')
-  expect(locked.barBlur).toBe('none')
   // The page under the dialog stays where it was on screen while you scroll.
   const heading = page.locator('#section-offers').first()
   const before = await heading.boundingBox()
@@ -134,8 +132,7 @@ test('an open dialog pins the page behind it and puts it back on close', async (
 })
 
 test('two dialogs in a row leave the page unpinned at its old place', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 500 })
-  const { errors } = await bootApp(page)
+  const { errors } = await bootApp(page, { viewport: { width: 375, height: 500 } })
   await goTab(page, 'offers')
   const y0 = await page.evaluate(() => { window.scrollTo(0, 300); return window.scrollY })
   await page.evaluate(() => import('/static/bank-bonus/ui.js').then(async (m) => {

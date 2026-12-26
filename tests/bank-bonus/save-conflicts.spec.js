@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootSynced, goTab, fixture } = require('./support/boot')
+const { bootSynced, goTab, offerCard, openRow, dialog, fixture } = require('./support/boot')
 
 // Issue #11: saves to the data repo must never fail silently, must not reuse a
 // stale file version when two happen quickly, and on a real conflict must
@@ -16,12 +16,14 @@ const remoteOffers = (mock) => JSON.parse(mock.readFile(OFFERS))
 const strict = { strictContentsSha: true }
 const prepare = (mock) => mock.injectRemote({ [OFFERS]: JSON.stringify(flagged(), null, 2) })
 
-// Confirm in an offer's edit dialog clears its flag: a one-file save.
+async function edit(page, institution) {
+  await goTab(page, 'offers')
+  await (await openRow(page, offerCard(page, institution, 'Me'))).getByRole('button', { name: 'Edit terms' }).click()
+}
+// Save in an offer's edit dialog clears its flag: a one-file save.
 async function markVerified(page, institution) {
-  const card = page.locator('#section-offers .offer-card', { hasText: institution }).first()
-  await card.locator('.card-title').click()
-  await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Confirm' }).click()
-  return card
+  await edit(page, institution)
+  await dialog(page).getByRole('button', { name: 'Save' }).click()
 }
 
 test('two quick saves both land', async ({ page }) => {
@@ -51,9 +53,10 @@ test('a change made elsewhere to another record is kept, not overwritten', async
   const remote = remoteOffers(mock)
   expect(remote[1].notes).toBe('Edited on another device')
   expect(remote[1].needsVerification).toBe(true)
-  await expect(page.locator('#section-offers .offer-card', { hasText: b.institution }).first()).toContainText(
-    'Edited on another device'
-  )
+  await goTab(page, 'offers')
+  const d = await openRow(page, offerCard(page, b.institution, 'Me'))
+  await d.locator('[data-fold="research"] summary').click()
+  await expect(d).toContainText('Edited on another device')
   // The browser logs the expected 409 itself; nothing else may reach the console.
   const unexpected = errors.filter((e) => !/status of 409/.test(e))
   expect(unexpected, unexpected.join('\n')).toEqual([])
@@ -78,9 +81,9 @@ test('both sides changed the same field: what was typed here stays, and it says 
   const other = flagged()
   other[0].bonus = 999
   mock.injectRemote({ [OFFERS]: JSON.stringify(other, null, 2) })
-  await page.locator('#section-offers .offer-card', { hasText: a.institution }).first().locator('.card-title').click()
+  await edit(page, a.institution)
   await page.locator('#eo_bonus').fill('450')
-  await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Confirm' }).click()
+  await dialog(page).getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('.toast')).toContainText('Another device changed the same thing')
   await expect.poll(() => remoteOffers(mock)[0].bonus).toBe(450)
 })
@@ -93,7 +96,7 @@ test('a failed save keeps the change on screen and sends it again by itself', as
   await markVerified(page, a.institution)
   await markVerified(page, b.institution) // waiting behind the failing save
   await expect(page.locator('.sync-mark').first()).toHaveText('Waiting to sync')
-  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(0)
+  await expect(page.locator('#section-detail')).not.toContainText("haven't been checked")
   await expect.poll(() => remoteOffers(mock).filter((o) => o.needsVerification).length, { timeout: 8000 }).toBe(0)
   await expect(page.locator('.sync-mark').first()).toHaveText('Saved')
 })
@@ -105,7 +108,7 @@ test('a save whose reply was lost but which landed counts as saved', async ({ pa
   mock.armContentsPutLostResponse()
   await markVerified(page, a.institution)
   await expect.poll(() => remoteOffers(mock)[0].needsVerification).toBeUndefined()
-  await expect(page.locator('.toast')).toContainText('marked verified')
+  await expect(page.locator('.toast')).toContainText('checked and saved')
   // The next save uses the right file version (no conflict, no merge commit).
   await markVerified(page, b.institution)
   await expect.poll(() => remoteOffers(mock)[1].needsVerification).toBeUndefined()

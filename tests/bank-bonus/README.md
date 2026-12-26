@@ -18,14 +18,20 @@ regression cover for that.
 
 ## What's here
 
+Each file opens with what it covers and why. The ones to know first:
+
 | File | Covers |
 | --- | --- |
 | `boot.spec.js` | Boots with a clean console, every tab renders, local mode makes no network calls, a reload keeps the store |
-| `flows.spec.js` | One smoke test per main flow — filters, mark-as-opened, promote an offer, add/delete by hand, reports totals, calendar, settings |
-| `modals.spec.js` | The dialog contract: fields readable when the promise resolves, no overlay left behind on any close path |
-| `security.spec.js` | A hostile value renders as inert text, seeded and round-tripped |
-| `screenshots.spec.js` | Every tab at 390 / 900 / 1300px, attached to the report, asserting no sideways page scroll |
-| `sync.spec.js` | The GitHub-backed path, against `tests/shared/mock-github.js` |
+| `flows.spec.js` | The main path of each flow |
+| `modals.spec.js` | The dialog contract: fields readable when the promise resolves, nothing left behind on any close path |
+| `look.spec.js`, `ui.spec.js`, `steady-screen.spec.js` | The pay stub look, one list per tab, phone and computer layouts, and that no tap moves anything else |
+| `data-safety.spec.js`, `atomic-saves.spec.js`, `save-conflicts.spec.js`, `sync.spec.js` | Nothing typed is ever lost: no signal, two devices, a failed save, an expired token, a newer app's data. Against `tests/shared/mock-github.js` |
+| `security.spec.js` | A hostile value renders as inert text; the content policy; every wired action exists |
+| `screenshots.spec.js` | Every tab at 390, 900 and 1300px, with no sideways scroll |
+
+Use the helpers in `support/boot.js` (`row`, `openRow`, `accountPage`, `openPlan`,
+`setSetting`, `approveOpen`) instead of selectors, so a new look changes one file.
 
 ## How it boots
 
@@ -45,10 +51,10 @@ Two things worth knowing before you extend it:
 - **The fixtures are synthetic.** This is a public repo; never paste real account
   data in here.
 
-## Scope
+## When it runs
 
-Not wired into the deploy — that edits `.github/workflows/deploy.yml`, which is
-GAP-W2b (#110). Pool and vehicle are still to do, on #109.
+On every pull request that touches the app (`app-tests-pr.yml`), and again before
+each deploy (`deploy.yml`), which stops if a test fails.
 
 ## Running it
 

@@ -1,10 +1,10 @@
 // Bank Bonus Tracker: ui.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
-import { accounts, config, offers } from './store.js';
+import { config } from './store.js';
 import { show } from './load.js';
-import { addAccount } from './accounts.js';
+import { addAccount, openSearch } from './accounts.js';
 import { addOffer } from './offers.js';
-import { backFromDetail, saveAccountDetail } from './detail.js';
+import { backFromDetail } from './detail.js';
 
 // --------- UI helpers ---------
 export const $ = sel => document.querySelector(sel);
@@ -15,7 +15,8 @@ export const el = (tag, attrs={}, html='') => {
   if(html !== '') e.innerHTML = html;
   return e;
 };
-export const money = n => (n == null || isNaN(n)) ? '—' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+// Whole dollars drop the cents: $500, but $4.95.
+export const money = n => (n == null || isNaN(n)) ? '' : (n < 0 ? '-' : '') + '$' + Math.abs(Number(n)).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}).replace(/\.00$/, '');
 // Money INPUT helpers: format with thousands separators (no forced decimals) for
 // display in a text field, and parse back to a number tolerating "$" and commas.
 export function parseMoney(str){
@@ -65,21 +66,26 @@ export function isoOfDay(n){
   return v;
 }
 export function shiftISO(iso, days){ return isoOfDay(dayNum(iso) + Math.trunc(days)); }
-// Format a stored ISO date (YYYY-MM-DD) for DISPLAY as MM/DD/YY. Storage and
-// all date math stay ISO; this only affects what the user sees. Returns ''
-// for empty/invalid input so callers can fall back to a placeholder.
-export function fmtDate(iso){
+// Dates are stored as YYYY-MM-DD and shown in words: "January 12", with the
+// year only when that isn't the nearest January 12. `short` is "Jan 12".
+// Returns '' for an empty date so callers can fall back.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export function fmtDate(iso, short){
   if(!iso) return '';
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if(!m) return iso;
-  return m[2] + '/' + m[3] + '/' + m[1].slice(2);
+  if(!m || !MONTHS[m[2] - 1]) return iso;
+  const near = Math.abs(dayNum(m[0]) - dayNum(todayISO())) < 183;
+  const mon = MONTHS[m[2] - 1];
+  return (short ? mon.slice(0, 3) : mon) + ' ' + Number(m[3]) + (near ? '' : ', ' + m[1]);
 }
+export const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 // A short message at the bottom. With a label it carries one button (Undo,
 // Retry). The next toast replaces it, button and all.
 export function toast(msg, ms = 2600, label, fn){
   const t = $('#toast');
-  t.textContent = msg;
+  t.textContent = '';
+  const s = document.createElement('span'); s.textContent = msg; t.appendChild(s);
   if(label){
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'toast-btn'; b.textContent = label;
@@ -111,47 +117,48 @@ export function edited(f){
   return true;
 }
 
-// --------- Theme (light / dark) ---------
-export const THEME_ICON = {
-  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
-  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
-};
-export function applyTheme(){
-  const stored = localStorage.getItem('bb_theme');
-  const dark = stored ? stored === 'dark'
-    : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  const btn = $('#themeBtn');
-  if(btn){ btn.innerHTML = dark ? THEME_ICON.sun : THEME_ICON.moon; btn.setAttribute('aria-label', dark ? 'Use light theme' : 'Use dark theme'); }
+// --------- People and rows ---------
+// Each person keeps one color everywhere, by their place in the people list.
+export function personClass(name){
+  const i = (config.people || []).indexOf(name);
+  return i < 0 ? '' : 'p' + i % 6;
 }
-export function toggleTheme(){
-  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
-  localStorage.setItem('bb_theme', dark ? 'light' : 'dark');
-  applyTheme();
+export const who = name => name ? `<span class="who ${personClass(name)}">${esc(name)}</span>` : '';
+// One row of a list: the bank and person, up to two lines under it, an amount,
+// and buttons beside it. `action` is what tapping the row does.
+export function itemHTML({key, sel, action, a1, a2, title, person, subs = [], amount, per, end = '', cls = ''}){
+  const line = x => !x ? '' : `<span class="sub${x.late ? ' late' : ''}">${esc(x.late || x)}</span>`;
+  return `<div class="item ${cls}" data-key="${esc(key)}" data-inst="${esc(String(title || '').toLowerCase())}"${sel ? ` data-sel="${esc(sel)}"` : ''}>
+    <button class="item-main" data-row="1" data-a1="${esc(a1 || '')}" data-a2="${esc(a2 || '')}"><span><b>${esc(title)}</b> ${who(person)}${subs.map(line).join('')}</span>${
+      amount ? `<span><span class="amt">${esc(amount)}</span>${per ? `<span class="per">${esc(per)}</span>` : ''}</span>` : ''}</button>
+    ${end ? `<div class="item-end">${end}</div>` : ''}</div>`.replace('data-row="1"', `data-action="${esc(action)}"`);
 }
+// A folded list. Which ones are open is remembered while the app is, so a
+// redraw doesn't shut one. `show` opens it regardless (a search looks inside).
+const openFolds = new Set();
+export function foldHTML(key, title, n, body, show){
+  return `<details class="fold" data-fold="${esc(key)}"${show || openFolds.has(key) ? ' open' : ''}><summary>${esc(title)}<span class="n">${esc(String(n))}</span></summary>${body}</details>`;
+}
+document.addEventListener('click', e => {
+  const s = e.target.closest && e.target.closest('details[data-fold] > summary');
+  if(!s) return;
+  const d = s.parentNode;
+  if(d.open) openFolds.delete(d.dataset.fold); else openFolds.add(d.dataset.fold);
+});
+// Someone is filling in a field in here, so it isn't redrawn under them.
+export function typingIn(box){
+  const f = document.activeElement;
+  return !!f && box.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName);
+}
+// Bold text that doesn't change the width of what it's in.
+export const still = t => `<span class="t" data-t="${esc(t)}">${esc(t)}</span>`;
 
-// --------- Status pills & person tokens ---------
-export function statusPill(status){
-  const s = (status||'').toLowerCase();
-  const cls = s==='open'?'pill-open':s==='closed'||s==='declined'?'pill-closed':'pill-planned';
-  return `<span class="pill ${cls}">${esc(s||'—')}</span>`;
-}
-// Stable color per person name, so each person reads as the same chip everywhere.
-export const PERSON_PALETTE = ['#0969da','#1a7f37','#9a3fb0','#bc4c00','#0a7ea3','#a8431e','#6e40c9','#2d7d46'];
-export function personColor(name){
-  let h = 0; const s = String(name||'');
-  for(let i=0;i<s.length;i++) h = (h*31 + s.charCodeAt(i)) >>> 0;
-  return PERSON_PALETTE[h % PERSON_PALETTE.length];
-}
-export function personChip(name){
-  if(!name) return '';
-  const initial = String(name).trim().charAt(0).toUpperCase() || '?';
-  return `<span class="person-chip"><span class="person-dot" style="background:${personColor(name)}">${esc(initial)}</span>${esc(name)}</span>`;
-}
-
-// --------- Current visible tab helpers (for keyboard shortcuts) ---------
+// --------- What's on screen ---------
+// A computer shows the open account or offer beside the list; a phone shows it
+// in place of the list.
+export const isWide = () => !!(window.matchMedia && window.matchMedia('(min-width: 1100px)').matches);
 export function currentTab(){
-  const s = document.querySelector('.section.active');
+  const s = document.querySelector('#main > .section.active') || document.querySelector('.section.active');
   return s ? s.id.replace('section-','') : '';
 }
 // Close every open dialog, as if cancelled. Used when saved data replaces what
@@ -160,19 +167,11 @@ export function closeModals(){ document.querySelectorAll('.modal-ov:not([data-cl
 export function modalOpen(){ return !!document.querySelector('.modal-ov:not([data-closing])'); }
 
 // --------- Keyboard shortcuts ---------
-export const TAB_KEYS = {'t':'today','a':'active','p':'planned','o':'offers','c':'calendar','r':'reports','s':'settings'};
+export const TAB_KEYS = {'t':'today','a':'active','o':'offers','c':'calendar','r':'reports','s':'settings'};
 export function showShortcuts(){
-  modal(`<p><strong>Keyboard shortcuts</strong></p>
-    <table class="sc-table" style="width:100%;font-size:13px">
-      <tr><td><kbd>T</kbd><kbd>A</kbd><kbd>P</kbd><kbd>O</kbd><kbd>C</kbd><kbd>R</kbd><kbd>S</kbd></td><td>Go to Today, Accounts, Planned accounts, Offers, Calendar, Reports, Settings</td></tr>
-      <tr><td><kbd>n</kbd></td><td>New account (Accounts) or offer (Offers)</td></tr>
-      <tr><td><kbd>s</kbd></td><td>Save now (an account saves as you go)</td></tr>
-      <tr><td><kbd>e</kbd></td><td>Edit — focus the first field (while editing an account)</td></tr>
-      <tr><td><kbd>/</kbd></td><td>Focus the search box (Accounts)</td></tr>
-      <tr><td><kbd>Esc</kbd></td><td>Exit a text field, close a dialog, or go back from an account</td></tr>
-      <tr><td><kbd>?</kbd></td><td>Show this help</td></tr>
-    </table>
-    <div class="row" style="margin-top:8px;justify-content:flex-end"><button data-mval="ok">Got it</button></div>`);
+  const rows = [['T A O C R S', 'Today, Accounts, Offers, Calendar, Reports, Settings'], ['N', 'New account, or new offer on Offers'],
+    ['/', 'Search'], ['Esc', 'Close a dialog, or go back'], ['?', 'This list']];
+  modal(`<h2>Keyboard shortcuts</h2><table>${rows.map(([k, t]) => `<tr><td>${k.split(' ').map(x => `<kbd>${x}</kbd>`).join(' ')}</td><td style="text-align:left">${t}</td></tr>`).join('')}</table>`);
 }
 document.addEventListener('keydown', e => {
   if(e.metaKey || e.ctrlKey || e.altKey) return;
@@ -182,29 +181,17 @@ document.addEventListener('keydown', e => {
   if(e.key === 'Escape'){
     if(inInput && !modalOpen()){ document.activeElement.blur(); return; }
     if(modalOpen()){ const o = document.querySelector('.modal-ov:not([data-closing])'); if(o && o._esc) o._esc(); return; }
-    if(currentTab() === 'detail'){ backFromDetail(); }
+    if(currentTab() === 'detail') backFromDetail();
     return;
   }
   // Don't hijack keys while typing or while a dialog is open.
   if(inInput || modalOpen()) return;
 
-  const tab = currentTab();
-  // Tab nav keys (TAPOCRS). In detail view, 's' means save — don't switch tabs.
-  if(TAB_KEYS[e.key] && !(tab === 'detail' && (e.key === 's' || e.key === 'e'))){ show(TAB_KEYS[e.key]); return; }
+  const tab = currentTab(), key = e.key.toLowerCase();
+  if(TAB_KEYS[key]){ show(TAB_KEYS[key]); return; }
   if(e.key === '?'){ showShortcuts(); return; }
-  if(e.key === 'n'){
-    if(tab === 'offers') addOffer();
-    else if(tab === 'active' || tab === 'planned') addAccount(tab === 'active' ? 'open' : 'planned');
-    return;
-  }
-  if(e.key === '/' && (tab === 'active' || tab === 'planned')){
-    const s = document.querySelector(`#section-${tab} .search-input`); if(s){ e.preventDefault(); s.focus(); }
-    return;
-  }
-  if(tab === 'detail'){
-    if(e.key === 's'){ e.preventDefault(); saveAccountDetail(); }
-    else if(e.key === 'e'){ const f = document.querySelector('#section-detail input, #section-detail select, #section-detail textarea'); if(f){ e.preventDefault(); f.focus(); } }
-  }
+  if(key === 'n'){ e.preventDefault(); if(tab === 'offers') addOffer(); else addAccount(); return; }
+  if(e.key === '/' && (tab === 'active' || tab === 'offers')){ e.preventDefault(); openSearch(tab); }
 });
 
 // ---- Keep the screen still (Isaiah, Dec 6) ----
@@ -215,23 +202,20 @@ document.addEventListener('keydown', e => {
 // so the same card is in the same place, or the next one if it went away.
 // Ignoring several offers in a row then never moves the list under your finger.
 function topCards(section){
-  return [...section.querySelectorAll('.card')].filter(c => !c.parentElement.closest('.card') && c.offsetParent !== null);
+  return [...section.querySelectorAll('.item, .d-block, .stub, .plan-strip')].filter(c => c.offsetParent !== null);
 }
 function cardKey(c){
   if(c.dataset.key) return c.dataset.key;
   const inner = c.querySelector('[data-a1]');
-  const title = c.querySelector('.card-title, .card-header, .acct-name');
-  return [c.dataset.action, c.dataset.a1, c.dataset.person, inner && inner.dataset.a1, inner && inner.dataset.a2,
-    title && title.textContent.trim().slice(0, 80)].join('|');
+  const title = c.querySelector('h2');
+  return [c.className, inner && inner.dataset.a1, inner && inner.dataset.a2, title && title.textContent.trim().slice(0, 80)].join('|');
 }
 // Where things sit now: the cards from the one holding `from` (or, with none,
 // the first one showing under the top bar), with their keys and positions.
 export function markPlace(section, from){
   if(!section) return null;
   const cards = topCards(section);
-  const bar = document.getElementById('appbar');
-  const edge = bar ? bar.getBoundingClientRect().bottom : 0;
-  const i = from ? cards.findIndex(c => c.contains(from)) : cards.findIndex(c => c.getBoundingClientRect().bottom > edge);
+  const i = from ? cards.findIndex(c => c.contains(from)) : cards.findIndex(c => c.getBoundingClientRect().bottom > 0);
   if(i < 0) return null;
   return {section, y: window.scrollY, marks: cards.slice(i, i + 3).map(c => ({key: cardKey(c), top: c.getBoundingClientRect().top}))};
 }
@@ -256,7 +240,7 @@ export function holdPlace(p){
 }
 // Run a redraw of the open tab without moving what you're looking at.
 export function steady(fn){
-  const s = document.querySelector('.section.active');
+  const s = document.querySelector('#main > .section.active');
   const p = markPlace(s, null);
   const r = fn();
   holdPlace(p);
@@ -270,15 +254,19 @@ let scrollLocks = 0, lockedY = 0;
 export function lockScroll(){
   if(scrollLocks++ > 0) return;
   lockedY = window.scrollY;
+  document.documentElement.classList.add('scroll-locked');
+  // On a computer the menu and the open account stick to the window, which a
+  // pinned page would undo; holding the scroll is enough there.
+  if(isWide()) return;
   const b = document.body.style;
   b.position = 'fixed'; b.top = `-${lockedY}px`; b.left = '0'; b.right = '0'; b.width = '100%'; b.overflow = 'hidden';
-  document.documentElement.classList.add('scroll-locked');
 }
 export function unlockScroll(){
   if(scrollLocks === 0 || --scrollLocks > 0) return;
   const b = document.body.style;
-  b.position = ''; b.top = ''; b.left = ''; b.right = ''; b.width = ''; b.overflow = '';
   document.documentElement.classList.remove('scroll-locked');
+  if(b.position !== 'fixed') return;
+  b.position = ''; b.top = ''; b.left = ''; b.right = ''; b.width = ''; b.overflow = '';
   window.scrollTo(0, lockedY);
 }
 // Native popovers (the "i" quote bubbles) lock too while open.
@@ -318,6 +306,9 @@ export function modal(innerHtml){
     };
     o._esc = () => close(null);   // let the global Esc handler cancel this modal
     o.addEventListener('click', e => { if(e.target===o) close(null); });
+    // A plain message still showing would sit on top of the dialog's title.
+    const t = $('#toast');
+    if(!t.querySelector('button')) t.classList.remove('show');
     document.body.appendChild(o);
     lockScroll();
     const focusEl = o.querySelector('[autofocus]') || o.querySelector('input, select, textarea');
@@ -336,8 +327,8 @@ export function modal(innerHtml){
 // The last argument is either true for a red button, or the label of the no button.
 export function confirmModal(message, okLabel='OK', last=false){
   const danger = last === true, no = typeof last === 'string' ? last : 'Cancel';
-  return modal(`<p style="margin:0 0 14px">${esc(message)}</p>
-    <div class="row"><button class="sec" data-mcancel>${esc(no)}</button><button class="${danger?'danger':''}" data-mval="yes">${esc(okLabel)}</button></div>`)
+  return modal(`<p style="padding-right:36px">${esc(message)}</p>
+    <div class="btns"><button class="sec" data-mcancel>${esc(no)}</button><button class="${danger?'danger':''}" data-mval="yes">${esc(okLabel)}</button></div>`)
     .then(v=>v==='yes');
 }
 

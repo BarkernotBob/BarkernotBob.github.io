@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test')
 const fs = require('fs')
 const path = require('path')
-const { bootApp, goTab } = require('./support/boot')
+const { bootApp, goTab, accountPage, dialog } = require('./support/boot')
 
 // Issue #16: direct deposit planning never overbooks a payday.
 // Fixture paycheck: $2,000 every 14 days from 2026-01-02 (… Nov 20, Dec 4,
@@ -23,11 +23,10 @@ async function bootAt(page, accounts) {
   return bootApp(page, { seed: { 'bb_local_db/accounts.json': JSON.stringify(accounts) } })
 }
 async function suggest(page, institution) {
-  const tab = (await store(page, 'accounts.json')).find((x) => x.institution === institution).status
-  await goTab(page, tab === 'open' ? 'active' : 'planned')
-  await page.locator(`#section-${tab === 'open' ? 'active' : 'planned'} .card`, { hasText: institution }).locator('.card-title').click()
-  await page.locator('#section-detail').getByRole('tab', { name: 'Money' }).click()
-  await page.getByRole('button', { name: 'Plan for me' }).click()
+  const d = await accountPage(page, institution)
+  await d.getByRole('tab', { name: 'Money' }).click()
+  await d.getByRole('button', { name: 'Plan them for me' }).click()
+  return d
 }
 const totalsByDay = (accounts) => {
   const t = {}
@@ -47,8 +46,8 @@ test('the earliest deadline gets first claim, and no payday is overbooked', asyn
   // Short Window ends first, so it takes Dec 18 and Long Window moves later.
   await expect.poll(() => plan(page, 'a_short')).toEqual([['2026-12-18', 2000, true]])
   expect(await plan(page, 'a_long')).toEqual([['2027-01-01', 2000, true], ['2027-01-15', 1000, true]])
-  await expect(page.locator('.toast').last()).toContainText('Short $500')
-  await expect(page.locator('.toast').last()).toContainText('also moved Long Window Bank')
+  await expect(page.locator('.toast').last()).toContainText('Only $2,000 of $2,500 fits before the deadline')
+  await expect(page.locator('.toast').last()).toContainText('and moved Long Window Bank')
   const totals = totalsByDay(await store(page, 'accounts.json'))
   Object.values(totals).forEach((v) => expect(v).toBeLessThanOrEqual(2000))
   expect(errors).toEqual([])
@@ -78,8 +77,7 @@ test('deposits set by hand stay put and use up their payday', async ({ page }) =
   await suggest(page, 'New Bank')
   await expect.poll(() => plan(page, 'a_new')).toEqual([['2026-12-18', 200, true], ['2027-01-01', 800, true]])
   expect(await plan(page, 'a_hand')).toEqual([['2026-12-18', 1800, false]])
-  await expect(page.locator('#section-detail .dd-card')).toContainText('$200 · suggested')
-  await page.locator('#section-detail .dd-card').screenshot({ path: path.join(__dirname, 'screenshots', 'dd-detail.png') })
+  await expect(page.locator('#section-detail .reminder-item').first()).toContainText('Planned for you')
 })
 
 test('suggestions never land on a payday that has passed', async ({ page }) => {
@@ -89,23 +87,20 @@ test('suggestions never land on a payday that has passed', async ({ page }) => {
   await expect.poll(() => plan(page, 'a_late')).toEqual([['2026-12-04', 1000, true]])
 })
 
-test('one payday can be marked as a bigger paycheck, and planning uses it', async ({ page }, testInfo) => {
+test('one payday can be marked as a bigger paycheck, and planning uses it', async ({ page }) => {
   const { errors } = await bootAt(page, [acct('a_big', 'Big Check Bank', { directDepositTotal: 3500 })])
   await goTab(page, 'calendar')
   await page.getByRole('button', { name: 'Next month' }).click()
-  await page.locator('[data-action="calDay"][data-a1="2026-12-18"]').click()
-  await expect(page.locator('.modal-ov')).toContainText('Paycheck: $2,000.00')
-  await page.getByRole('button', { name: 'Change this paycheck' }).click()
-  await page.locator('#pay_amt').fill('3500')
-  await page.locator('.modal-ov').getByRole('button', { name: 'Save' }).click()
+  const day = page.locator('.cal-cell[data-a1="2026-12-18"]')
+  await day.click()
+  await expect(dialog(page)).toContainText('Paycheck $2,000')
+  await dialog(page).getByRole('button', { name: 'Change' }).click()
+  await dialog(page).locator('#pay_amt').fill('3500')
+  await dialog(page).getByRole('button', { name: 'Save' }).click()
   await expect.poll(async () => (await store(page, 'config.json')).paycheck.bumps).toEqual({ '2026-12-18': 3500 })
-  await expect(page.locator('[data-a1="2026-12-18"]')).toHaveClass(/cal-bump/)
-  await page.locator('#section-calendar .card').screenshot({ path: path.join(__dirname, 'screenshots', 'calendar-bump.png') })
-  await testInfo.attach('calendar-bump', { path: path.join(__dirname, 'screenshots', 'calendar-bump.png'), contentType: 'image/png' })
-
-  await page.locator('[data-action="calDay"][data-a1="2026-12-18"]').click()
-  await expect(page.locator('.modal-ov')).toContainText('(usually $2,000.00)')
-  await page.locator('.modal-ov').getByRole('button', { name: 'Close', exact: true }).click()
+  await day.click()
+  await expect(dialog(page)).toContainText('$3,500, usually $2,000')
+  await page.keyboard.press('Escape')
 
   await suggest(page, 'Big Check Bank')
   await expect.poll(() => plan(page, 'a_big')).toEqual([['2026-12-18', 3500, true]])

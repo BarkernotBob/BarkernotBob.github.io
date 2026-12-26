@@ -5,7 +5,7 @@ const { bootApp, goTab } = require('./support/boot')
 // reachable. Before this suite existed, bank-bonus shipped blind — nine PRs
 // mostly re-covering the same ground.
 
-const TABS = ['today', 'active', 'planned', 'offers', 'calendar', 'reports', 'settings']
+const TABS = ['today', 'active', 'offers', 'calendar', 'reports', 'settings']
 
 test('boots with a clean console', async ({ page }) => {
   const { errors } = await bootApp(page)
@@ -38,9 +38,9 @@ test('the fixture accounts are the ones on screen', async ({ page }) => {
   await expect(active).toContainText('Openbank One')
   await expect(active).toContainText('Second Savings')
   await expect(active).toContainText('Paid Out Bank')
-  // Closed and planned accounts belong to their own views, not this one.
-  await expect(active).not.toContainText('Closed Cooperative')
-  await expect(active).not.toContainText('Planned Provident')
+  await expect(active.locator('[data-list="planned"]')).toContainText('Planned Provident')
+  // Closed ones are folded away.
+  await expect(active.getByText('Closed Cooperative')).toBeHidden()
 })
 
 test('a reload keeps what is in the browser store', async ({ page }) => {

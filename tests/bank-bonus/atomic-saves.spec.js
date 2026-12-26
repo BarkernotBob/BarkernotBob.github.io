@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootSynced, bootApp, goTab, offerCard, fixture, approveOpen } = require('./support/boot')
+const { bootSynced, bootApp, goTab, offerCard, fixture, approveOpen, openRow, accountPage } = require('./support/boot')
 
 // Issue #17: actions that change more than one file (promote an offer, move an
 // account back to Offers, import a backup) land as ONE commit or not at all, so
@@ -92,8 +92,8 @@ test('after a batch, a single save to the same file still uses the right version
   await promote(page)
   await expect.poll(() => promotedRemotely(mock)).toBe(1)
   // Deleting the other offer is a plain one-file save; a stale version would 409.
-  await offerCard(page, 'Testbank & Trust').first().locator('.card-title').click()
-  await page.locator('.modal-ov').getByRole('button', { name: 'Delete' }).click()
+  await goTab(page, 'offers')
+  await (await openRow(page, offerCard(page, 'Testbank & Trust').first())).getByRole('button', { name: 'Edit terms' }).click()
   await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Delete' }).click()
   await expect.poll(() => remote(mock, OFFERS).find((o) => o.id === 'seed_test_02').status).toBe('deleted')
   expect(remote(mock, OFFERS).find((o) => o.id === OFFER_ID).status).toBe('backlog')
@@ -102,11 +102,9 @@ test('after a batch, a single save to the same file still uses the right version
 
 test('local mode: moving an account back to Offers saves both files', async ({ page }) => {
   const { errors } = await bootApp(page)
-  await goTab(page, 'planned')
-  await page.locator('#section-planned').getByText('Planned Provident').first().click()
+  await accountPage(page, 'Planned Provident')
   await page.getByRole('button', { name: 'More', exact: true }).click()
   await page.locator('.modal-ov').getByRole('button', { name: 'Move back to Offers' }).click()
-  await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Move to Offers' }).click()
   await expect.poll(() => page.evaluate(() =>
     JSON.parse(localStorage.getItem('bb_local_db/accounts.json')).some((a) => a.id === 'a_planned_1'))).toBe(false)
   const offers = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/offers.json')))

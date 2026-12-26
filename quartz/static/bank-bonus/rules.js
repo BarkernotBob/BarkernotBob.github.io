@@ -1,14 +1,12 @@
 // Bank Bonus Tracker: rules.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, config, offers } from './store.js';
-import { $, dayNum, fmtDate, modal, money, shiftISO, toast, todayISO } from './ui.js';
-import { saveConfig } from './load.js';
-import { background } from './sync.js';
-import { openPlan, pct } from './hood.js';
+import { dayNum, fmtDate, itemHTML, modal, shiftISO, todayISO } from './ui.js';
+import { undoable } from './sync.js';
 import { clearDaysFor } from './steps.js';
-import { render_offers } from './offers.js';
+import { afterIgnore, planShown } from './offers.js';
 import { paycheckAmountOn, paycheckDates } from './paycheck.js';
-import { editAccount } from './detail.js';
+import { BUILD } from './settings.js';
 
 // --------- Render functions ---------
 
@@ -119,17 +117,23 @@ export function bankKey(name){
   if(!v){ v = bankKeyNow(k); if(bankKeyMemo.size > 5000) bankKeyMemo.clear(); bankKeyMemo.set(k, v); }
   return {base: v.base, kind: v.kind};
 }
+// Other names for the same bank, after the words above are taken off.
+// tools/daily_digest.py in the data repo has the same list.
+const BANK_ALIASES = {'wells': 'wells fargo', 'one': 'onepay', 'one pay': 'onepay', 'one finance': 'onepay', 'e trade': 'etrade',
+  'american express': 'amex', 'american express national': 'amex', 'citibank': 'citi', 'keybank': 'key', 'jpmorgan chase': 'chase', 'jp morgan chase': 'chase',
+  'bofa': 'of america', 'boa': 'of america', 'usbank': 'us', '5 3': 'fifth third', '53': 'fifth third', 'fifththird': 'fifth third'};
 export function bankKeyNow(name){
-  let s = String(name || '').toLowerCase()
-    .replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  let s = String(name || '').toLowerCase().replace(/\([^)]*\)/g, ' ')
+    .replace(/&/g, ' and ').replace(/['’.*]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   let kind = '';
   if(/\b(credit union|fcu|cu)\b/.test(s)) kind = 'cu';
   else if(/\b(bank|na|n a|national association)\b/.test(s)) kind = 'bank';
   s = s.replace(/\b(federal credit union|credit union|fcu|cu)\b/g, ' ')
     .replace(/\b(bank|na|n a|national association|the)\b/g, ' ')
     .replace(/\s+/g, ' ').trim()
-    .replace(/ federal$/, '');   // "Navy Federal" is the credit union's short name
-  return {base: s, kind};
+    .replace(/ federal$/, '')   // "Navy Federal" is the credit union's short name
+    .replace(/ (?:(?:essential|premier|personal|business) )?(?:checking|savings)(?: account)?$/, '');   // a product, not the bank
+  return {base: BANK_ALIASES[s] || s, kind};
 }
 export function bankMatch(x, y){
   const a = bankKey(x), b = bankKey(y);
@@ -159,30 +163,15 @@ export function eligibility(offer, person, today = todayISO()){
   if(from) return from > today ? {state: 'wait', label: (last.status === 'declined' ? 'declined, try again from ' : 'from ') + fmtDate(from)} : {state: 'ok', label: 'eligible again'};
   return {state: 'check', label: last.status === 'declined' ? 'declined before' : 'had one, check terms'};
 }
-// One line of an account's deadlines, for its card and its detail page.
-export function deadlineLine(a){
-  const dl = deadlinesFor(a);
-  const parts = [];
-  if(dl.reqDue && !(a.dates || {}).bonusPaidOut) parts.push('Requirements by ' + fmtDate(dl.reqDue));
-  if(dl.minBalUntil) parts.push('Keep the minimum balance until ' + fmtDate(dl.minBalUntil));
-  const reopen = reopenDate(a);
-  if(reopen) parts.push('Reopen after ' + fmtDate(reopen));
-  return parts.length ? `<div class="deadline-line">${esc(parts.join(' · '))}</div>` : '';
+// What closing an account today would cost, from its early closing fee.
+export function closeCost(a, today = todayISO()){
+  const f = a.fee || {}, d = a.dates || {};
+  return f.earlyCloseFee && f.earlyCloseDays && d.opened && today < shiftISO(d.opened, f.earlyCloseDays) ? f.earlyCloseFee : 0;
 }
 
 // Who an offer is for: a business offer only for its business, a personal offer
 // for everyone but a business (Isaiah, Dec 4).
 export function offerPeople(o){ return o && o.person ? [o.person] : personalPeople(); }
-export function eligibilityLine(offer, only){
-  const people = only === undefined ? offerPeople(offer) : only == null ? [] : [only];
-  if(!people.length) return '';
-  const icon = {ok: '✓', has: '•', wait: '◷', check: '?', never: '×'};
-  return `<div class="elig">${people.map(p => {
-    const e = eligibility(offer, p);
-    return `<span class="elig-item elig-${e.state}">${icon[e.state]} ${esc(p)}: ${esc(e.label)}</span>`;
-  }).join('')}</div>`;
-}
-
 // --------- Offer ranking (design agreed with Isaiah, Nov 2026) ---------
 // Offers are ordered by what they pay per hour of your time: the after-tax
 // bonus, less any fee paid and the after-tax savings interest the parked cash
@@ -367,34 +356,27 @@ export function floatEnd(a){
   const start = d.opened || d.plannedOpen;
   return d.closed || (start ? shiftISO(start, rankOffer(a).closeDay) : null);
 }
-// Where the float stands (Isaiah, Dec 4): what each open account holds now,
+// Where the cash stands (Isaiah, Dec 4): what each open account holds now,
 // when it frees up, and the peak ahead with planned accounts counted.
-export function floatCardHTML(){
+export async function showFloat(){
   const today = todayISO(), S = rankSettings();
   const used = floatInUse(today), limit = S.floatLimit;
   const rows = accounts.filter(a => a && a.status === 'open')
     .map(a => ({a, held: floatHeld(a, today), end: floatEnd(a)}))
     .filter(x => x.held > 0)
     .sort((x, y) => String(x.end || '9999').localeCompare(String(y.end || '9999')));
-  const pct = limit > 0 ? Math.min(100, Math.round(used / limit * 100)) : 0;
-  const days = (planSettings().horizonDays || 182);
-  const F = floatSchedule(today, days);
+  const F = floatSchedule(today, planSettings().horizonDays || 182);
   let peak = 0, peakAt = 0;
   for(let t = 0; t < F.length; t++) if(F[t] > peak + 0.005){ peak = F[t]; peakAt = t; }
   const over = used > limit + 0.005;
-  let html = `<div class="card float-card">
-    <div class="card-header">Float: ${dollars(used)} of ${dollars(limit)}</div>
-    <div class="float-bar${over ? ' float-over' : ''}"><div style="width:${pct}%"></div></div>
-    <p class="float-sum">${over ? `${dollars(used - limit)} over your limit` : `${dollars(limit - used)} free`} · ${rows.length} account${rows.length === 1 ? '' : 's'} holding cash${peak > 0.5 ? ` · with planned accounts it peaks at ${dollars(peak)} on ${esc(fmtDate(shiftISO(today, peakAt)))}` : ''}</p>`;
-  if(!rows.length) html += `<p class="float-sum">No open account is holding cash right now.</p>`;
-  rows.forEach(({a, held, end}) => {
-    const when = !end ? 'no close date' : end < today ? `was due to close ${fmtDate(end)}` : `frees up ${fmtDate(end)}`;
-    html += `<div class="list-item clickable" data-action="editAccount" data-a1="${esc(a.id)}"><div><strong>${esc(a.institution)}</strong> (${esc(a.person)})<br><span style="font-size:12px;color:var(--muted)">${esc(when)}</span></div><div style="display:flex;align-items:center;gap:8px"><span class="money">${dollars(held)}</span><span style="color:var(--faint);font-size:18px">›</span></div></div>`;
-  });
-  return html + '</div>';
-}
-export function showFloat(){
-  modal(`${floatCardHTML()}<div class="row" style="justify-content:flex-end"><button class="sec" data-mcancel>Close</button></div>`);
+  await modal(`<h2>Cash in bonus accounts</h2>
+    <p class="soft">What's sitting in open accounts instead of your savings. You set ${dollars(limit)} as the most.</p>
+    <div class="d-line"><span>${dollars(used)} in them now</span><span class="${over ? 'late' : 'soft'}">${over ? `${dollars(used - limit)} over` : `${dollars(limit - used)} to spare`}</span></div>
+    <div class="prog"><i style="width:${limit > 0 ? Math.min(100, Math.round(used / limit * 100)) : 0}%${over ? ';background:var(--late)' : ''}"></i></div>
+    ${peak > used + 0.5 ? `<p class="soft">With your planned accounts it reaches ${dollars(peak)} on ${esc(fmtDate(shiftISO(today, peakAt)))}.</p>` : ''}
+    <div class="list">${rows.map(({a, held, end}) => itemHTML({key: 'float:' + a.id, action: 'editAccount', a1: a.id, title: a.institution, person: a.person,
+      subs: [!end ? 'No closing date' : end < today ? `Could have closed ${fmtDate(end)}` : `Back to you ${fmtDate(end)}`], amount: dollars(held)}).replace('class="item-main"', 'class="item-main" data-mcancel')).join('')
+      || '<p class="empty">No open account is holding cash.</p>'}</div>`);
 }
 // People who open personal accounts: everyone but a business. An offer with no
 // person is a personal one, so a business being "eligible" doesn't count.
@@ -435,19 +417,17 @@ export function recheckDue(o, today = todayISO()){
   const c = offerChecked(o);
   return !c || isoDiff(c, today) > RECHECK_DAYS;
 }
-export function checkedLine(o){
-  const c = offerChecked(o);
-  return `<div class="rank-checked${recheckDue(o) ? ' rank-ends-soon' : ''}">${c ? `Terms checked ${esc(fmtDate(c))}` : 'Terms not checked yet'}${recheckDue(o) ? ' · due for a recheck' : ''}</div>`;
-}
-export function endsLine(o, today = todayISO()){
-  if(o && o.ended === true && !(o.expires && o.expires < today))
-    return `<div class="rank-ends rank-ends-soon">Ended: no longer on the bank's page${o.expires ? ` (was to end ${esc(fmtDate(o.expires))})` : ''}</div>`;
-  if(!o || !o.expires) return `<div class="rank-ends">No end date on file</div>`;
+// When an offer ends, in words; late when it's two weeks or less away, or past.
+export function endsText(o, today = todayISO()){
+  if(!o) return null;
+  if(o.ended === true && !(o.expires && o.expires < today)) return {late: "Ended: no longer on the bank's page"};
+  if(!o.expires) return null;
   const left = isoDiff(today, o.expires);
-  if(left < 0) return `<div class="rank-ends rank-ends-soon">Ended ${esc(fmtDate(o.expires))}</div>`;
-  const when = left === 0 ? 'today' : left === 1 ? 'tomorrow' : `in ${left} days`;
-  return `<div class="rank-ends${left <= 14 ? ' rank-ends-soon' : ''}">Ends ${esc(fmtDate(o.expires))} (${when})</div>`;
+  if(left < 0) return {late: `Ended ${fmtDate(o.expires)}`};
+  if(left <= 14) return {late: `Ends ${left === 0 ? 'today' : left === 1 ? 'tomorrow' : `${fmtDate(o.expires)}, in ${left} days`}`};
+  return `Ends ${fmtDate(o.expires)}`;
 }
+// 8 it ends before your paychecks and float leave room for it.
 // 0 can open now · 1 terms missing · 2 waiting to reopen · 3 already have one
 // · 4 everyone has had one and no reopen date is known · 5 not in your state
 // · 6 the offer has ended · 7 once only, and everyone has had it.
@@ -465,7 +445,7 @@ export function personGroup(o, r, p){
   if(offerEnded(o)) return 6;
   if(outOfState(o)) return 5;
   const st = p == null ? 'ok' : eligibility(o, p).state;
-  if(st === 'ok') return r.missingTerms ? 1 : 0;
+  if(st === 'ok') return r.missingTerms ? 1 : p != null && o.expires && !firstFit(o, p) ? 8 : 0;
   return st === 'wait' ? 2 : st === 'has' ? 3 : st === 'never' ? 7 : 4;
 }
 
@@ -488,23 +468,21 @@ export function ignoreState(o, p){
   return ig.terms === termsKey(o) ? {active: true, on: ig.on} : {changed: true, on: ig.on};
 }
 export const isIgnored = (o, p) => !!(ignoreState(o, p) || {}).active;
-export async function ignoreOffer(offerId, person){
+export function ignoreOffer(offerId, person){
   const o = offers.find(x => x.id === offerId);
   if(!o) return;
-  config.ignored = {...(config.ignored || {}), [ignoreKey(o, person)]: {on: todayISO(), terms: termsKey(o)}};
-  background(saveConfig('Ignore ' + o.institution + (person ? ' for ' + person : '')));
-  render_offers();
-  toast(o.institution + ' ignored' + (person ? ' for ' + person : ''));
+  const go = afterIgnore(offerId, person);
+  undoable(['db/config.json'], 'Ignore ' + o.institution + (person ? ' for ' + person : ''), o.institution + ' ignored' + (person ? ' for ' + person : ''),
+    () => { config.ignored = {...(config.ignored || {}), [ignoreKey(o, person)]: {on: todayISO(), terms: termsKey(o)}}; });
+  go();
 }
-export async function unignoreOffer(offerId, person){
+export function unignoreOffer(offerId, person){
   const o = offers.find(x => x.id === offerId);
   if(!o) return;
-  const ig = {...(config.ignored || {})};
-  delete ig[ignoreKey(o, person)];
-  config.ignored = ig;
-  background(saveConfig('Bring back ' + o.institution + (person ? ' for ' + person : '')));
-  render_offers();
-  toast(o.institution + ' is back in your offers');
+  const go = afterIgnore();
+  undoable(['db/config.json'], 'Bring back ' + o.institution + (person ? ' for ' + person : ''), o.institution + ' is back in your offers',
+    () => { const {[ignoreKey(o, person)]: _, ...ig} = config.ignored || {}; config.ignored = ig; });
+  go();
 }
 
 // --------- Opening plan (the recommendation engine, agreed Nov 26) ---------
@@ -537,14 +515,13 @@ export function comesBack(o, open){ return !!(o.expires && open > o.expires); }
 export const isoDiff = (a, b) => dayNum(b) - dayNum(a);
 export const isBusinessOffer = o => !!(o && o.person && /business/i.test(o.person));
 export function inPlanByHand(o){ return !!o && (config.planInclude || []).includes(o.id); }
-export async function togglePlanInclude(offerId){
+export function togglePlanInclude(offerId){
   const o = offers.find(x => x.id === offerId);
   if(!o) return;
-  const on = inPlanByHand(o);
-  config.planInclude = on ? (config.planInclude || []).filter(id => id !== o.id) : [...(config.planInclude || []), o.id];
-  background(saveConfig((on ? 'Take out of the plan: ' : 'Add to the plan: ') + o.institution));
-  render_offers();
-  toast(o.institution + (on ? ' is out of the plan' : ' is in the plan'));
+  const on = inPlanByHand(o), go = afterIgnore();
+  undoable(['db/config.json'], (on ? 'Take out of the plan: ' : 'Add to the plan: ') + o.institution, o.institution + (on ? ' is out of the plan' : ' is in the plan'),
+    () => { config.planInclude = on ? (config.planInclude || []).filter(id => id !== o.id) : [...(config.planInclude || []), o.id]; });
+  go();
 }
 export function planPeople(){
   const P = config.plan && Array.isArray(config.plan.people) ? config.plan.people : null;
@@ -557,7 +534,6 @@ export function planPeople(){
 export function floatSchedule(today, days){
   const F = new Float64Array(days);
   const interval = (config.paycheck || {}).intervalDays || 14;
-  const clear = (config.paycheck || {}).ddClearDays;
   accounts.forEach(a => {
     if(!a || (a.status !== 'open' && a.status !== 'planned')) return;
     const d = a.dates || {};
@@ -738,22 +714,118 @@ function addPlaced(placed, F, alloc, span){
 const offerBankMemo = new WeakMap();
 export function offerBank(o){ let v = offerBankMemo.get(o); if(!v){ v = bankKey(o.institution); offerBankMemo.set(o, v); } return v; }
 export function bankUntil(o, r, open){ return planReopenAfter(o, r, open) || shiftISO(open, r.closeDay + 1); }
-// Places candidates in the order given, reopens included (each candidate's
-// start comes from longStart).
-export function placeInOrder(order, ctx){ return placeLong(order, ctx); }
 // The plan is the same until the data or the day changes, and it takes a moment
 // to work out, so the last one is kept.
-export let planMemo = null;
+const planMemo = new Map();   // the last few, by what they were worked out from
 // Account fields the plan never reads: ticking a step, a note or a reminder
 // leaves the plan as it was, so those edits don't pay for a rebuild.
 const NOT_PLAN = new Set(['stepsDone', 'tasks', 'reminders', 'notes', 'purchasesMade', 'stepDates', 'snoozed']);
 const planFields = a => { const o = {}; for(const k in a) if(!NOT_PLAN.has(k)) o[k] = a[k]; return o; };
-export function buildPlan(today = todayISO(), H = planHorizon(today)){
-  const sig = today + '|' + H + '|' + JSON.stringify(config) + JSON.stringify(accounts.map(planFields)) + JSON.stringify(offers);
-  if(planMemo && planMemo.sig === sig) return planMemo.plan;
-  const plan = isLongTerm() ? buildLongPlan(today, LONG_TRIES, sig, H) : buildPlanNow(today, H);
-  planMemo = {sig, plan};
+const planData = () => JSON.stringify(config) + JSON.stringify(accounts.map(planFields)) + JSON.stringify(offers);
+const planSig = (today, H, data = planData()) => today + '|' + H + '|' + data;
+const planSteps = (today, H, sig) => isLongTerm() ? longPlanSteps(today, LONG_TRIES, sig, H) : planNowSteps(today, H);
+function keepPlan(sig, plan){
+  planMemo.delete(sig);
+  planMemo.set(sig, plan);
+  if(planMemo.size > 4) planMemo.delete(planMemo.keys().next().value);
   return plan;
+}
+// Runs a plan straight through.
+function finishPlan(steps){ let r; do r = steps.next(); while(!r.done); return r.value; }
+export function buildPlan(today = todayISO(), H = planHorizon(today)){
+  const sig = planSig(today, H);
+  return planMemo.get(sig) || keepPlan(sig, finishPlan(planSteps(today, H, sig)));
+}
+// The plan if it's ready. If not, null, and it's worked out a few milliseconds
+// at a time so nothing on screen freezes; planShown() redraws when it's done.
+let planJob = null, planTimer = false;
+export function planReady(today = todayISO(), H = planHorizon(today)){
+  const data = planData(), sig = planSig(today, H, data), kept = planMemo.get(sig);
+  if(kept) return kept;
+  // Work started before the data changed is no longer wanted.
+  if(!planJob || planJob.data !== data) planJob = {data, want: new Map()};
+  if(!planJob.want.has(sig)) planJob.want.set(sig, planSteps(today, H, sig));
+  if(!planTimer){ planTimer = true; setTimeout(planSlice, 0); }
+  return null;
+}
+// What to show while a plan is worked out: the last one for those dates, less
+// what has been taken or turned down since. It's kept on the device too, so the
+// app opens on yesterday's plan instead of an empty space.
+const PLAN_KEPT = 'bb_plan';
+let lastPlans = null;   // days ahead -> the last finished plan
+function keptPlans(){
+  if(lastPlans) return lastPlans;
+  lastPlans = new Map();
+  try {
+    const kept = JSON.parse(localStorage.getItem(PLAN_KEPT));
+    if(kept && kept.build === BUILD) kept.plans.forEach(([H, sig, plan]) => {
+      const p = JSON.parse(plan, (k, v) => v && v.$offer ? offers.find(o => o.id === v.$offer) || null : v);
+      const whole = x => { if(x && x.offer) x.r = rankOffer(x.offer); return x && x.offer; };
+      ['items', 'notFit', 'notEligible', 'comesBack', 'noRule'].forEach(k => { if(Array.isArray(p[k])) p[k] = p[k].filter(whole); });
+      lastPlans.set(H, {sig, plan: p});
+    });
+  } catch(e){}
+  return lastPlans;
+}
+function rememberPlan(H, sig, plan){
+  const kept = keptPlans();
+  kept.delete(H); kept.set(H, {sig: sigHash(sig), plan});
+  if(kept.size > 4) kept.delete(kept.keys().next().value);
+  try {
+    localStorage.setItem(PLAN_KEPT, JSON.stringify({build: BUILD, plans: [...kept].map(([h, v]) => [h, v.sig,
+      JSON.stringify(v.plan, (k, x) => k === 'r' ? undefined : k === 'offer' && x ? {$offer: x.id} : x)])}));
+  } catch(e){}
+}
+function sigHash(t){ let h = 5381; for(let i = 0; i < t.length; i++) h = (h * 33 ^ t.charCodeAt(i)) >>> 0; return h + ':' + t.length; }
+// {P, pending}: the plan, or the last one until the new one is ready.
+export function planNow(today = todayISO(), H = planHorizon(today)){
+  const sig = planSig(today, H), was = keptPlans().get(H);
+  // Nothing has changed since it was kept on this device.
+  if(was && was.sig === sigHash(sig) && !planMemo.has(sig)) keepPlan(sig, was.plan);
+  const P = planReady(today, H);
+  if(P || !was) return {P, pending: !P};
+  const gone = x => x.offer.status !== 'backlog' || (ignoreState(x.offer, x.person) || {}).active
+    || accounts.some(a => a.offerId === x.offer.id && a.person === x.person && a.status === 'planned' && a.dates.plannedOpen === x.open);
+  return {P: {...was.plan, items: was.plan.items.filter(x => !gone(x))}, pending: true};
+}
+function planSlice(){
+  const job = planJob, until = performance.now() + 12;
+  const [sig, steps] = job.want.entries().next().value;
+  let r;
+  try { do r = steps.next(); while(!r.done && performance.now() < until); }
+  catch(e){ console.error(e); r = {done: true, value: null}; }
+  if(r.done){
+    job.want.delete(sig);
+    const same = planData() === job.data;
+    if(r.value && same){ keepPlan(sig, r.value); rememberPlan(+sig.split('|')[1], sig, r.value); }
+    if(!same || !job.want.size){ planJob = null; planTimer = false; planShown(); return; }
+  }
+  setTimeout(planSlice, 0);
+}
+// The earliest day this person could open the offer with the paychecks and
+// float their accounts leave free, while it's still on: {open, deps, late}.
+// `late` means no paycheck can take its deposit right away, so it opens by its
+// last day and the deposits follow. Null when it doesn't fit before it ends.
+// Unlike the plan, this doesn't set other suggestions ahead of it.
+let fitMemo = {data: null, ctx: null, by: null};
+export function firstFit(o, p, today = todayISO()){
+  const data = today + planData();
+  if(fitMemo.data !== data) fitMemo = {data, ctx: planContext(today, 365), by: new Map()};
+  const key = planKey(o, p);
+  if(!fitMemo.by.has(key)) fitMemo.by.set(key, findFit(o, p, fitMemo.ctx));
+  return fitMemo.by.get(key);
+}
+function findFit(o, p, ctx){
+  const c = {o, p, r: rankOffer(o)}, end = o.expires || null, last = end ? isoDiff(ctx.today, end) : ctx.H;
+  const days = ctx.days.filter(t => t <= last);
+  if(end && last >= 0 && last <= ctx.H && !days.includes(last)) days.push(last);
+  const can = days.filter(t => eligibility(o, p, shiftISO(ctx.today, t)).state === 'ok');
+  for(const t of can){ const f = fitAt(c, t, ctx.F0, ctx.alloc0, [], ctx); if(f) return {open: f.open, deps: f.deps, late: false}; }
+  if(end && o.directDepositTotal > 0) for(const t of can.reverse()){
+    const f = fitAt(c, t, ctx.F0, ctx.alloc0, [], ctx, true);
+    if(f) return {open: f.open, deps: f.deps, late: true};
+  }
+  return null;
 }
 // The offers the plan may place, one per offer and person.
 export function planCandidates(today){
@@ -781,7 +853,8 @@ export function planContext(today, H){
     interval: (config.paycheck || {}).intervalDays || 14,
     days: planDays(today, H)};
 }
-export function buildPlanNow(today, H){
+export function buildPlanNow(today, H){ return finishPlan(planNowSteps(today, H)); }
+function* planNowSteps(today, H){
   const ctx = planContext(today, H);
   // Each offer can open again as often as its terms allow (his ask, Dec 5);
   // one that can't open again in these dates sits out.
@@ -794,7 +867,8 @@ export function buildPlanNow(today, H){
   // all, the plan with more total dollars wins.
   cands.sort((x, y) => y.r.perHour - x.r.perHour);
   let order = cands.slice();
-  let best = placeInOrder(order, ctx);
+  let best = yield* placeSteps(order, ctx);
+  yield;
   const moved = new Set();
   const keyOf = c => planKey(c.o, c.p);
   const lastDay = shiftISO(today, H);
@@ -806,7 +880,8 @@ export function buildPlanNow(today, H){
   for(const c of ending){
     const wasEarly = isEarly(best, c);
     if(!wasEarly && best.items.some(x => x.key === keyOf(c))) continue;
-    const alone = placeInOrder([c], ctx);
+    const alone = yield* placeSteps([c], ctx);
+    yield;
     if(!alone.items.length || (wasEarly && early(alone))) continue;   // can't fit (on time) even alone
     const pos = new Map(order.map((x, i) => [keyOf(x), i]));
     const mine = pos.get(keyOf(c));
@@ -821,7 +896,8 @@ export function buildPlanNow(today, H){
     let keep = null, richer = null;
     for(const i of spots.slice(0, 8)){
       const tryOrder = rest.slice(0, i).concat([c], rest.slice(i));
-      const res = placeInOrder(tryOrder, ctx);
+      const res = yield* placeSteps(tryOrder, ctx);
+      yield;
       if(!res.items.some(x => x.key === keyOf(c)) || (wasEarly ? early(res) >= early(best) : early(res) > early(best))) continue;
       if(mustKeep.every(k => res.items.some(x => x.key === k))){ keep = {order: tryOrder, res}; break; }
       if(res.net > best.net + 0.005 && (!richer || res.net > richer.res.net)) richer = {order: tryOrder, res};
@@ -881,7 +957,7 @@ export function loopMonths(o, r){
 // pass the eligibility check from today's accounts, and how many times more
 // the terms allow it. Null when it can't be opened again in the 36 months.
 export function longStart(c, today){
-  const {o, r, p} = c;
+  const {o, p} = c;
   const mine = accounts.filter(a => a && a.person === p && (a.offerId === o.id || bankMatch(a.institution, o.institution)));
   const limit = typeof o.reopenLimit === 'number' ? o.reopenLimit - mine.length : Infinity;
   if(limit <= 0) return null;
@@ -900,7 +976,9 @@ export function longStart(c, today){
 // Places the order from position `from` on, starting from the state another
 // run saved there (`base`), so a swap late in the order doesn't redo the start.
 // With `keep`, saves the state before each position for the next runs.
-export function placeLong(order, ctx, from = 0, base = null, keep = false){
+export function placeLong(order, ctx, from = 0, base = null, keep = false){ return finishPlan(placeSteps(order, ctx, from, base, keep)); }
+// Pauses after each candidate: one order over 36 months can take a second.
+function* placeSteps(order, ctx, from = 0, base = null, keep = false){
   const {today, H, span} = ctx;
   const cp = base && from > 0 ? base.saved[from] : null;
   const F = cp ? cp.F.slice() : ctx.F0.slice(), alloc = new Map(cp ? cp.alloc : ctx.alloc0);
@@ -937,6 +1015,7 @@ export function placeLong(order, ctx, from = 0, base = null, keep = false){
       start = planReopenAfter(c.o, c.r, placed.open);
     }
     if(!k) (c.start.check && !everOk ? notEligible : notFit).push(c);
+    yield;
   }
   return {items, notFit, notEligible, F, saved, net: items.reduce((s, x) => s + x.r.net, 0)};
 }
@@ -951,7 +1030,8 @@ export function fingerprint(str){
   for(let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(36) + ':' + str.length;
 }
-export function buildLongPlan(today, tries = LONG_TRIES, sig = null, H = LONG_DAYS){
+export function buildLongPlan(today, tries, sig, H){ return finishPlan(longPlanSteps(today, tries, sig, H)); }
+function* longPlanSteps(today, tries = LONG_TRIES, sig = null, H = LONG_DAYS){
   const ctx = planContext(today, H);
   const cands = [], noRule = [], cannot = [];
   planCandidates(today).forEach(c => {
@@ -961,17 +1041,22 @@ export function buildLongPlan(today, tries = LONG_TRIES, sig = null, H = LONG_DA
     cands.push({...c, start: st, perMonth: c.r.net / loopMonths(c.o, c.r)});
   });
   // Opening early (before a paycheck can take the deposit) is the exception,
-  // so of two orders with the same dollars, the one with fewer wins.
-  const score = res => res.net - res.items.filter(x => x.early).length - res.items.reduce((s, x) => s + x.r.minutes, 0) / 1e6;
+  // so of two orders with the same dollars, the one with fewer wins. A first
+  // opening after the offer's end date counts on the bank bringing it back, so
+  // it's worth a little less than opening it while it's on.
+  const maybe = res => res.items.reduce((s, x) => s + (x.cycle === 1 && x.comesBack ? x.r.net * 0.02 : 0), 0);
+  const score = res => res.net - maybe(res) - res.items.filter(x => x.early).length - res.items.reduce((s, x) => s + x.r.minutes, 0) / 1e6;
   let n = 0;
   // A try re-places only from the first position it changed; the best order's
   // saved states are kept for that.
-  const run = (order, from = 0, base = null) => { n++; const res = placeLong(order, ctx, from, base); res.order = order; res.score = score(res); return res; };
-  const keepBest = res => res.saved ? res : Object.assign(placeLong(res.order, ctx, 0, null, true), {order: res.order, score: res.score});
+  const run = function*(order, from = 0, base = null){ n++; const res = yield* placeSteps(order, ctx, from, base); res.order = order; res.score = score(res); return res; };
+  const keepBest = function*(res){ return res.saved ? res : Object.assign(yield* placeSteps(res.order, ctx, 0, null, true), {order: res.order, score: res.score}); };
   const sorts = [(x, y) => y.perMonth - x.perMonth, (x, y) => y.r.perHour - x.r.perHour, (x, y) => y.r.net - x.r.net];
-  const firsts = sorts.map(f => run(cands.slice().sort(f)));
+  const firsts = [];
+  for(const f of sorts){ firsts.push(yield* run(cands.slice().sort(f))); yield; }
   const byHour = firsts[1];
-  let best = keepBest(firsts.reduce((a, b) => b.score > a.score + 0.005 ? b : a));
+  let best = yield* keepBest(firsts.reduce((a, b) => b.score > a.score + 0.005 ? b : a));
+  yield;
   const fp = sig ? fingerprint(sig) : null;
   let cached = null;
   try { cached = fp && JSON.parse(localStorage.getItem(LONG_CACHE_KEY) || 'null'); } catch(_){ cached = null; }
@@ -980,7 +1065,7 @@ export function buildLongPlan(today, tries = LONG_TRIES, sig = null, H = LONG_DA
     const byKey = new Map(cands.map(c => [planKey(c.o, c.p), c]));
     const order = cached.order.map(k => byKey.get(k)).filter(Boolean);
     if(order.length === cands.length){
-      const res = run(order);
+      const res = yield* run(order);
       if(res.score >= best.score - 0.005){ best = res; better = false; fromCache = true; }
     }
   }
@@ -988,13 +1073,15 @@ export function buildLongPlan(today, tries = LONG_TRIES, sig = null, H = LONG_DA
     better = false;
     for(let i = 1; i < best.order.length && n < tries; i++){
       const o2 = best.order.slice(); [o2[i - 1], o2[i]] = [o2[i], o2[i - 1]];
-      const res = run(o2, i - 1, best);
-      if(res.score > best.score + 0.005){ best = keepBest(res); better = true; }
+      const res = yield* run(o2, i - 1, best);
+      yield;
+      if(res.score > best.score + 0.005){ best = yield* keepBest(res); better = true; yield; }
     }
     for(let i = 1; i < best.order.length && n < tries; i++){
       const o2 = best.order.slice(); o2.unshift(o2.splice(i, 1)[0]);
-      const res = run(o2);
-      if(res.score > best.score + 0.005){ best = keepBest(res); better = true; }
+      const res = yield* run(o2);
+      yield;
+      if(res.score > best.score + 0.005){ best = yield* keepBest(res); better = true; yield; }
     }
   }
   if(fp && !fromCache) try { localStorage.setItem(LONG_CACHE_KEY, JSON.stringify({fp, order: best.order.map(c => planKey(c.o, c.p))})); } catch(_){}
@@ -1039,7 +1126,7 @@ export function planWindow(today = todayISO()){
   // account that can open from then to its last day (his ask, Dec 5: "The plan
   // should be every account I can open from Jan 1 to December 31st").
   const start = R.from > today ? R.from : today;
-  const P = R.to > today ? buildPlan(start, Math.max(14, isoDiff(start, R.to))) : null;
+  const {P, pending} = R.to > today ? planNow(start, Math.max(14, isoDiff(start, R.to))) : {P: null, pending: false};
   const opened = accounts.filter(a => a && (a.status === 'open' || a.status === 'closed') && inR((a.dates || {}).opened))
     .sort((a, b) => a.dates.opened.localeCompare(b.dates.opened));
   const planned = accounts.filter(a => a && a.status === 'planned' && inR((a.dates || {}).plannedOpen))
@@ -1050,52 +1137,8 @@ export function planWindow(today = todayISO()){
   const O = wrap(opened, a => a.dates.opened), L = wrap(planned, a => a.dates.plannedOpen);
   const G = suggested.map(x => ({x, earn: bonusBeforeTax(x.offer), open: x.open}));
   const paid = O.filter(o => o.a.dates.bonusPaidOut);
-  return {R, P, opened: O, planned: L, suggested: G, paid,
+  return {R, P, pending, opened: O, planned: L, suggested: G, paid,
     before: P ? P.items.filter(x => x.open < R.from).length : 0,
     total: sum(O) + sum(L) + sum(G), sums: {opened: sum(O), paid: sum(paid), planned: sum(L), suggested: sum(G)},
     minutes: suggested.reduce((s, x) => s + x.r.minutes, 0)};
-}
-export function planRangeLabel(R){
-  return `${fmtDate(R.from)} to ${fmtDate(R.to)}`;
-}
-export function planTotalsHTML(W){
-  const n = k => `${k} account${k === 1 ? '' : 's'}`;
-  const rows = [];
-  if(W.opened.length) rows.push(['Opened', `${dollars(W.sums.opened)} · ${n(W.opened.length)}, ${W.paid.length} paid`]);
-  if(W.planned.length) rows.push(['Planned', `${dollars(W.sums.planned)} · ${n(W.planned.length)}`]);
-  if(W.suggested.length) rows.push(['Suggested', `${dollars(W.sums.suggested)} · ${n(W.suggested.length)}`]);
-  return `<p class="plan-total"><span class="plan-total-amt">${dollars(W.total)}</span> before tax from accounts opened ${esc(planRangeLabel(W.R))}, paid or not</p>` +
-    (rows.length ? `<div class="plan-rows">${rows.map(([k, v]) => `<div class="plan-row"><span>${k}</span><span>${esc(v)}</span></div>`).join('')}</div>` : '');
-}
-// What the long-term plan comes to over its 36 months, next to the same
-// offers opened in $/hr order, and what it leans on.
-export function longSummaryHTML(P){
-  const back = P.comesBack.reduce((s, x) => s + x.r.net, 0);
-  const lines = [`Over ${planSpan(P)}: ${dollars(P.net)} after tax from ${P.items.length} openings, ${P.reopens} of them reopens, in about ${Math.round(P.minutes / 60)} hours. Opening the same offers in $/hr order would make ${dollars(P.byHourNet)}.`];
-  if(P.comesBack.length) lines.push(`${P.comesBack.length} reopens (${dollars(back)}) open after the offer's current end date, so they count on the bank bringing it back.`);
-  if(P.noRule.length) lines.push(`${P.noRule.length} have no reopen rule on file and count once.`);
-  lines.push('Only the next 3 months are firm; the rest is worked out again each time you open the app.');
-  return lines.map(t => `<p class="plan-text">${esc(t)}</p>`).join('');
-}
-// The plan's summary on the Offers tab; the list itself opens in a dialog so
-// accepting or skipping never moves anything on the page.
-export function planSummaryHTML(){
-  const W = planWindow(), P = W.P;
-  const S = rankSettings();
-  let html = `<div class="plan-card"><div class="card-header">Opening plan${P && P.long ? ': most over ' + planSpan(P) : ''}</div>${planTotalsHTML(W)}`;
-  if(P && P.long) html += longSummaryHTML(P);
-  else if(P && (P.reopens || P.comesBack.length)){
-    const back = P.comesBack.length;
-    html += `<p class="plan-text">${esc([P.reopens === 1 ? '1 opening is a reopen.' : P.reopens ? `${P.reopens} openings are reopens.` : '',
-      back === 1 ? "1 opens after the offer's current end date, so it counts on the bank bringing it back."
-        : back ? `${back} open after the offer's current end date, so they count on the bank bringing it back.` : ''].filter(Boolean).join(' '))}</p>`;
-  }
-  if(!P) html += `<p class="plan-text">These dates are past, so there's nothing new to plan.</p>`;
-  else if(!W.suggested.length) html += `<p class="plan-text">No new account fits your paychecks and float in these dates.</p>`;
-  else {
-    const x = W.suggested[0];
-    html += `<p class="plan-text">The plan suggests ${W.suggested.length} new account${W.suggested.length === 1 ? '' : 's'} in these dates, in about ${Math.round(W.minutes / 60)} hours. Float peaks at ${dollars(P.peak)} on ${esc(fmtDate(P.peakOn))}${P.peak > S.floatLimit + 0.005 ? `, over your ${dollars(S.floatLimit)} limit from accounts you already have` : ''}.</p>
-    <p class="plan-text">Next: ${esc(x.x.offer.institution)} (${esc(x.x.person)}), open by ${esc(fmtDate(x.open))}.</p>`;
-  }
-  return html + `<button data-action="openPlan">See the plan</button></div>`;
 }

@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootApp, bootSynced, goTab, fixture } = require('./support/boot')
+const { bootApp, bootSynced, goTab, VIEWPORTS, fixture } = require('./support/boot')
 
 // Isaiah, Dec 6: actions and loading shouldn't move the screen, so changing
 // several things in a row is easy. iPhone Safari has no scroll anchoring, so
@@ -10,7 +10,7 @@ const frame = (page) => page.evaluate(() => new Promise((r) => requestAnimationF
 function manyOffers() {
   const base = JSON.parse(fixture('offers.json'))
   const out = []
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 24; i++) {
     const o = JSON.parse(JSON.stringify(base[i % base.length]))
     Object.assign(o, { id: 'steady_' + i, institution: 'Steady Bank ' + i, person: 'Me', bonus: 300 + i * 25 })
     out.push(o)
@@ -18,25 +18,45 @@ function manyOffers() {
   return JSON.stringify(out, null, 2)
 }
 
-test('ignoring offers one after another keeps the next one in the same place', async ({ page }) => {
+const bankOf = (item) => item.locator('.item-main b').innerText()
+
+test('on a phone, back from an ignored offer the list is where it was', async ({ page }) => {
   const { errors } = await bootApp(page, { seed: { 'bb_local_db/offers.json': manyOffers() } })
   await noAnchoring(page)
   await goTab(page, 'offers')
-  const cards = page.locator('#section-offers .offer-card')
-  await expect(cards).toHaveCount(10)
-  await cards.nth(3).evaluate((c) => window.scrollTo(0, c.getBoundingClientRect().top + window.scrollY - 300))
+  const lines = page.locator('[data-list="rank"] .item')
+  await expect(lines).toHaveCount(24)
+  await lines.nth(4).evaluate((c) => window.scrollTo(0, c.getBoundingClientRect().top + window.scrollY - 300))
   await frame(page)
   for (let n = 0; n < 3; n++) {
-    const target = cards.nth(3)
-    const name = (await target.locator('.card-title').innerText()).split('\n')[0].trim()
+    const target = lines.nth(4), name = await bankOf(target)
     const top = await target.evaluate((c) => c.getBoundingClientRect().top)
-    // A plain click from the page: Playwright's own click may scroll first to
-    // clear the tab bar, which would move the card before it's measured.
-    await target.getByRole('button', { name: 'Ignore', exact: true }).evaluate((b) => b.click())
-    await expect(page.locator('#section-offers .offer-ignored', { hasText: name })).toHaveCount(1)
+    await target.locator('.item-main').evaluate((b) => b.click())
+    await page.locator('#section-detail').getByRole('button', { name: 'Ignore' }).click()
+    await expect(page.locator('#section-offers')).toBeVisible()
+    await expect(page.locator('[data-fold="ignored"]', { hasText: name })).toHaveCount(1)
     await frame(page)
-    const now = await cards.nth(3).evaluate((c) => c.getBoundingClientRect().top)
+    // The next one has taken its place.
+    const now = await lines.nth(4).evaluate((c) => c.getBoundingClientRect().top)
     expect(Math.abs(now - top), `after ignoring ${name}`).toBeLessThan(2)
+  }
+  expect(errors, errors.join('\n')).toEqual([])
+})
+
+test('on a computer, opening and ignoring offers never moves the list', async ({ page }) => {
+  const { errors } = await bootApp(page, { viewport: VIEWPORTS.desktop, seed: { 'bb_local_db/offers.json': manyOffers() } })
+  await noAnchoring(page)
+  await goTab(page, 'offers')
+  const lines = page.locator('[data-list="rank"] .item')
+  const tops = () => lines.evaluateAll((els) => els.slice(0, 6).map((e) => Math.round(e.getBoundingClientRect().top)))
+  const before = await tops()
+  for (let n = 0; n < 3; n++) {
+    await lines.nth(3).locator('.item-main').click()
+    await expect(page.locator('#section-detail')).toBeVisible()
+    expect(await tops()).toEqual(before)
+    await page.locator('#section-detail').getByRole('button', { name: 'Ignore' }).click()
+    await frame(page)
+    expect(await tops()).toEqual(before)
   }
   expect(errors, errors.join('\n')).toEqual([])
 })
@@ -71,10 +91,11 @@ test('a synced device that opens from its kept copy keeps your place when a newe
   const offersText = manyOffers()
   const { mock } = await bootSynced(page, { prepare: (m) => m.injectRemote({ 'db/offers.json': offersText }) })
   await goTab(page, 'offers')
-  // Another device adds a long note to the top card, so a card above gets taller.
-  const first = (await page.locator('#section-offers .offer-card').first().locator('.card-title').innerText()).split('\n')[0].trim()
+  // Another device changes the top line, so a line above gets taller.
+  const lines = page.locator('[data-list="rank"] .item')
+  const first = await bankOf(lines.first())
   const changed = JSON.parse(offersText)
-  changed.find((o) => o.institution === first).notes = 'A long note. '.repeat(40)
+  changed.find((o) => o.institution === first).institution = first + ' with a much longer name that needs a second and a third line'
   mock.injectRemote({ 'db/offers.json': JSON.stringify(changed, null, 2) })
   let release
   const held = new Promise((r) => { release = r })
@@ -85,15 +106,14 @@ test('a synced device that opens from its kept copy keeps your place when a newe
   await page.reload()
   await page.locator('#section-offers.active').waitFor()
   await noAnchoring(page)
-  const cards = page.locator('#section-offers .offer-card')
-  await cards.nth(5).evaluate((c) => window.scrollTo(0, c.getBoundingClientRect().top + window.scrollY - 200))
+  await lines.nth(5).evaluate((c) => window.scrollTo(0, c.getBoundingClientRect().top + window.scrollY - 200))
   await frame(page)
-  const name = (await cards.nth(5).locator('.card-title').innerText()).split('\n')[0].trim()
-  const card = page.locator('#section-offers .offer-card', { hasText: name })
-  const top = await card.evaluate((c) => c.getBoundingClientRect().top)
+  const name = await bankOf(lines.nth(5))
+  const line = page.locator('[data-list="rank"] .item', { hasText: name })
+  const top = await line.evaluate((c) => c.getBoundingClientRect().top)
   release()
-  await expect(page.locator('#section-offers .offer-notes').first()).toContainText('A long note')
+  await expect(lines.first()).toContainText('much longer name')
   await frame(page)
-  const now = await card.evaluate((c) => c.getBoundingClientRect().top)
+  const now = await line.evaluate((c) => c.getBoundingClientRect().top)
   expect(Math.abs(now - top)).toBeLessThan(2)
 })

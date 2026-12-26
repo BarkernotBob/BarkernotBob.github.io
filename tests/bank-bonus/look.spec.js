@@ -1,51 +1,48 @@
 const { test, expect } = require('@playwright/test')
 const { bootApp, goTab } = require('./support/boot')
 
-// Step 5 of the build (Isaiah, Dec 4): five tabs plus a gear, a neutral look,
-// no emoji, and no "hub" wording.
+// Isaiah, Dec 4 and 26: five tabs plus a gear, no emoji, no "hub" wording,
+// light only.
 
-test('five tabs and a gear: Planned sits under Accounts, Settings is the gear', async ({ page }) => {
+test('five tabs and a gear on a phone, Settings in the menu on a computer', async ({ page }) => {
   const { errors } = await bootApp(page)
-  // The Today tab carries a count badge after its name.
-  const names = await page.locator('nav .nav-btn').evaluateAll((bs) => bs.map((b) => b.firstChild.textContent.trim()))
-  expect(names).toEqual(['Today', 'Accounts', 'Offers', 'Calendar', 'Reports'])
-
-  await page.click('.nav-btn[data-tab="active"]')
-  const chips = page.locator('#section-active .chips').first().locator('.chip')
-  await expect(chips).toHaveText(['Planned', 'Open', 'Closed', 'Declined'])
-
-  await page.click('#section-active .chip[data-a1="planned"]')
-  await expect(page.locator('#section-planned')).toHaveClass(/active/)
-  await expect(page.locator('.nav-btn[data-tab="active"]')).toHaveClass(/active/)
-  await expect(page.locator('#section-planned .chip.active').first()).toHaveText('Planned')
-
-  // Back to closed accounts from the Planned list in one tap.
-  await page.click('#section-planned .chip[data-a1="closed"]')
-  await expect(page.locator('#section-active')).toHaveClass(/active/)
-  await expect(page.locator('#section-active .chip.active').first()).toHaveText('Closed')
-
+  const names = () => page.locator('#nav .nav-btn:visible .t').allTextContents()
+  expect(await names()).toEqual(['Today', 'Accounts', 'Offers', 'Calendar', 'Reports'])
   await page.click('#settingsBtn')
   await expect(page.locator('#section-settings')).toHaveClass(/active/)
-  await expect(page.locator('#settingsBtn')).toHaveClass(/active/)
-  await expect(page.locator('.nav-btn.active')).toHaveCount(0)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  expect(await names()).toEqual(['Today', 'Accounts', 'Offers', 'Calendar', 'Reports', 'Settings'])
   expect(errors).toEqual([])
-})
-
-test('an empty status list still shows the status chips', async ({ page }) => {
-  await bootApp(page)
-  await goTab(page, 'active')
-  await page.click('#section-active .chip[data-a1="declined"]')
-  await expect(page.locator('#section-active .chip[data-a1="planned"]')).toBeVisible()
 })
 
 test('no emoji and no "hub" anywhere on screen', async ({ page }) => {
   const { errors } = await bootApp(page)
   const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2B50}\u{23F0}-\u{23FF}\u{FE0F}]/u
-  for (const tab of ['today', 'active', 'planned', 'offers', 'calendar', 'reports', 'settings']) {
+  for (const tab of ['today', 'active', 'offers', 'calendar', 'reports', 'settings']) {
     await goTab(page, tab)
     const text = await page.locator('body').innerText()
     expect(text.match(EMOJI), `${tab} shows an emoji`).toBeNull()
     expect(/\bhub\b/i.test(text.replace(/github/gi, '')), `${tab} says "hub"`).toBe(false)
+    expect(text.includes('—'), `${tab} has an em dash`).toBe(false)
   }
   expect(errors).toEqual([])
+})
+
+test('it stays light when the device is dark, with its own typefaces', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await bootApp(page)
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(233, 238, 244)')
+  expect(await page.evaluate(async () => { await document.fonts.ready; return ['600 20px Besley', '16px "Instrument Sans"'].map((f) => document.fonts.check(f)) })).toEqual([true, true])
+})
+
+// iPhone zooms the page when a field under 16px is tapped, and a double tap
+// zooms anywhere that allows it.
+test('no field is small enough to make a phone zoom in, and numbers get the number pad', async ({ page }) => {
+  await bootApp(page)
+  await goTab(page, 'settings')
+  const f = await page.locator('#section-settings').evaluate((s) => [...s.querySelectorAll('input:not([type=checkbox]):not([type=file]), select, textarea')]
+    .map((e) => ({ id: e.id, size: parseFloat(getComputedStyle(e).fontSize), type: e.type, mode: e.inputMode })))
+  expect(f.filter((x) => x.size < 16)).toEqual([])
+  expect(f.filter((x) => x.type === 'number' && !x.mode)).toEqual([])
+  expect(await page.evaluate(() => getComputedStyle(document.body).touchAction)).toBe('manipulation')
 })

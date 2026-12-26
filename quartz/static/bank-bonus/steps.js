@@ -1,15 +1,15 @@
 // Bank Bonus Tracker: steps.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, config } from './store.js';
-import { $, confirmModal, el, fmtDate, modal, money, shiftISO, toast, todayISO } from './ui.js';
-import { background } from './sync.js';
-import { saveAccounts, show } from './load.js';
-import { addMonthsISO, avoidLabel, bonusPurchases, deadlinesFor, dollars, eligibility, fillReopenAfter, isoDiff, rankOffer, rankSettings, timeOverrides } from './rules.js';
-import { futureReminders } from './opening.js';
-import { render_today, render_today_badge, settleRow } from './today.js';
+import { fmtDate, foldHTML, modal, shiftISO, todayISO } from './ui.js';
+import { background, rerenderCurrent, undoable } from './sync.js';
+import { saveAccounts } from './load.js';
+import { addMonthsISO, avoidLabel, bonusPurchases, deadlinesFor, dollars, fillReopenAfter, isoDiff, rankOffer, rankSettings, timeOverrides } from './rules.js';
+import { openPlanned } from './opening.js';
+import { cap, settleRow } from './today.js';
 import { fmtMinutes } from './offers.js';
 import { ddWindow } from './paycheck.js';
-import { captureFields, editingId, render_detail } from './detail.js';
+import { closeAccount, drawSummary, render_detail } from './detail.js';
 
 // ---- Steps for each account (his ask, Dec 4) ----
 // Every account gets a list of steps worked out from its own terms and dates:
@@ -147,54 +147,67 @@ export function openSteps(){
   });
   return out.sort((x, y) => x.due.localeCompare(y.due));
 }
-export async function markStep(el, accountId, stepId){
-  const a = accounts.find(x => x.id === accountId);
-  if(!a) return;
-  const today = todayISO();
-  if(stepId === 'open'){ if(a.status !== 'planned') return; a.status = 'open'; a.dates.opened = today; }
-  else if(stepId === 'bonus'){ a.dates.bonusPaidOut = today; fillReopenAfter(a); }
-  else if(stepId === 'close'){
-    if(!await confirmModal(`Close ${esc(a.institution)}? Status will be set to closed.`, 'Close Account', true)) return;
-    a.status = 'closed'; if(!a.dates.closed) a.dates.closed = today; fillReopenAfter(a);
-  }
-  else if(stepId.startsWith('dd:')){
-    const x = (a.ddPlan || []).find(y => y.payrollDate === stepId.slice(3));
-    if(!x) return;
-    x.received = today;
-    if(!a.dates.firstDD || x.payrollDate < a.dates.firstDD) a.dates.firstDD = x.payrollDate;
-  }
-  else {
-    a.stepsDone = {...(a.stepsDone || {}), [stepId]: today};
-    if(stepId === 'dd' && !a.dates.firstDD) a.dates.firstDD = today;
-  }
-  if(editingId === accountId) render_detail();
-  else settleRow(el, 'Done');
-  render_today_badge();
-  background(saveAccounts('Step done: ' + a.institution));
+// Done, or not done after all. The row keeps its place either way: on the
+// account page the circle fills, on Today the row settles.
+function flip(el, done){
+  const row = el && el.closest('.step-row');
+  if(!row) return settleRow(el, 'Done');
+  row.classList.toggle('step-done', done);
+  el.classList.toggle('on', done);
+  el.textContent = done ? '✓' : '';
+  el.dataset.action = done ? 'undoStep' : 'markStep';
+  const when = row.querySelector('.step-when');
+  if(when && done) when.textContent = 'Done today';
+  if(when) when.classList.remove('late');
 }
-export async function undoStep(el, accountId, stepId){
+export function markStep(el, accountId, stepId){
   const a = accounts.find(x => x.id === accountId);
   if(!a) return;
-  if(stepId.startsWith('dd:')){
+  if(stepId === 'open') return openPlanned(accountId);
+  if(stepId === 'close') return closeAccount(el, accountId);
+  const today = todayISO(), x = stepId.startsWith('dd:') ? (a.ddPlan || []).find(y => y.payrollDate === stepId.slice(3)) : null;
+  if(stepId.startsWith('dd:') && !x) return;
+  const label = accountSteps(a).find(s => s.id === stepId);
+  undoable(['db/accounts.json'], 'Step done: ' + a.institution, stepId === 'bonus' ? `${a.institution} paid you ${dollars(a.bonus)}` : 'Done: ' + (label ? label.label : a.institution), () => {
+    if(stepId === 'bonus'){ a.dates.bonusPaidOut = today; fillReopenAfter(a); }
+    else if(x){
+      x.received = today;
+      if(!a.dates.firstDD || x.payrollDate < a.dates.firstDD) a.dates.firstDD = x.payrollDate;
+    } else {
+      a.stepsDone = {...(a.stepsDone || {}), [stepId]: today};
+      if(stepId === 'dd' && !a.dates.firstDD) a.dates.firstDD = today;
+    }
+  });
+  flip(el, true);
+  drawSummary(a);
+}
+export function undoStep(el, accountId, stepId){
+  const a = accounts.find(x => x.id === accountId);
+  if(!a) return;
+  if(stepId === 'bonus'){ a.dates.bonusPaidOut = null; fillReopenAfter(a); }
+  else if(stepId.startsWith('dd:')){
     const x = (a.ddPlan || []).find(y => y.payrollDate === stepId.slice(3));
     if(x) delete x.received;
   } else {
     if(a.stepsDone) delete a.stepsDone[stepId];
     if(a.tasks && a.tasks[stepId]) a.tasks[stepId] = false;
   }
-  render_detail();
+  flip(el, false);
+  const st = accountSteps(a).find(x => x.id === stepId), when = el.closest('.step-row').querySelector('.step-when');
+  if(st && when) when.textContent = cap(stepWhen(st, todayISO()));
+  drawSummary(a);
   background(saveAccounts('Step undone: ' + a.institution));
 }
-export async function addPurchase(el, accountId, delta){
+export function addPurchase(el, accountId, delta){
   const a = accounts.find(x => x.id === accountId);
   if(!a) return;
   const need = bonusPurchases(a).count;
   a.purchasesMade = Math.max(0, (a.purchasesMade || 0) + (Number(delta) || 1));
-  const stepsDone = {...(a.stepsDone || {})};
-  if(need && a.purchasesMade >= need){ if(!stepsDone.purchases) stepsDone.purchases = todayISO(); }
+  const full = need && a.purchasesMade >= need, stepsDone = {...(a.stepsDone || {})};
+  if(full){ if(!stepsDone.purchases) stepsDone.purchases = todayISO(); }
   else delete stepsDone.purchases;
   a.stepsDone = stepsDone;
-  if(editingId === accountId) render_detail(); else render_today();
+  if(full && el && el.closest('.item')) settleRow(el, 'Done'); else rerenderCurrent();
   background(saveAccounts('Purchases: ' + a.institution));
 }
 export function setDDMethod(el, accountId){
@@ -213,44 +226,35 @@ export function stepWhen(st, today){
   return n < 0 ? `${-n === 1 ? '1 day' : -n + ' days'} overdue` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `by ${fmtDate(st.due)}`;
 }
 // The account page's checklist (Isaiah's account page, Dec 6): what's next on
-// top, each with a round check; finished steps fold under "N done". Every
-// step stays in the page (the done ones inside the fold), each a .step-row.
+// top, each with a round check; finished steps fold under "Done". Every step
+// stays in the page (the done ones inside the fold), each a .step-row.
 export function todoListHTML(a){
-  const today = todayISO();
-  const steps = accountSteps(a);
+  const today = todayISO(), steps = accountSteps(a);
   if(!steps.length) return '';
   const next = steps.filter(st => !st.done), done = steps.filter(st => st.done);
   const row = st => {
-    const late = !st.done && st.due && st.due < today && st.due >= STEPS_FROM;
-    const lab = esc(st.label);
+    const late = !st.done && st.due && st.due < today && st.due >= STEPS_FROM, lab = esc(st.label), id = esc(a.id);
     let check;
-    if(st.done){
-      if(st.id === 'open' || st.id === 'bonus' || st.id === 'close') check = `<span class="step-check on" aria-hidden="true">✓</span>`;
-      else if(st.id === 'purchases') check = `<button class="step-check on" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="-1" aria-label="Take back a purchase">✓</button>`;
-      else check = `<button class="step-check on" data-action="undoStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}" aria-label="Undo: ${lab}">✓</button>`;
-    }
-    else if(st.id === 'close') check = `<button class="step-check" data-action="closeAccountDetail" aria-label="Done: ${lab}"></button>`;
-    else if(st.id === 'open' && a.status !== 'planned') check = `<span class="step-check" aria-hidden="true"></span>`;
-    else check = `<button class="step-check" data-action="markStep" data-a1="${esc(a.id)}" data-a2="${esc(st.id)}" aria-label="Done: ${lab}"></button>`;
-    const bits = [];
+    if(st.id === 'open' || st.id === 'close') check = st.done || (st.id === 'open' && a.status !== 'planned') ? `<span class="step-check${st.done ? ' on' : ''}" aria-hidden="true">${st.done ? '✓' : ''}</span>`
+      : `<button class="step-check" data-action="markStep" data-a1="${id}" data-a2="${esc(st.id)}" aria-label="${lab}"></button>`;
+    else if(st.done && st.id === 'purchases') check = `<button class="step-check on" data-action="addPurchase" data-a1="${id}" data-a2="-1" aria-label="Take back a purchase">✓</button>`;
+    else check = st.done ? `<button class="step-check on" data-action="undoStep" data-a1="${id}" data-a2="${esc(st.id)}" aria-label="Not done: ${lab}">✓</button>`
+      : `<button class="step-check" data-action="markStep" data-a1="${id}" data-a2="${esc(st.id)}" aria-label="Done: ${lab}"></button>`;
+    const bits = [cap(stepWhen(st, today))];
     if(st.id === 'purchases') bits.push(`${st.made} of ${st.count} made`);
     if(!st.done && st.min) bits.push(`about ${fmtMinutes(st.min)}`);
-    const plus = !st.done && st.id === 'purchases'
-      ? `<button class="sec step-btn" data-action="addPurchase" data-a1="${esc(a.id)}" data-a2="1" aria-label="Add a purchase">+1</button>` : '';
+    const plus = !st.done && st.id === 'purchases' ? `<button class="sec" data-action="addPurchase" data-a1="${id}" data-a2="1" aria-label="Add a purchase">+1</button>` : '';
     let html = `<div class="step-row${st.done ? ' step-done' : ''}" data-step="${esc(st.id)}">${check}
-      <div class="step-text"><span class="step-label">${lab}</span> <span class="step-when${late ? ' late' : ''}">${esc(stepWhen(st, today))}${bits.length ? `<span class="step-min"> · ${esc(bits.join(' · '))}</span>` : ''}</span></div>${plus}</div>`;
+      <div class="step-text"><span class="step-label">${lab}</span><span class="step-when${late ? ' late' : ''}">${esc(bits.join(', '))}</span></div>${plus}</div>`;
     if(st.pickMethod && !st.done){
-      html += `<div class="step-sub"><select data-change="setDDMethod" data-a1="${esc(a.id)}" aria-label="How direct deposit is set up">
+      html += `<div class="step-sub"><select data-change="setDDMethod" data-a1="${id}" aria-label="How direct deposit is set up">
         <option value="">How is it set up?</option>
         ${Object.entries(DD_METHODS).map(([k, v]) => `<option value="${k}" ${a.ddMethod === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
-      </select> <span class="step-hint">${a.ddMethod === 'switch' ? 'Deposits can start the next payday.' : `Payroll needs about ${clearDaysFor(a)} days to switch over.`}</span></div>`;
+      </select> <span class="soft sm">${a.ddMethod === 'switch' ? 'Deposits can start the next payday.' : `Payroll needs about ${clearDaysFor(a)} days to switch over.`}</span></div>`;
     }
     return html;
   };
-  let html = `<div class="card steps-card todo-list"><div class="acct-sec">${next.length ? 'Next up' : 'All done'}</div>`;
-  html += next.map(row).join('');
-  if(done.length) html += `<details class="steps-done"><summary>${done.length} done</summary>${done.map(row).join('')}</details>`;
-  return html + '</div>';
+  return `<div class="todo-list">${next.map(row).join('') || '<p class="empty">Everything is done.</p>'}${done.length ? foldHTML('steps', 'Done', done.length, done.map(row).join('')) : ''}</div>`;
 }
 
 // ---- Declines (his ask, Dec 4) ----
@@ -266,12 +270,10 @@ export const DECLINE_REASONS = {
   other: ['Other or not told', 3],
 };
 export async function askDeclineReason(inst){
-  const opts = Object.entries(DECLINE_REASONS).map(([k, [label, m]]) =>
-    `<button class="sec" data-mval="${k}">${esc(label)}${m ? ` <span style="font-size:11px">(try again in ${m} months)</span>` : ''}</button>`).join('');
-  const why = await modal(`<p><strong>Why was ${esc(inst)} declined?</strong></p>
-    <p class="plan-text">The retry date is only a suggestion; you can change it after.</p>
-    <div class="decline-reasons">${opts}</div>
-    <div class="row" style="justify-content:flex-end"><button class="sec" data-mcancel>Cancel</button></div>`);
+  const why = await modal(`<h2>Why was ${esc(inst)} declined?</h2>
+    <p class="soft">This sets when to try again. You can change the date after.</p>
+    <div class="pick">${Object.entries(DECLINE_REASONS).map(([k, [label, m]]) =>
+      `<button class="sec" data-mval="${k}">${esc(label)}<small>${m ? `${m} months` : 'no date'}</small></button>`).join('')}</div>`);
   return why && DECLINE_REASONS[why] ? why : null;
 }
 export function applyDecline(a, why){
@@ -285,22 +287,10 @@ export function applyDecline(a, why){
   a.reopenAutoOff = true;   // the retry date is set by hand, never from the terms
 }
 export function declineToast(a){
-  return a.institution + (a.dates.reopenAfter ? ' declined; try again from ' + fmtDate(a.dates.reopenAfter) : ' declined');
-}
-export async function markDeclined(){
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
-  const why = await askDeclineReason(a.institution);
-  if(!why) return;
-  applyDecline(a, why);
-  toast(declineToast(a));
-  render_detail();
-  background(saveAccounts('Declined: ' + a.institution));
+  return a.institution + ' declined.' + (a.dates.reopenAfter ? ' Try again from ' + fmtDate(a.dates.reopenAfter) : '');
 }
 export function declineCardHTML(a){
   if(a.status !== 'declined') return '';
   const r = DECLINE_REASONS[a.declineReason] || DECLINE_REASONS.other;
-  return `<div class="card decline-card"><div class="card-header">Declined ${esc(fmtDate(a.dates.declined) || '')}</div>
-    <p class="plan-text">${esc(r[0])}. ${a.dates.reopenAfter ? `Try again from ${esc(fmtDate(a.dates.reopenAfter))} (the date is on the Money tab).` : 'No retry date set.'}</p></div>`;
+  return `<p class="d-note">${esc(r[0])}. ${a.dates.reopenAfter ? `Try again from ${esc(fmtDate(a.dates.reopenAfter))}.` : 'No date set to try again.'}</p>`;
 }

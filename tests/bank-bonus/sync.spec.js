@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootSynced, goTab } = require('./support/boot')
+const { bootSynced, goTab, accountPage, dialog } = require('./support/boot')
 
 // The other half of the data layer: with a token connected the app reads and
 // writes a private GitHub repo through the Contents API. Backed by the shared
@@ -18,8 +18,8 @@ test('reads the repo instead of the browser store', async ({ page }) => {
 
 test('a change is written back to the repo and survives a reload', async ({ page }) => {
   const { errors, mock } = await bootSynced(page)
-  await goTab(page, 'planned')
-  await page.getByRole('button', { name: 'Mark as opened' }).first().click()
+  await (await accountPage(page, 'Planned Provident')).getByRole('button', { name: 'Open account' }).click()
+  await dialog(page).getByRole('button', { name: 'Applied', exact: true }).click()
 
   // Committed, not just redrawn.
   await expect
@@ -27,15 +27,14 @@ test('a change is written back to the repo and survives a reload', async ({ page
       const raw = mock.readFile('db/accounts.json')
       if (!raw) return null
       const acct = JSON.parse(raw).find((a) => a.id === 'a_planned_1')
-      return acct ? acct.status : null
+      return acct ? acct.dates.applied || null : null
     })
-    .toBe('open')
+    .toMatch(/^\d{4}-\d\d-\d\d$/)
 
   // And a fresh load of the app sees it.
   await page.reload()
   await page.locator('.nav-btn[data-tab="today"]').waitFor({ state: 'visible' })
-  await goTab(page, 'active')
-  await expect(page.locator('#section-active')).toContainText('Planned Provident')
+  await expect((await accountPage(page, 'Planned Provident')).getByRole('button', { name: 'They approved me' })).toBeVisible()
   expect(errors, errors.join('\n')).toEqual([])
 })
 
@@ -58,13 +57,12 @@ test('Settings sends a test of the daily email through the data repo workflow', 
     return route.fulfill({ status: 204, body: '' })
   })
   await goTab(page, 'settings')
-  const card = page.locator('#section-settings .card').filter({ has: page.locator('.card-header', { hasText: 'Daily email' }) }).last()
-  await expect(card).toContainText('GitHub emails you a short list')
+  const card = page.locator('#set-alerts')
   await expect(page.locator('#section-settings')).not.toContainText('RSS')
   await expect(page.locator('#set_email')).toHaveCount(0)
   await card.screenshot({ path: require('path').join(__dirname, 'screenshots', 'daily-email.png') })
-  await card.getByRole('button', { name: /Send a test email/ }).click()
-  await expect(page.locator('.toast')).toContainText('Test email on its way')
+  await card.getByRole('button', { name: 'Send me a test' }).click()
+  await expect(page.locator('.toast')).toContainText('On its way')
   expect(dispatched).toEqual([{ ref: 'main', inputs: { test: 'true' } }])
   expect(errors, errors.join('\n')).toEqual([])
 })
@@ -74,7 +72,7 @@ test('without sync, Settings says to turn it on for the daily email', async ({ p
   await bootApp(page)
   await goTab(page, 'settings')
   const settings = page.locator('#section-settings')
-  await expect(settings).toContainText('Turn on GitHub sync')
+  await expect(settings).toContainText('Connect GitHub')
   await expect(settings).not.toContainText('RSS')
 })
 

@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootApp, goTab, offerCard, fixture } = require('./support/boot')
+const { bootApp, goTab, offerCard, openRow, dialog, fixture } = require('./support/boot')
 
 // Step 7 of the build (Isaiah, Dec 5): the edit screen. The bank's page comes
 // first, then the terms, a Fees card with how to get the fee waived and the
@@ -13,26 +13,28 @@ async function boot(page, offers) {
 }
 async function openEdit(page, institution) {
   await goTab(page, 'offers')
-  await offerCard(page, institution, 'Me').locator('.card-title').click()
-  const dlg = page.locator('.modal-ov:not([data-closing]) .modal-card')
-  await expect(dlg).toContainText('Edit ' + institution)
+  const d = await openRow(page, offerCard(page, institution, 'Me'))
+  await d.getByRole('button', { name: 'Edit terms' }).click()
+  const dlg = dialog(page).locator('.modal-card')
+  await expect(dlg.locator('h2')).toHaveText(institution)
   return dlg
 }
 
 test('the edit screen puts the bank page first and groups terms, fees, time and notes', async ({ page }) => {
   const { errors } = await boot(page)
   const dlg = await openEdit(page, 'Fixture Federal Credit Union')
-  await expect(dlg.locator('.edit-reviewed')).toHaveText('Not reviewed yet')
+  await expect(dlg.locator('.edit-head')).toContainText('Terms not checked yet')
   await expect(dlg.locator('.edit-card').first().locator('input')).toHaveAttribute('id', 'eo_bank')
   await expect(dlg.locator('.edit-sub')).toHaveText(['Terms', 'Getting it again', 'Fees', /^Time it takes/, 'Notes'])
   // Day counts carry a grey unit.
   await expect(dlg.locator('#eo_keepopen + .unit')).toHaveText('days')
   // No sentence on file, so no info icon.
   await expect(dlg.locator('.info-btn')).toHaveCount(0)
-  await dlg.getByRole('button', { name: 'Confirm' }).click()
-  // Confirm is a review: the header then shows the day.
+  await dlg.getByRole('button', { name: 'Save' }).click()
+  // Saving is a check: the header then shows the day.
+  await goTab(page, 'offers')
   await openEdit(page, 'Fixture Federal Credit Union')
-  await expect(dlg.locator('.edit-reviewed')).toHaveText('Reviewed 11/26/26')
+  await expect(dlg.locator('.edit-head')).toContainText('Terms checked November 26')
   expect(errors).toEqual([])
 })
 
@@ -46,7 +48,7 @@ test('a term the review read shows its sentence from the info icon', async ({ pa
   await dlg.locator('.info-btn').first().click()
   const pop = page.locator('.quote-pop:popover-open')
   await expect(pop).toContainText('Get $300 when you open a new checking account.')
-  await expect(pop).toContainText('Read 11/20/26')
+  await expect(pop).toContainText('Read November 20')
   expect(await page.locator('img[src="x"]').count()).toBe(0)
   expect(await page.evaluate(() => window.__pwned)).toBeFalsy()
   expect(errors).toEqual([])
@@ -64,7 +66,7 @@ test('a waiver row shows the fields for its type', async ({ page }) => {
   await dlg.getByRole('button', { name: 'Add another way' }).click()
   await dlg.locator('#eo_wv_type_1').selectOption('estatements')
   await dlg.locator('#eo_fee').fill('10')
-  await dlg.getByRole('button', { name: 'Confirm' }).click()
+  await dlg.getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('.toast').last()).toContainText('saved')
   const saved = (await store(page, 'offers.json')).find((o) => o.id === 'seed_test_01')
   expect(saved.fee.avoid).toEqual([{ type: 'age', kind: 'under', age: 25 }, { type: 'estatements' }])
@@ -83,7 +85,7 @@ test('time it takes adds up and your minutes are kept for this offer', async ({ 
   await expect(dlg.locator('#eo_t_purchase')).toHaveCount(0)
   await dlg.locator('#eo_t_open').fill('90')
   await expect(total).toHaveText('2 hr')
-  await dlg.getByRole('button', { name: 'Confirm' }).click()
+  await dlg.getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('.toast').last()).toContainText('saved')
   const saved = (await store(page, 'offers.json')).find((o) => o.id === 'seed_test_01')
   expect(saved.time).toEqual({ open: 90 })

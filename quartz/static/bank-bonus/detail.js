@@ -1,23 +1,22 @@
 // Bank Bonus Tracker: detail.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { STORE, accounts, config, offers, setAccounts } from './store.js';
-import { $, confirmModal, edited, fmtDate, fmtMoneyInput, modal, money, parseMoney, shiftISO, toast, todayISO, uid } from './ui.js';
-import { background, reportSaveError, saveBatch, undoable } from './sync.js';
-import { afterAccountsSaved, dateProblem, lastTab, saveAccounts, show } from './load.js';
-import { REOPEN_FROM, avoidLabel, bonusPurchases, deadlineLine, deadlinesFor, dollars, fillReopenAfter, reopenDate, reopenRule } from './rules.js';
+import { $, confirmModal, edited, fmtDate, fmtMoneyInput, foldHTML, modal, money, parseMoney, shiftISO, still, toast, todayISO, uid, who } from './ui.js';
+import { background, reportSaveError, rerenderCurrent, saveBatch, undoable } from './sync.js';
+import { beside, cameFrom, dateProblem, lastTab, openView, saveAccounts, show } from './load.js';
+import { REOPEN_FROM, closeCost, deadlinesFor, dollars, fillReopenAfter, reopenDate, reopenRule } from './rules.js';
 import { accountSteps, declineCardHTML, todoListHTML } from './steps.js';
 import { futureReminders } from './opening.js';
-import { bankPage } from './offers.js';
+import { settleRow } from './today.js';
+import { backLabel, bankPage, earnText, factsHTML, feeText, toEarn } from './offers.js';
+import { reopenWhy } from './hood.js';
 import { ddWindow, planDeposits } from './paycheck.js';
-import { backToCalendar, calReturnMonth } from './calendar.js';
 
 // --------- Account detail / edit screen ---------
 export let editingId = null;
 
 export function editAccount(accountId){
-  resetDetailView();   // an account always opens on To do
-  editingId = accountId;
-  show('detail');
+  openView({kind: 'account', id: accountId});
 }
 
 // Read the fields that were changed back into the account, so edits are never
@@ -58,234 +57,137 @@ export function captureFields(){
 }
 
 // The account page (Isaiah, Dec 6: built from the whiteboard mockup). The
-// summary, Transfer money and Close account stay on top; the checklist opens
-// first; terms are read-only behind their own tab until Edit; rare and risky
-// actions sit in the More menu. Every field saves as it changes (autosaveDetail).
-let detailTab = 'todo', editTerms = false, addingRem = false, addingDD = false;
-function resetDetailView(){ detailTab = 'todo'; editTerms = false; addingRem = false; addingDD = false; }
-
-const ICON = {
-  back: '<path d="M15 6l-6 6 6 6"/>',
-  ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
-  more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
-  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
-  transfer: '<path d="M4 8h14l-3-3M20 16H6l3 3"/>',
-  close: '<path d="M4 7h16M6 7l1 13h10l1-13M9 11v5M15 11v5"/>',
-  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
-};
-const ic = (k, n = 20) => `<svg viewBox="0 0 24 24" width="${n}" height="${n}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
-
-// Whole dollars drop the cents ($5, not $5.00); $4.95 stays as it is.
-const cash = n => money(n).replace(/\.00$/, '');
+// summary and the main buttons stay on top; the checklist opens first; terms
+// are read-only behind their own tab; rare and risky actions sit under More.
+let detailTab = 'todo';
+export function resetDetailView(){ detailTab = 'todo'; }
 
 function headSub(a){
-  const d = a.dates || {};
-  const who = a.person ? esc(a.person) + ' · ' : '';
-  if(a.status === 'closed') return who + (d.closed ? 'closed ' + esc(fmtDate(d.closed)) : 'closed');
-  if(a.status === 'declined') return who + (d.declined ? 'declined ' + esc(fmtDate(d.declined)) : 'declined');
-  if(d.opened) return who + 'opened ' + esc(fmtDate(d.opened));
-  if(d.applied) return who + 'applied ' + esc(fmtDate(d.applied));
-  return who + (d.plannedOpen ? 'planned for ' + esc(fmtDate(d.plannedOpen)) : 'not opened yet');
-}
-
-// Money the account's terms say, in words (the Fees card and the Terms tab).
-function monthlyFeeText(a){
-  const f = a.fee || {};
-  if(f.monthly == null) return a.avoidFees ? a.avoidFees : 'Not on file';
-  if(f.monthly === 0) return 'None';
-  const w = (f.avoid || []).find(x => x && x.type);
-  return `${cash(f.monthly)} a month${w ? ', waived by ' + avoidLabel(w) : ''}${f.graceMonths ? ` (none the first ${f.graceMonths} months)` : ''}`;
+  const d = a.dates || {}, at = (k, w) => d[k] ? `${w} ${fmtDate(d[k])}` : '';
+  if(a.status === 'closed') return at('closed', 'Closed') || 'Closed';
+  if(a.status === 'declined') return at('declined', 'Declined') || 'Declined';
+  return at('opened', 'Opened') || (d.applied ? at('applied', 'Applied') + ', waiting to hear' : at('plannedOpen', 'Planned for') || 'Planned, no date yet');
 }
 function earlyFeeText(a){
   const f = a.fee || {};
   if(f.earlyCloseFee == null) return 'Not on file';
   if(!f.earlyCloseFee) return 'None';
   const until = a.dates.opened && f.earlyCloseDays ? shiftISO(a.dates.opened, f.earlyCloseDays) : null;
-  if(until) return `${cash(f.earlyCloseFee)} until ${fmtDate(until)}`;
-  return `${cash(f.earlyCloseFee)}${f.earlyCloseDays ? ` within ${f.earlyCloseDays} days` : ''}`;
+  return `${money(f.earlyCloseFee)}${until ? ` if closed before ${fmtDate(until)}` : f.earlyCloseDays ? ` if closed within ${f.earlyCloseDays} days` : ''}`;
 }
 function reopenText(a){
-  const rule = reopenRule(a);
+  const rule = reopenRule(a), on = reopenDate(a);
   if(rule === 'once') return 'Only once';
-  if(rule !== 'wait') return 'Not on file';
-  const from = {closed: 'closing', opened: 'opening'}[a.reopenFrom] || 'the bonus pays';
-  return a.monthsTillReopen ? `${a.monthsTillReopen} months after ${from}` : 'Yes, after a wait';
+  return `${rule === 'wait' ? 'Yes, ' + reopenWhy(a) : on ? '' : 'Not on file'}${on ? `${rule === 'wait' ? ', from ' : 'From '}${fmtDate(on)}` : ''}`;
 }
 
 function summaryHTML(a){
-  const d = a.dates || {};
-  const pill = `<span class="pill pill-${esc(a.status === 'declined' ? 'closed' : a.status)}">${esc(a.status)}</span>`;
-  let html = `<div class="acct-bonus"><div><b>${a.bonus ? esc(dollars(a.bonus)) : '$—'}</b> <span>bonus</span></div>${pill}</div>`;
-  const total = a.directDepositTotal || 0;
-  if(total > 0 && !d.bonusPaidOut && (a.status === 'open' || a.status === 'planned')){
+  const d = a.dates || {}, total = a.directDepositTotal || 0, live = a.status === 'open' || a.status === 'planned';
+  const steps = accountSteps(a), at = id => (steps.find(x => x.id === id) || {}).due, dl = deadlinesFor(a);
+  let html = '';
+  if(total > 0 && live && !d.bonusPaidOut){
     const landed = (a.ddPlan || []).filter(x => x.received).reduce((t, x) => t + (x.amount || 0), 0);
-    const due = deadlinesFor(a).reqDue;
-    const pct = Math.min(100, Math.round(100 * landed / total));
-    html += `<div class="acct-dd"><div class="acct-line"><span>Direct deposit</span><span><b>${esc(dollars(landed))}</b> of ${esc(dollars(total))}${due ? ' · by ' + esc(fmtDate(due)) : ''}</span></div>
-      <div class="prog" role="progressbar" aria-label="Direct deposit landed" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${landed}"><i style="width:${pct}%;background:var(--accent)"></i></div></div>`;
+    html += `<div class="d-line"><span>${esc(dollars(landed))} of ${esc(dollars(total))} in direct deposit</span><span class="soft">${dl.reqDue ? 'by ' + esc(fmtDate(dl.reqDue)) : ''}</span></div>
+      <div class="prog" role="progressbar" aria-label="Direct deposit landed" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${landed}"><i style="width:${Math.min(100, Math.round(100 * landed / total))}%"></i></div>`;
   }
-  const steps = accountSteps(a), at = id => steps.find(x => x.id === id);
-  const left = d.bonusPaidOut ? 'Bonus paid ' + fmtDate(d.bonusPaidOut)
-    : at('bonus') && at('bonus').due ? 'Bonus expected by ' + fmtDate(at('bonus').due) : '';
-  const right = a.status === 'closed' ? (d.closed ? 'Closed ' + fmtDate(d.closed) : '')
-    : at('close') && at('close').due ? 'Close from ' + fmtDate(at('close').due) : '';
-  if(left || right) html += `<div class="acct-line acct-dim"><span>${esc(left)}</span><span>${esc(right)}</span></div>`;
-  if(a.status === 'closed'){ const r = reopenDate(a); if(r) html += `<div class="acct-line acct-dim"><span>Get it again from ${esc(fmtDate(r))}</span></div>`; }
+  const left = d.bonusPaidOut ? `Bonus paid ${fmtDate(d.bonusPaidOut)}` : a.status === 'open' && at('bonus') ? `Bonus due by ${fmtDate(at('bonus'))}` : '';
+  const cost = closeCost(a);
+  const right = a.status === 'open' && at('close') ? (at('close') <= todayISO() && !cost ? 'Free to close now' : `Free to close ${fmtDate(at('close'))}`) : '';
+  if(left || right) html += `<div class="d-line"><span${d.bonusPaidOut ? ' class="good"' : ''}>${esc(left)}</span><span class="soft">${esc(right)}</span></div>`;
+  if(a.status === 'open' && dl.minBalUntil && dl.minBalUntil >= todayISO()) html += `<div class="d-line"><span>Keep ${esc(dollars(a.minBalance))} in it until ${esc(fmtDate(dl.minBalUntil))}</span></div>`;
   return html;
 }
-
-function line(label, val, muted){
-  return `<div class="acct-row"><span>${esc(label)}</span><span class="acct-val${muted ? ' acct-dim' : ''}">${esc(val)}</span></div>`;
-}
-const nf = v => v === 'Not on file' || v === 'None' || v === 'Not yet';
+export function drawSummary(a){ const e = $('#d_summary'); if(e && editingId === a.id) e.innerHTML = summaryHTML(a); }
 
 function todoTab(a){
-  let html = declineCardHTML(a) + todoListHTML(a);
-  html += `<div class="card acct-card"><div class="acct-sec acct-sec-row"><span>Your reminders</span><button class="sec small" data-action="toggleAddReminder">${addingRem ? 'Cancel' : 'Add'}</button></div>`;
-  if(addingRem) html += `<div class="row acct-add">
-      <input type="date" id="d_new_rem_date" aria-label="Reminder date">
-      <input type="text" id="d_new_rem_note" placeholder="What to do" aria-label="Reminder note" style="flex:1">
-      <button data-action="addReminder">Add</button></div>`;
-  if(!a.reminders.length && !addingRem) html += '<div class="acct-empty">None yet.</div>';
-  a.reminders.forEach(r => {
-    html += `<div class="acct-row reminder-item">
-      <label class="acct-rem"><input type="checkbox" class="checkbox" ${r.done ? 'checked' : ''} data-change="toggleReminderDetail" data-a1="${esc(r.id)}">
-      <span style="${r.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(r.note)}</span></label>
-      <span class="acct-rem-end"><span class="reminder-date">${esc(fmtDate(r.date))}</span><button class="sec small" data-action="deleteReminder" data-a1="${esc(r.id)}" aria-label="Delete reminder: ${esc(r.note)}">×</button></span>
-    </div>`;
-  });
-  return html + '</div>';
+  const mine = (a.reminders || []).slice().sort((x, y) => (x.done ? 1 : 0) - (y.done ? 1 : 0) || String(x.date).localeCompare(String(y.date)));
+  return `${declineCardHTML(a)}<div class="d-block">${todoListHTML(a)}</div>
+    <div class="d-block"><div class="head"><h2>Your reminders</h2><button class="link" data-action="newReminder">Add</button></div>
+    ${mine.map(r => `<div class="step-row reminder-item${r.done ? ' step-done' : ''}"><button class="step-check${r.done ? ' on' : ''}" data-action="toggleReminderDetail" data-a1="${esc(r.id)}" aria-label="${r.done ? 'Not done' : 'Done'}: ${esc(r.note)}">${r.done ? '✓' : ''}</button>
+      <div class="step-text"><span class="step-label">${esc(r.note)}</span><span class="step-when">${esc(fmtDate(r.date))}</span></div>
+      <button class="x-btn" data-action="deleteReminder" data-a1="${esc(r.id)}" aria-label="Delete reminder: ${esc(r.note)}">×</button></div>`).join('') || '<p class="empty">None yet.</p>'}</div>`;
 }
 
 function moneyTab(a){
-  const dat = (id, label, val) =>
-    `<div class="acct-row"><label for="${id}">${label}</label><input type="date" id="${id}" value="${esc(val || '')}" data-change="autosaveDetail"></div>`;
-  const total = a.directDepositTotal || 0;
-  let html = `<div class="card acct-card dd-card"><div class="acct-sec acct-sec-row"><span>Direct deposits</span>${total > 0 ? '<button class="sec small" data-action="suggestDD">Plan for me</button>' : ''}</div>`;
-  if(!a.ddPlan.length) html += `<div class="acct-empty">${total > 0 ? `None planned yet. The bonus needs ${esc(dollars(total))}.` : 'This bonus needs no direct deposit.'}</div>`;
-  a.ddPlan.forEach((dd, i) => {
-    const state = dd.received ? 'landed' : dd.auto ? 'suggested' : 'planned';
-    html += `<div class="acct-row reminder-item"><span>${esc(fmtDate(dd.payrollDate))}</span>
-      <span class="acct-rem-end"><span class="acct-val">${esc(cash(dd.amount))} · ${state}</span><button class="sec small" data-action="deleteDD" data-a1="${i}" aria-label="Remove the ${esc(fmtDate(dd.payrollDate))} deposit">×</button></span></div>`;
-  });
-  if(addingDD) html += `<div class="row acct-add">
-      <input type="date" id="d_new_dd_date" aria-label="Payday">
-      <div class="money-field" style="flex:1;min-width:120px"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="d_new_dd_amount" placeholder="Amount" aria-label="Amount" data-blur="reformatMoney"></div>
-      <button data-action="addDD">Add</button></div>`;
-  html += `<button class="acct-link-btn" data-action="toggleAddDD">${addingDD ? 'Cancel' : 'Add a deposit'}</button>`;
-  if(total > 0) html += `<div class="acct-hint">Plan for me starts on the first payday ${esc(String((config.paycheck || {}).ddClearDays ?? 21))} days after opening, ends by the deadline and uses only what's left of each paycheck. Deposits you add by hand stay put.</div>`;
-  html += '</div>';
-  const mf = monthlyFeeText(a), ef = earlyFeeText(a);
-  html += `<div class="card acct-card"><div class="acct-sec">Fees</div>${line('Monthly fee', mf, nf(mf))}${line('Early closing fee', ef, nf(ef))}</div>`;
-  html += `<div class="card acct-card"><div class="acct-sec">Dates</div>
-    ${a.status === 'planned' ? dat('d_date_plannedOpen', 'Planned open', a.dates.plannedOpen) : ''}
-    ${dat('d_date_opened', 'Opened', a.dates.opened)}${dat('d_date_firstDD', 'First deposit', a.dates.firstDD)}
-    ${dat('d_date_bonusPaidOut', 'Bonus paid', a.dates.bonusPaidOut)}${dat('d_date_closed', 'Closed', a.dates.closed)}
-    ${dat('d_date_reopenAfter', 'Get it again from', a.dates.reopenAfter)}
-    ${deadlineLine(a)}</div>`;
-  return html;
-}
-
-function termsEditHTML(a){
-  const peopleOpts = (config.people || []).map(p =>
-    `<option value="${esc(p)}" ${p === a.person ? 'selected' : ''}>${esc(p)}</option>`).join('');
-  const statusOpts = ['planned','open','closed','declined'].map(s =>
-    `<option value="${s}" ${s === a.status ? 'selected' : ''}>${s}</option>`).join('')
-    + `<option value="move_offers">→ Move to Offers backlog</option>`;
-  const num = (id, label, val) =>
-    `<div class="row-item"><div class="label">${label}</div><input type="number" id="${id}" value="${val == null ? '' : val}" step="0.01" data-change="autosaveDetail"></div>`;
-  const txt = (id, label, val) =>
-    `<div class="row-item"><div class="label">${label}</div><input type="text" id="${id}" value="${esc(val == null ? '' : val)}" data-change="autosaveDetail"></div>`;
-  const mon = (id, label, val) =>
-    `<div class="row-item"><div class="label">${label}</div><div class="money-field"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="${id}" value="${fmtMoneyInput(val)}" data-blur="reformatMoney" data-change="autosaveDetail"></div></div>`;
-  return `<div class="card terms-edit">
-      <div class="row">${txt('d_institution','Institution', a.institution)}
-        <div class="row-item"><div class="label">Person</div><select id="d_person" data-change="autosaveDetail">${peopleOpts}</select></div>
-        <div class="row-item"><div class="label">Status</div><select id="d_status" data-change="onStatusSelectChange">${statusOpts}</select></div>
-      </div>
-      <div class="row">${mon('d_bonus','Bonus', a.bonus)}${mon('d_referralValue','Referral', a.referralValue)}${mon('d_directDepositTotal','DD Total', a.directDepositTotal)}</div>
-      <div class="row">${num('d_nbDeposits','# Deposits', a.nbDeposits)}${mon('d_minBalance','Min Balance', a.minBalance)}${num('d_minBalDays','Min Bal Days', a.minBalDays)}</div>
-      <div class="row">${num('d_daysToCompleteReq','Days to Complete Req', a.daysToCompleteReq)}${txt('d_bonusTiming','Bonus Timing', a.bonusTiming)}</div>
-      <div class="row">
-        <div class="row-item"><div class="label">Get it again?</div><select id="d_reopenRule" data-change="autosaveDetail">${[['', 'Not on file'], ['wait', 'Yes, after a wait'], ['once', 'No, only once']].map(([v, l]) => `<option value="${v}"${(reopenRule(a) || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
-        ${num('d_monthsTillReopen','Months till Reopen', a.monthsTillReopen)}
-        <div class="row-item"><div class="label">Counted from</div><select id="d_reopenFrom" data-change="autosaveDetail">${Object.entries(REOPEN_FROM).map(([v, l]) => `<option value="${v}"${(a.reopenFrom || 'paid') === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
-      </div>
-      <div class="row">${txt('d_avoidFees','Avoid Fees', a.avoidFees)}</div>
-      <div class="row"><div class="row-item"><div class="label">Additional Requirements</div><textarea id="d_additionalRequirements" rows="2" style="width:100%" data-change="autosaveDetail">${esc(a.additionalRequirements || '')}</textarea></div></div>
-    </div>`;
+  const total = a.directDepositTotal || 0, today = todayISO();
+  const dat = (k, label) => `<div class="field"><label for="d_date_${k}">${label}</label><input type="date" id="d_date_${k}" value="${esc(a.dates[k] || '')}" data-change="autosaveDetail"></div>`;
+  return `<div class="d-block"><div class="head"><h2>Direct deposits</h2><span>${total > 0 && a.status !== 'closed' ? '<button class="link" data-action="suggestDD">Plan them for me</button>' : ''}</span></div>
+    ${a.ddPlan.map((x, i) => `<div class="step-row reminder-item"><div class="step-text">${esc(fmtDate(x.payrollDate))}<span class="step-when">${x.received ? 'Landed' : x.payrollDate < today ? 'Not checked off yet' : x.auto ? 'Planned for you' : 'Added by you'}</span></div>
+      <span class="amt">${esc(money(x.amount))}</span><button class="x-btn" data-action="deleteDD" data-a1="${i}" aria-label="Remove the ${esc(fmtDate(x.payrollDate))} deposit">×</button></div>`).join('')
+      || `<p class="empty">${total > 0 ? `None planned yet. The bonus needs ${esc(dollars(total))}.` : 'This bonus needs no direct deposit.'}</p>`}
+    <button class="link" data-action="newDD">Add a deposit</button></div>
+    <div class="d-block"><h2>Dates</h2>${a.status === 'planned' ? dat('plannedOpen', 'Open on') : ''}${dat('opened', 'Opened')}${dat('firstDD', 'First deposit')}${dat('bonusPaidOut', 'Bonus paid')}${dat('closed', 'Closed')}${dat('reopenAfter', 'Get it again from')}</div>`;
 }
 
 function termsTab(a, page){
-  const set = a.dates.opened ? `Set when you opened it on ${fmtDate(a.dates.opened)}` : 'Copied from the offer';
-  let html = `<div class="acct-lock">${ic('lock')}<div>${editTerms ? 'Editing the terms. Changes save as you go.' : esc(set)}</div>
-    <button class="sec small" data-action="editDetailTerms">${editTerms ? 'Done' : 'Edit'}</button></div>`;
-  if(editTerms) html += termsEditHTML(a);
-  else {
-    const dd = a.directDepositTotal || 0, nb = a.nbDeposits || 0, days = a.daysToCompleteReq;
-    const purch = bonusPurchases(a).count;
-    const rows = [
-      ['Bonus', (a.bonus ? dollars(a.bonus) : 'Not on file') + (a.referralValue ? ` (plus ${dollars(a.referralValue)} referral)` : '')],
-      ['Direct deposit', dd ? `${dollars(dd)}${nb > 1 ? ` over ${nb} deposits` : ''}${days ? ` in ${days} days` : ''}` : 'None'],
-      ['Debit purchases', purch ? String(purch) : 'None'],
-      ['Minimum balance', a.minBalance ? `${dollars(a.minBalance)}${a.minBalDays ? ` for ${a.minBalDays} days` : ''}` : 'None'],
-      ['Monthly fee', monthlyFeeText(a)],
-      ['Early closing fee', earlyFeeText(a)],
-      ['Bonus posts', a.bonusTiming || 'Not on file'],
-      ['Get it again', reopenText(a)],
-    ];
-    if(a.additionalRequirements) rows.push(['Other requirements', a.additionalRequirements]);
-    html += `<div class="card acct-card terms-list">${rows.map(([l, v]) => line(l, v, nf(v))).join('')}</div>`;
-  }
-  if(page) html += `<a class="card acct-card acct-page-link" href="${esc(page)}" target="_blank" rel="noopener noreferrer"><span>${esc(a.institution)}'s offer page</span>${ic('ext', 18)}</a>`;
-  html += `<div class="card acct-card"><div class="acct-sec"><label for="d_notes">Notes</label></div>
-    <textarea id="d_notes" rows="3" style="width:100%" placeholder="None yet" data-change="autosaveDetail">${esc(a.notes || '')}</textarea></div>`;
-  return html;
+  const o = offers.find(x => x.id === a.offerId), days = a.daysToCompleteReq;
+  // Accounts made before research notes stayed with the offer carry a copy of
+  // them. That copy isn't shown as his own note.
+  const copied = o && a.notes && a.notes === o.notes, research = o && o.notes;
+  return `<div class="d-block"><div class="head"><h2>Terms</h2><button class="link" data-action="editDetailTerms">Edit terms</button></div>
+    ${factsHTML([['To earn it', toEarn(a) || 'Not on file'],
+      days ? ['Time to do it', `${days} days from opening`] : null,
+      a.referralValue ? ['Referral', dollars(a.referralValue)] : null,
+      ['Bonus arrives', a.bonusTiming], ['Monthly fee', feeText(a)], ['Early closing fee', earlyFeeText(a)], ['Get it again', reopenText(a)],
+      page ? ["Bank's page", `<a href="${esc(page)}" target="_blank" rel="noopener noreferrer">${esc(a.institution)} offer</a>`, true] : null])}
+    ${research ? foldHTML('research', 'Research notes', '', `<div class="prose">${esc(o.notes)}</div>`) : ''}</div>
+    <div class="d-block"><h2><label for="d_notes">Your notes</label></h2><textarea id="d_notes" rows="4" placeholder="Anything worth keeping about this account" data-change="autosaveDetail">${esc(copied ? '' : a.notes || '')}</textarea></div>`;
+}
+// The terms, as a form. Each field saves as it changes.
+export async function editDetailTerms(){
+  const a = accounts.find(x => x.id === editingId);
+  if(!a) return;
+  const wrap = (id, label, input) => `<div class="row-item"><label class="label" for="${id}">${label}</label>${input}</div>`;
+  const num = (id, label, val, unit) => wrap(id, label, `<div class="unit-field"><input type="number" inputmode="numeric" min="0" id="${id}" value="${val == null ? '' : esc(String(val))}" data-change="autosaveDetail"><span class="unit">${unit}</span></div>`);
+  const txt = (id, label, val) => wrap(id, label, `<input type="text" id="${id}" value="${esc(val == null ? '' : val)}" data-change="autosaveDetail">`);
+  const mon = (id, label, val) => wrap(id, label, `<div class="money-field"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="${id}" value="${fmtMoneyInput(val)}" data-blur="reformatMoney" data-change="autosaveDetail"></div>`);
+  const sel = (id, label, opts, now) => wrap(id, label, `<select id="${id}" data-change="autosaveDetail">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === now ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`);
+  const people = [...new Set([...(config.people || []), a.person].filter(Boolean))];
+  await modal(`<h2>${esc(a.institution)}'s terms</h2><p class="soft">Changes save as you go. They only change this account.</p>
+    <div class="terms-edit">
+    <div class="row">${txt('d_institution', 'Bank', a.institution)}${sel('d_person', 'Whose', people.map(p => [p, p]), a.person)}</div>
+    <div class="row">${sel('d_status', 'It\'s', [['planned', 'Planned'], ['open', 'Open'], ['closed', 'Closed'], ['declined', 'Declined']], a.status)}${mon('d_bonus', 'Bonus', a.bonus)}</div>
+    <div class="row">${mon('d_directDepositTotal', 'Direct deposit it needs', a.directDepositTotal)}${num('d_nbDeposits', 'Number of deposits', a.nbDeposits, 'deposits')}</div>
+    <div class="row">${num('d_daysToCompleteReq', 'Time to do it', a.daysToCompleteReq, 'days')}${txt('d_bonusTiming', 'Bonus arrives', a.bonusTiming)}</div>
+    <div class="row">${mon('d_minBalance', 'Minimum balance', a.minBalance)}${num('d_minBalDays', 'Kept for', a.minBalDays, 'days')}</div>
+    <div class="row">${sel('d_reopenRule', 'Get it again?', [['', 'Not on file'], ['wait', 'Yes, after a wait'], ['once', 'No, only once']], reopenRule(a) || '')}${num('d_monthsTillReopen', 'Wait', a.monthsTillReopen, 'months')}</div>
+    <div class="row">${sel('d_reopenFrom', 'Wait counted from', Object.entries(REOPEN_FROM), a.reopenFrom || 'paid')}${mon('d_referralValue', 'Referral bonus', a.referralValue)}</div>
+    <div class="row">${txt('d_avoidFees', 'Fee notes', a.avoidFees)}</div>
+    <div class="row">${wrap('d_additionalRequirements', 'Other requirements', `<textarea id="d_additionalRequirements" rows="2" data-change="autosaveDetail">${esc(a.additionalRequirements || '')}</textarea>`)}</div></div>
+    <div class="m-foot"><button data-mval="done">Done</button></div>`);
+  // A field still being typed in when it closed (Esc) is read here.
+  if(captureFields()) background(saveAccounts('Update account: ' + a.institution));
+  rerenderCurrent();
 }
 
 export function render_detail(){
   const section = $('#section-detail');
   const a = accounts.find(x => x.id === editingId);
-  if(!a) { section.innerHTML = '<div class="empty">Account not found.</div>'; return; }
+  if(!a){ section.innerHTML = '<p class="empty">This account was deleted.</p>'; return; }
 
-  // Backfill new fields on older records
+  // Fields older records don't have.
   if(a.dates.plannedOpen === undefined) a.dates.plannedOpen = null;
   if(!a.tasks) a.tasks = {};
   if(!a.reminders) a.reminders = [];
   if(!a.ddPlan) a.ddPlan = [];
 
-  let backLabel = 'Back';
-  if(calReturnMonth || lastTab === 'calendar') backLabel = 'Back to Calendar';
-  else if(lastTab === 'today') backLabel = 'Back to Today';
-  else if(lastTab === 'active') backLabel = 'Back to Accounts';
-  else if(lastTab === 'planned') backLabel = 'Back to Planned';
-  const backFn = calReturnMonth ? 'backToCalendar' : 'backFromDetail';
-
-  // The account keeps its own copy of the offer's terms; the bank page falls
-  // back to the offer's for accounts made before the link was copied over.
-  const page = bankPage(a) || bankPage(offers.find(o => o.id === a.offerId));
+  const o = offers.find(x => x.id === a.offerId), page = bankPage(a) || bankPage(o), id = esc(a.id), moved = (a.stepsDone || {}).moveOut;
   let buttons = '';
-  if(a.status === 'planned') buttons = `<button data-action="markStep" data-a1="${esc(a.id)}" data-a2="open">Mark opened</button>
-    <button class="sec" data-action="markDeclined">Declined</button>`;
-  else if(a.status === 'open'){
-    const moved = (a.stepsDone || {}).moveOut;
-    buttons = `${moved ? `<span class="acct-moved">Money moved ${esc(fmtDate(moved))}</span>` : `<button class="sec" data-action="transferMoney">${ic('transfer')}Transfer money</button>`}
-      <button class="sec" data-action="closeAccountDetail">${ic('close')}Close account</button>`;
-  }
-  const tab = (id, label) => `<button class="chip${detailTab === id ? ' active' : ''}" role="tab" aria-selected="${detailTab === id}" data-action="detailTab" data-a1="${id}">${label}</button>`;
-  let html = `
-    <div class="detail-back-bar acct-head">
-      <button class="icon-btn" data-action="${backFn}" aria-label="${backLabel}" title="${backLabel}">${ic('back')}</button>
-      <div class="acct-title"><div class="acct-name">${esc(a.institution)}</div><div class="acct-sub">${headSub(a)} <span id="d_saved" class="acct-saved" aria-live="polite"></span></div></div>
-      ${page ? `<a class="icon-btn detail-bank-link" href="${esc(page)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(a.institution)}'s offer page" title="Offer page">${ic('ext')}</a>` : ''}
-      <button class="icon-btn" data-action="detailMore" aria-label="More" title="More">${ic('more')}</button>
-    </div>
-    <div class="card acct-summary" id="d_summary">${summaryHTML(a)}</div>
-    ${buttons ? `<div class="acct-actions">${buttons}</div>` : ''}
-    <div class="chips acct-tabs" role="tablist">${tab('todo', 'To do')}${tab('money', 'Money')}${tab('terms', 'Terms')}</div>
-  `;
-  html += detailTab === 'money' ? moneyTab(a) : detailTab === 'terms' ? termsTab(a, page) : todoTab(a);
-  section.innerHTML = html;
+  if(a.status === 'planned') buttons = a.dates.applied
+    ? `<button data-action="approveApplied" data-a1="${id}">They approved me</button><button class="sec" data-action="declineApplied" data-a1="${id}">Declined</button>`
+    : `<button data-action="openPlanned" data-a1="${id}">Open account</button><button class="sec" data-action="movePlanned" data-a1="${id}">Move date</button>`;
+  else if(a.status === 'open') buttons = `<button class="sec" data-action="transferMoney"${moved ? ' disabled' : ''}>Money moved</button><button class="sec" data-action="closeAccount" data-a1="${id}">Close account</button>`;
+  const tab = (t, label) => `<button class="${detailTab === t ? 'active' : ''}" role="tab" aria-selected="${detailTab === t}" data-action="detailTab" data-a1="${t}">${still(label)}</button>`;
+  const need = earnText(a), paid = a.dates.bonusPaidOut, ends = a.status === 'planned' && !a.dates.applied && o && o.expires;
+  section.innerHTML = `<div class="back-bar"><button class="back" data-action="backFromDetail"><span aria-hidden="true">‹</span>${esc(cameFrom ? 'Your plan' : backLabel())}</button></div>
+    <div class="d-head"><h1>${esc(a.institution)}</h1><span>${who(a.person)}</span></div>
+    <div class="amt d-amt">${a.bonus ? esc(money(a.bonus)) : 'No bonus'}</div>
+    <div class="d-sub">${need && !paid ? `after ${esc(need)}` : ''}</div>
+    <div class="d-line soft"><span>${esc(headSub(a))}</span>${ends ? `<span class="${ends < (a.dates.plannedOpen || todayISO()) || ends < shiftISO(todayISO(), 14) ? 'late' : ''}">Offer end${ends < todayISO() ? 'ed' : 's'} ${esc(fmtDate(ends))}</span>` : `<span id="d_saved" aria-live="polite"></span>`}</div>
+    <div id="d_summary">${summaryHTML(a)}</div>
+    <div class="d-btns">${buttons}<button class="sec more-btn" data-action="detailMore">More</button></div>
+    <div class="seg" role="tablist">${tab('todo', 'To do')}${tab('money', 'Money')}${tab('terms', 'Terms')}</div>
+    ${detailTab === 'money' ? moneyTab(a) : detailTab === 'terms' ? termsTab(a, page) : todoTab(a)}`;
 }
 
 // ---- Account page controls ----
@@ -294,230 +196,162 @@ export function setDetailTab(t){
   detailTab = t === 'money' || t === 'terms' ? t : 'todo';
   render_detail();
 }
-export function toggleEditTerms(){
-  captureFields();
-  editTerms = !editTerms;
-  render_detail();
-}
-export function toggleAddReminder(){ captureFields(); addingRem = !addingRem; render_detail(); if(addingRem){ const f = $('#d_new_rem_note'); if(f) f.focus(); } }
-export function toggleAddDD(){ captureFields(); addingDD = !addingDD; render_detail(); if(addingDD){ const f = $('#d_new_dd_date'); if(f) f.focus(); } }
 
 // Fields save as they change: no Save button. The header says when it's done.
-function savedNote(t){ const e = $('#d_saved'); if(e) e.textContent = t ? '· ' + t : ''; }
+function savedNote(t){ const e = $('#d_saved'); if(e) e.textContent = t; }
 export function autosaveDetail(){
   if(!captureFields()) return;
   const a = accounts.find(x => x.id === editingId);
   if(!a) return;
-  savedNote('Saving…');
+  savedNote('Saving');
   return saveAccounts('Update account: ' + a.institution).then(r => {
     savedNote(r === 'waiting' ? 'Kept on this device' : 'Saved');
-    const s = $('#d_summary');
-    if(s && editingId === a.id) s.innerHTML = summaryHTML(a);
+    drawSummary(a);
   }, e => { savedNote('Not saved'); reportSaveError(e); });
 }
 
-// The More menu: rarer and riskier actions.
+// More: rarer and riskier actions.
 export async function detailMore(){
   const a = accounts.find(x => x.id === editingId);
   if(!a) return;
-  const canDate = a.status === 'open' && a.dates.opened;
-  const v = await modal(`<div class="more-sheet" aria-label="More for ${esc(a.institution)}">
+  const v = await modal(`<h2>${esc(a.institution)}</h2><div class="pick">
     <button class="sec" data-mval="terms">Edit terms</button>
-    ${canDate ? '<button class="sec" data-mval="dates">Change step dates</button>' : ''}
+    ${a.status === 'open' && a.dates.opened ? '<button class="sec" data-mval="dates">Change what\'s ahead</button>' : ''}
+    ${a.status === 'closed' ? '<button class="sec" data-mval="reopen">It\'s still open</button>' : ''}
     <button class="sec" data-mval="offers">Move back to Offers</button>
-    <button class="sec more-danger" data-mval="delete">Delete this account</button></div>`);
-  if(v === 'terms'){ captureFields(); detailTab = 'terms'; editTerms = true; render_detail(); }
-  else if(v === 'dates') { captureFields(); await futureReminders(a.id); }
-  else if(v === 'offers') await moveToOffers();
+    <button class="sec bad" data-mval="delete">Delete this account</button></div>`);
+  captureFields();
+  if(v === 'terms') await editDetailTerms();
+  else if(v === 'dates') await futureReminders(a.id);
+  else if(v === 'reopen'){ undoable(['db/accounts.json'], 'Still open: ' + a.institution, a.institution + ' is open again', () => { a.status = 'open'; a.dates.closed = null; fillReopenAfter(a); }); rerenderCurrent(); }
+  else if(v === 'offers') moveToOffers();
   else if(v === 'delete') await deleteAccountDetail();
 }
 
-// Transfer money: records the money as moved to the main bank account (the
-// transfer step), so the checklist and Today move on. The bank does the moving.
-export async function transferMoney(){
+// The money is back in the main bank account, so the checklist and Today move
+// on. The bank does the moving; this only records it.
+export function transferMoney(){
   captureFields();
   const a = accounts.find(x => x.id === editingId);
   if(!a) return;
-  a.stepsDone = {...(a.stepsDone || {}), moveOut: todayISO()};
+  undoable(['db/accounts.json'], 'Money moved: ' + a.institution, 'Marked the money as moved out of ' + a.institution, () => { a.stepsDone = {...(a.stepsDone || {}), moveOut: todayISO()}; });
   render_detail();
-  toast('Marked the money as moved out of ' + a.institution);
-  background(saveAccounts('Money moved: ' + a.institution));
 }
 
 export function backFromDetail(){
-  captureFields();
-  background(saveAccounts('Update account'));
-  editingId = null;
+  if(editingId){ captureFields(); background(saveAccounts('Update account')); }
+  if(cameFrom) return openView(cameFrom);
   show(lastTab);
 }
 
-// Redraw at once and save in the background: a failed save puts the screen
-// back to what is saved and says so.
-export function persistDetail(msg){
+// Something on this account changed, with Undo.
+function changeHere(message, label, change){
+  captureFields();
+  const a = accounts.find(x => x.id === editingId);
+  if(!a) return;
+  undoable(['db/accounts.json'], message + ': ' + a.institution, label, () => change(a));
   render_detail();
-  background(saveAccounts(msg));
 }
-
-export async function toggleTask(key){
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
-  a.tasks[key] = !a.tasks[key];
-  await persistDetail('Update task');
+export function toggleReminderDetail(remId){
+  const a = accounts.find(x => x.id === editingId), r = a && (a.reminders || []).find(x => x.id === remId);
+  if(r) changeHere('Toggle reminder', r.done ? 'Back on your list' : 'Reminder done', () => { r.done = !r.done; });
 }
-
-export async function toggleReminderDetail(remId){
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  const r = a && a.reminders.find(x => x.id === remId);
-  if(!r) return;
-  r.done = !r.done;
-  await persistDetail('Toggle reminder');
+export function deleteReminder(remId){ changeHere('Delete reminder', 'Reminder deleted', a => { a.reminders = a.reminders.filter(x => x.id !== remId); }); }
+export function deleteDD(index){ changeHere('Delete DD entry', 'Deposit removed', a => { a.ddPlan.splice(index, 1); }); }
+export async function newReminder(){
+  const v = await modal(`<h2>Add a reminder</h2>
+    <div class="row"><div class="row-item"><label class="label" for="d_new_rem_note">What to do</label><input type="text" id="d_new_rem_note" autofocus></div></div>
+    <div class="row"><div class="row-item"><label class="label" for="d_new_rem_date">On</label><input type="date" id="d_new_rem_date" value="${esc(shiftISO(todayISO(), 1))}"></div></div>
+    <div class="btns"><button class="sec" data-mcancel>Cancel</button><button data-mval="save">Add</button></div>`);
+  if(v !== 'save') return;
+  const date = $('#d_new_rem_date').value, note = $('#d_new_rem_note').value.trim();
+  if(!date || !note){ toast('A reminder needs a date and a note'); return; }
+  changeHere('Add reminder', `You'll be reminded ${fmtDate(date)}`, a => { a.reminders.push({id: uid('r'), date, note, done: false}); });
 }
-
-export async function deleteReminder(remId){
-  if(!await confirmModal('Delete this reminder?', 'Delete', true)) return;
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
-  a.reminders = a.reminders.filter(x => x.id !== remId);
-  await persistDetail('Delete reminder');
-}
-
-export async function addReminder(){
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
-  const date = $('#d_new_rem_date').value;
-  const note = $('#d_new_rem_note').value.trim();
-  if(!date || !note) { toast('Reminder needs a date and a note'); return; }
-  a.reminders.push({ id: uid('r'), date, note, done: false });
-  addingRem = false;
-  await persistDetail('Add reminder');
-}
-
-export async function deleteDD(index){
-  if(!await confirmModal('Remove this direct-deposit entry?', 'Remove', true)) return;
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
-  a.ddPlan.splice(index, 1);
-  await persistDetail('Delete DD entry');
-}
-
-export async function addDD(){
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
-  const payrollDate = $('#d_new_dd_date').value;
-  const amount = parseMoney($('#d_new_dd_amount').value);
-  if(!payrollDate || amount == null) { toast('DD entry needs a date and amount'); return; }
-  a.ddPlan.push({ payrollDate, amount });
-  a.ddPlan.sort((x, y) => x.payrollDate.localeCompare(y.payrollDate));
-  addingDD = false;
-  await persistDetail('Add DD entry');
-}
-
-export async function suggestDD(){
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
-  if(!(a.directDepositTotal > 0)){ toast('No DD requirement to schedule'); return; }
-  if(!ddWindow(a)){ toast('Add the opened or planned-open date first'); return; }
-  if(a.status !== 'planned' && a.status !== 'open'){ toast('Only planned or open accounts get a DD plan'); return; }
-  if(a.dates.bonusPaidOut){ toast('Bonus already paid out, so no DD plan is needed'); return; }
-  const before = new Map(accounts.map(x => [x, JSON.stringify(x.ddPlan || [])]));
-  const {short} = planDeposits(a);
-  const moved = accounts.filter(x => x !== a && before.get(x) !== JSON.stringify(x.ddPlan || []));
-  const mine = short.find(x => x.account === a);
-  let msg = mine ? `Short ${money(mine.amount)} of ${money(a.directDepositTotal)} by the deadline`
-    : `Planned ${money(a.directDepositTotal)} over ${(a.ddPlan || []).length} payday(s)`;
-  if(moved.length) msg += ` · also moved ${moved.map(x => x.institution).join(', ')}`;
-  toast(msg);
-  await persistDetail('Auto-suggest DD plan');
-}
-
-export async function saveAccountDetail(){
-  captureFields();
-  try {
-    await saveAccounts('Update account');
-    toast('Saved');
-  } catch(e) {
-    toast('Save error: ' + e.message);
-  }
-}
-
-// Close account (Isaiah, Dec 6: it should be instant). After the one
-// question, the page leaves at once and the save runs behind it.
-function applyClose(a){
-  a.status = 'closed';
-  if(!a.dates.closed) a.dates.closed = todayISO();
-  fillReopenAfter(a);
-}
-export async function closeAccountDetail(){
-  const a0 = accounts.find(x => x.id === editingId);
-  if(!a0) return;
-  const ok = await modal(`<p>Close ${esc(a0.institution)}? Its status will be set to <strong>closed</strong>.</p>
-    <div class="row"><button class="sec" data-mcancel>Cancel</button><button class="danger" data-mval="yes">Close account</button></div>`);
-  if(ok !== 'yes') return;
-  captureFields();
-  const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
-  applyClose(a);
-  editingId = null;
-  toast(a.institution + ' closed');
-  if(calReturnMonth) backToCalendar(); else show(lastTab);
-  background(saveAccounts('Close account: ' + a.institution));
-}
-
-// Status dropdown handler: intercept "move to offers" and reset on cancel.
-export function onStatusSelectChange(sel){
-  if(sel.value !== 'move_offers') return autosaveDetail();
-  const a = accounts.find(x => x.id === editingId);
-  const prev = a ? a.status : 'planned';
-  moveToOffers().then(ok => {
-    if(!ok && sel && sel.isConnected) sel.value = prev;
+export async function newDD(){
+  const v = await modal(`<h2>Add a deposit</h2>
+    <div class="row"><div class="row-item"><label class="label" for="d_new_dd_date">Payday</label><input type="date" id="d_new_dd_date"></div>
+      <div class="row-item"><label class="label" for="d_new_dd_amount">Amount</label><div class="money-field"><span class="money-prefix">$</span><input type="text" inputmode="decimal" id="d_new_dd_amount" data-blur="reformatMoney"></div></div></div>
+    <div class="btns"><button class="sec" data-mcancel>Cancel</button><button data-mval="save">Add</button></div>`);
+  if(v !== 'save') return;
+  const payrollDate = $('#d_new_dd_date').value, amount = parseMoney($('#d_new_dd_amount').value);
+  if(!payrollDate || amount == null){ toast('A deposit needs a payday and an amount'); return; }
+  changeHere('Add DD entry', `${money(amount)} on ${fmtDate(payrollDate)}`, a => {
+    a.ddPlan.push({payrollDate, amount});
+    a.ddPlan.sort((x, y) => x.payrollDate.localeCompare(y.payrollDate));
   });
 }
 
-// Move an account back to the Offers backlog (the reverse of "Promote").
-export async function moveToOffers(){
-  if(!await confirmModal('Move this account back to the Offers backlog? Its open/close dates, reminders, and DD plan will be cleared.', 'Move to Offers')) return false;
+export function suggestDD(){
+  captureFields();
+  const a = accounts.find(x => x.id === editingId);
+  if(!a) return;
+  if(!ddWindow(a)){ toast('Add the day you opened it, or plan to, first'); return; }
+  if(a.status !== 'planned' && a.status !== 'open') return;
+  if(a.dates.bonusPaidOut){ toast('The bonus is already paid, so it needs no more deposits'); return; }
+  const before = new Map(accounts.map(x => [x.id, JSON.stringify(x.ddPlan || [])]));
+  // Worked out once on a copy to say what happens, then for real with Undo.
+  const keep = JSON.parse(JSON.stringify(accounts.map(x => x.ddPlan || [])));
+  const mine = planDeposits(a).short.find(x => x.account === a);
+  const moved = accounts.filter(x => x !== a && before.get(x.id) !== JSON.stringify(x.ddPlan || []));
+  const n = (a.ddPlan || []).length;
+  accounts.forEach((x, i) => { x.ddPlan = keep[i]; });
+  let msg = mine ? `Only ${money(a.directDepositTotal - mine.amount)} of ${money(a.directDepositTotal)} fits before the deadline` : `Planned ${money(a.directDepositTotal)} over ${n} payday${n === 1 ? '' : 's'}`;
+  if(moved.length) msg += `, and moved ${moved.map(x => x.institution).join(', ')}`;
+  undoable(['db/accounts.json'], 'Auto-suggest DD plan', msg, () => planDeposits(a));
+  render_detail();
+}
+
+// Close account (Isaiah, Dec 6: it should be instant). No question first: the
+// message carries Undo, and says when closing now costs something.
+export function closeAccount(el, accountId){
+  if(editingId === accountId) captureFields();
+  const a = accounts.find(x => x.id === accountId);
+  if(!a || a.status !== 'open') return;
+  const cost = closeCost(a), onPage = !el || !el.closest('.item');
+  undoable(['db/accounts.json'], 'Close account: ' + a.institution, `${a.institution} closed${cost ? `. The bank may charge ${dollars(cost)} for closing this early` : ''}`, () => {
+    a.status = 'closed';
+    a.closeSoon = undefined;
+    if(!a.dates.closed || a.dates.closed > todayISO()) a.dates.closed = todayISO();
+    fillReopenAfter(a);
+  });
+  if(!onPage) return settleRow(el, 'Closed');
+  if(beside()) return rerenderCurrent();
+  show(lastTab);
+}
+
+// Move an account back to Offers (the reverse of opening one).
+export function moveToOffers(){
   captureFields();
   const a = accounts.find(x => x.id === editingId);
   if(!a) return;
   const orig = a.offerId && offers.find(o => o.id === a.offerId);
-  if(orig) orig.status = 'backlog';
-  else offers.push({
-    id: uid('o'), institution: a.institution, person: a.person, bonus: a.bonus,
-    referralValue: a.referralValue, directDepositTotal: a.directDepositTotal,
-    requiresMultipleDeposits: a.requiresMultipleDeposits, nbDeposits: a.nbDeposits,
-    minBalance: a.minBalance, minBalDays: a.minBalDays, additionalRequirements: a.additionalRequirements,
-    daysToCompleteReq: a.daysToCompleteReq, bonusTiming: a.bonusTiming, avoidFees: a.avoidFees,
-    ...(a.fee ? {fee: JSON.parse(JSON.stringify(a.fee))} : {}), keepOpenDays: a.keepOpenDays ?? null,
-    churnable: a.churnable, monthsTillReopen: a.monthsTillReopen,
-    ...(a.reopenRule ? {reopenRule: a.reopenRule} : {}), ...(a.reopenFrom ? {reopenFrom: a.reopenFrom} : {}),
-    notes: a.notes, status: 'backlog'
+  undoable(['db/offers.json', 'db/accounts.json'], 'Move account to offers: ' + a.institution, a.institution + ' moved to Offers', () => {
+    if(orig){ orig.status = 'backlog'; }
+    else offers.push({
+      id: uid('o'), institution: a.institution, person: a.person, bonus: a.bonus,
+      referralValue: a.referralValue, directDepositTotal: a.directDepositTotal,
+      requiresMultipleDeposits: a.requiresMultipleDeposits, nbDeposits: a.nbDeposits,
+      minBalance: a.minBalance, minBalDays: a.minBalDays, additionalRequirements: a.additionalRequirements,
+      daysToCompleteReq: a.daysToCompleteReq, bonusTiming: a.bonusTiming, avoidFees: a.avoidFees,
+      ...(a.fee ? {fee: JSON.parse(JSON.stringify(a.fee))} : {}), keepOpenDays: a.keepOpenDays ?? null,
+      churnable: a.churnable, monthsTillReopen: a.monthsTillReopen,
+      ...(a.reopenRule ? {reopenRule: a.reopenRule} : {}), ...(a.reopenFrom ? {reopenFrom: a.reopenFrom} : {}),
+      notes: a.notes, status: 'backlog'
+    });
+    setAccounts(accounts.filter(x => x.id !== a.id));
   });
-  setAccounts(accounts.filter(x => x.id !== editingId));
-  toast(a.institution + ' moved to Offers');
-  editingId = null;
   show('offers');
-  background(saveBatch(['db/offers.json', 'db/accounts.json'], 'Move account to offers: ' + a.institution).then(afterAccountsSaved));
-  return true;
 }
 
 export async function deleteAccountDetail(){
-  const ok = await modal(`<p>Delete this account and everything tracked on it?${STORE.mode === 'github' ? ' Settings can bring back an earlier version.' : ' There is no copy of it unless you exported one.'}</p>
-    <div class="row"><button class="sec" data-mcancel>Cancel</button><button class="danger" data-mval="yes">Delete</button></div>`);
-  if(ok !== 'yes') return;
-  setAccounts(accounts.filter(x => x.id !== editingId));
-  toast('Account deleted');
-  editingId = null;
+  const id = editingId, a = accounts.find(x => x.id === id);
+  if(!a) return;
+  if(!await confirmModal(`Delete ${a.institution} and everything tracked on it?${STORE.mode === 'github' ? ' Settings can bring back an earlier version.' : ' There is no copy of it unless you exported one.'}`, 'Delete', true)) return;
+  setAccounts(accounts.filter(x => x.id !== id));
+  background(saveBatch(['db/accounts.json'], 'Delete account'));
+  toast(a.institution + ' deleted');
   show(lastTab);
-  background(saveAccounts('Delete account'));
 }
 
-
-// The calendar clears this when it opens a day; it lives here with the screen it drives.
-export function setEditingId(v){ editingId = v; resetDetailView(); }
+export function setEditingId(v){ editingId = v; }

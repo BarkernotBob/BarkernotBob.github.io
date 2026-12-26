@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test')
 const fs = require('fs')
 const path = require('path')
-const { bootApp, goTab } = require('./support/boot')
+const { bootApp, openPlan } = require('./support/boot')
 
 // Paycheck batches (Isaiah, Dec 5): an account that needs direct deposit opens
 // on the day its deposit is set up, and the deposit joins the next paycheck it
@@ -65,26 +65,26 @@ const scenario = [
   { ...base, id: 'o_d', institution: 'Delta Bank', bonus: 250, directDepositTotal: 1000 },
 ]
 
-test('direct-deposit accounts open in any pay period, each joining the first paycheck 21 days out', async ({ page }, testInfo) => {
+test('direct-deposit accounts open in any pay period, each joining the first paycheck 21 days out', async ({ page }) => {
   const { errors } = await boot(page, scenario, { people: ['Me'] })
-  await goTab(page, 'offers')
-  await page.locator('#section-offers .plan-card').getByRole('button', { name: 'See the plan' }).click()
-  const items = page.locator('.modal-card .plan-item')
+  const d = await openPlan(page)
+  const items = d.locator('.plan-item')
   await expect(items).toHaveCount(4)
   // Alpha takes all of the 12/18 paycheck. Gamma has no deposit, so it opens today too.
-  await expect(items.nth(0)).toContainText('11/26/26 · Alpha Bank (Me)')
-  await expect(items.nth(0)).toContainText('Paycheck deposits: 12/18/26 $2,000')
-  await expect(items.nth(1)).toContainText('11/26/26 · Gamma Bank (Me)')
+  await expect(items.nth(0)).toContainText('Alpha Bank')
+  await expect(items.nth(0)).toContainText('$2,000 on Dec 18')
+  await expect(items.nth(1)).toContainText('Gamma Bank')
   // Beta opens while Alpha's 12/18 paycheck is still to come, on the first day
   // its deposit joins the 01/01 paycheck, well before it ends 12/10.
-  await expect(items.nth(2)).toContainText('11/28/26 · Beta Bank (Me)')
-  await expect(items.nth(2)).toContainText('Paycheck deposits: 01/01/27 $2,000')
-  await expect(items.nth(2)).not.toContainText('Opens')
+  await expect(items.nth(2)).toContainText('Beta Bank')
+  await expect(items.nth(2)).toContainText('Open November 28')
+  await expect(items.nth(2)).toContainText('$2,000 on Jan 1')
+  await expect(items.nth(2)).not.toContainText('Opens early')
   // Beta fills the 01/01 paycheck, so Delta opens on the first day that joins 01/15.
-  await expect(items.nth(3)).toContainText('12/12/26 · Delta Bank (Me)')
-  await expect(items.nth(3)).toContainText('Paycheck deposits: 01/15/27 $1,000')
-  await expect(items.nth(3)).not.toContainText('Opens')
-  await testInfo.attach('paycheck-batches.png', { body: await page.screenshot(), contentType: 'image/png' })
+  await expect(items.nth(3)).toContainText('Delta Bank')
+  await expect(items.nth(3)).toContainText('Open December 12')
+  await expect(items.nth(3)).toContainText('$1,000 on Jan 15')
+  await expect(items.nth(3)).not.toContainText('Opens early')
   const p = await planProblems(page)
   expect(p.bad).toEqual([])
   expect(p.early).toEqual([])
@@ -104,9 +104,8 @@ test('with no end date, the offer waits for a paycheck instead of opening early'
 
 test('a deposit too big for one paycheck is the same amount on each paycheck until it is in', async ({ page }) => {
   const { errors } = await boot(page, [{ ...base, id: 'o_s', institution: 'Split Bank', bonus: 500, directDepositTotal: 3000 }], { people: ['Me'] })
-  await goTab(page, 'offers')
-  await page.locator('#section-offers .plan-card').getByRole('button', { name: 'See the plan' }).click()
-  await expect(page.locator('.modal-card .plan-item').first()).toContainText('Paycheck deposits: $1,500 a paycheck, 12/18/26 to 01/01/27 (2 paychecks)')
+  const d = await openPlan(page)
+  await expect(d.locator('.plan-item').first()).toContainText('$1,500 from 2 paychecks, Dec 18 to Jan 1')
   expect((await planProblems(page)).bad).toEqual([])
   expect(errors).toEqual([])
 })

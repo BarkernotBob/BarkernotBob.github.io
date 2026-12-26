@@ -1,27 +1,37 @@
 // Bank Bonus Tracker: opening.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, config, offers } from './store.js';
-import { $, el, fmtDate, modal, shiftISO, toast, todayISO } from './ui.js';
-import { saveAccounts } from './load.js';
-import { background } from './sync.js';
-import { buildPlan, eligibility, offerPeople } from './rules.js';
+import { $, fmtDate, modal, shiftISO, toast, todayISO, who } from './ui.js';
+import { lastTab, openView, saveAccounts, show } from './load.js';
+import { background, rerenderCurrent, undoable } from './sync.js';
+import { eligibility, endsText, firstFit, offerPeople, planNow } from './rules.js';
 import { accountSteps, applyDecline, askDeclineReason, clearDaysFor, declineToast } from './steps.js';
-import { render_today, render_today_badge } from './today.js';
 import { bankPage, editOffer, fmtMinutes, promoteOffer } from './offers.js';
-import { editingId, render_detail } from './detail.js';
 
-// ---- Opening an offer (Isaiah, Dec 5) ----
-// Open on an offer card brings up the Opening Checklist. Nothing counts as
-// opened until the bank approves it: Applied keeps it planned and asks again in
-// 3 days, Approved opens it, Declined records why.
+// ---- Opening an account (Isaiah, Dec 5) ----
+// Every way of opening one goes through the Opening Checklist: from an offer,
+// from a planned account, and from Today. Nothing counts as opened until the
+// bank approves it: Applied keeps it planned and asks again in 3 days, Approved
+// opens it, Declined records why.
 export const APPLIED_ASK_DAYS = 3;
 // When to open (Isaiah, Dec 5): a dated window, not advice. The plan moves an
-// opening later when your paychecks or float can't start the deposits or the
-// balance hold in time.
+// opening later when your paychecks or cash can't start the deposits or the
+// balance hold in time. A plan that counts on the offer coming back has nothing
+// to say about this one, so then it's the first day it fits by itself.
+// pending: the plan is still being worked out. none: no day fits before it ends.
 export function openAdvice(o, person, today = todayISO()){
-  const x = (buildPlan().items || []).find(y => y.offer.id === o.id && y.person === person);
-  if(x && x.open > today) return {wait: true, from: x.open, to: shiftISO(x.open, 14)};
-  return {wait: false};
+  const {P} = planNow(today);
+  if(!P) return {pending: true, wait: false};
+  const x = P.items.find(y => y.offer.id === o.id && y.person === person);
+  let from = x && (!o.expires || x.open <= o.expires) ? x.open : null;
+  if(!from){
+    const f = person ? firstFit(o, person, today) : null;
+    if(!f) return o.expires ? {none: true, wait: false} : {wait: false};
+    from = f.open;
+  }
+  if(from <= today) return {wait: false};
+  const to = shiftISO(from, 14);
+  return {wait: true, from, to: o.expires && to > o.expires ? o.expires : to};
 }
 // Payroll takes days to switch (Settings), and that time comes out of the
 // window to meet the bonus. Says so when the deposits might not all land.
@@ -34,65 +44,89 @@ export function payrollWarn(o){
   if(clear + (nd - 1) * interval <= days) return '';
   return `Payroll takes about ${clear} days to switch, so ${nd === 1 ? 'the deposit' : `all ${nd} deposits`} may not land within the ${days} days. Switching through the bank's app avoids that.`;
 }
+// The checklist itself. `t` has the terms (an offer, or a planned account with
+// its own copy), `o` the offer they came from if it's still on file.
+async function checklist(t, o, person, picked){
+  const checked = [o && o.checked, o && o.source && o.source.read].filter(v => /^\d{4}-\d{2}-\d{2}$/.test(v || '')).sort().pop();
+  const adv = o && t === o ? openAdvice(o, person) : {wait: false};
+  const page = bankPage(t) || bankPage(o), warn = payrollWarn(t), ends = o ? endsText(o) : null;
+  const dd = (t.directDepositTotal || 0) > 0;
+  const radio = (v, label) => `<label><input type="radio" name="oc_dd" value="${v}" id="oc_dd_${v}"${picked === v ? ' checked' : ''}> ${label}</label>`;
+  const res = await modal(`<div class="oc">
+      <h2>Opening checklist</h2>
+      <p class="oc-sub">${esc(t.institution)} ${who(person)}</p>
+      ${ends && ends.late ? `<p class="late">${esc(ends.late)}</p>` : ''}
+      ${adv.wait ? `<p class="oc-wait">Open between ${esc(fmtDate(adv.from))} and ${esc(fmtDate(adv.to))}. Your paychecks or cash can't start this one sooner.</p>` : ''}
+      ${o ? `<div class="oc-line"><span>${checked ? `Terms checked ${esc(fmtDate(checked))}` : 'Terms not checked yet'}</span><button class="sec" data-mval="terms">Check terms</button></div>` : ''}
+      ${dd ? `<fieldset class="oc-dd"><legend>How will you switch your direct deposit?</legend>
+        ${radio('switch', "Through the new bank's app")}${radio('manual', "Through my employer's payroll")}
+        ${warn ? `<p class="oc-warn">${esc(warn)}</p>` : ''}</fieldset>` : ''}
+      ${page ? `<a class="btn oc-go" href="${esc(page)}" target="_blank" rel="noopener noreferrer">Go to offer</a>` : `<p class="edit-hint">No link to the bank's offer page yet.</p>`}
+      <p class="oc-outcome">How did it go?</p>
+      <div class="oc-btns"><button class="sec" data-mval="applied">Applied</button><button class="sec" data-mval="approved">Approved</button><button class="sec" data-mval="declined">Declined</button></div>
+    </div>`);
+  const sel = document.querySelector('.modal-ov input[name="oc_dd"]:checked');
+  return {res, ddMethod: sel ? sel.value : picked};
+}
 export async function openChecklist(offerId, person){
+  let method;
   for(;;){
     const o = offers.find(x => x.id === offerId);
     if(!o) return;
-    const who = person || await pickPerson(o);
-    if(!who) return;
-    person = who;
-    const reviewed = [o.checked, o.source && o.source.read].filter(v => /^\d{4}-\d{2}-\d{2}$/.test(v || '')).sort().pop();
-    const adv = openAdvice(o, who);
-    const page = bankPage(o);
-    const warn = payrollWarn(o);
-    const dd = (o.directDepositTotal || 0) > 0;
-    const res = await modal(`
-      <div class="oc">
-      <h2 class="oc-title">Opening Checklist</h2>
-      <p class="oc-sub">${esc(o.institution)} for ${esc(who)} · not opened yet</p>
-      ${adv.wait ? `<p class="oc-wait">Open between ${esc(fmtDate(adv.from))} &amp; ${esc(fmtDate(adv.to))}. Your paychecks or float can't start this one sooner.</p>` : ''}
-      <div class="oc-line"><span>${reviewed ? `Terms reviewed ${esc(fmtDate(reviewed))}` : 'Terms not reviewed yet'}</span><button class="sec" data-mval="terms">Review terms</button></div>
-      ${dd ? `<fieldset class="oc-dd"><legend>How will you switch your direct deposit?</legend>
-        <label><input type="radio" name="oc_dd" value="switch" id="oc_dd_switch"> Through the new bank's app</label>
-        <label><input type="radio" name="oc_dd" value="manual" id="oc_dd_manual"> Through my employer's payroll</label>
-        ${warn ? `<p class="oc-warn">${esc(warn)}</p>` : ''}</fieldset>` : ''}
-      ${page ? `<a class="btn" href="${esc(page)}" target="_blank" rel="noopener noreferrer" data-stop>Go to offer</a>` : `<p class="edit-hint">No link to the bank's offer page yet.</p>`}
-      <div class="label oc-outcome">How did it go?</div>
-      <div class="oc-btns"><button class="sec" data-mval="applied">Applied</button><button data-mval="approved">Approved</button><button class="sec" data-mval="declined">Declined</button></div>
-      </div>`);
+    person = person || await pickPerson(o);
+    if(!person) return;
+    const {res, ddMethod} = await checklist(o, o, person, method);
+    method = ddMethod;
     if(!res) return;
-    const picked = document.querySelector('.modal-ov input[name="oc_dd"]:checked');
-    const ddMethod = picked ? picked.value : undefined;
     if(res === 'terms'){ await editOffer(offerId); continue; }
-    const today = todayISO();
     if(res === 'applied'){
-      await promoteOffer(offerId, 'planned', who, {ddMethod, dates: {applied: today, plannedOpen: shiftISO(today, APPLIED_ASK_DAYS)}},
-        `${o.institution} applied for ${who}. You'll be asked in ${APPLIED_ASK_DAYS} days if they approved you.`);
-      return;
+      const today = todayISO();
+      const a = promoteOffer(offerId, 'planned', person, {ddMethod, dates: {applied: today, plannedOpen: shiftISO(today, APPLIED_ASK_DAYS)}}, appliedText(o.institution));
+      return a && openView({kind: 'account', id: a.id});
     }
     if(res === 'declined'){
       const why = await askDeclineReason(o.institution);
       if(!why) continue;
-      const a = await promoteOffer(offerId, 'declined', who, {ddMethod}, null, x => applyDecline(x, why));
-      if(a) toast(declineToast(a));
-      return;
+      const said = {institution: o.institution, dates: {}};
+      applyDecline(said, why);
+      promoteOffer(offerId, 'declined', person, {ddMethod}, declineToast(said), x => applyDecline(x, why));
+      return show(lastTab);
     }
-    if(res === 'approved'){
-      const a = await promoteOffer(offerId, 'open', who, {ddMethod});
-      if(a) await approvedFlow(a.id);
-      return;
-    }
+    const a = promoteOffer(offerId, 'open', person, {ddMethod});
+    if(a) await approvedFlow(a.id);
+    return;
+  }
+}
+const appliedText = bank => `Applied to ${bank}. You'll be asked in ${APPLIED_ASK_DAYS} days if they approved you.`;
+// The same checklist for an account that's already planned.
+export async function openPlanned(accountId){
+  let method;
+  for(;;){
+    const a = accounts.find(x => x.id === accountId);
+    if(!a || a.status !== 'planned') return;
+    const o = offers.find(x => x.id === a.offerId);
+    const {res, ddMethod} = await checklist(a, o, a.person, method || a.ddMethod);
+    method = ddMethod;
+    if(!res) return;
+    if(res === 'terms'){ await editOffer(o.id); continue; }
+    if(res === 'declined') return declineApplied(null, accountId);
+    if(res === 'approved') return approveApplied(null, accountId, ddMethod);
+    const today = todayISO();
+    undoable(['db/accounts.json'], 'Applied: ' + a.institution, appliedText(a.institution), () => {
+      if(ddMethod) a.ddMethod = ddMethod;
+      Object.assign(a.dates, {applied: today, plannedOpen: shiftISO(today, APPLIED_ASK_DAYS)});
+    });
+    return rerenderCurrent();
   }
 }
 export async function pickPerson(offer){
-  const personList = offerPeople(offer)
-    .map(p => { const e = eligibility(offer, p);
-      return `<button ${e.state === 'ok' ? '' : 'class="sec" '}data-mval="${esc(p)}">${esc(p)}${e.state === 'ok' ? '' : ` <span style="font-size:11px">(${esc(e.label)})</span>`}</button>`; })
-    .join('');
-  return modal(`<p><strong>Who is opening ${esc(offer.institution)}?</strong></p><div class="row">${personList}</div>`);
+  const people = offerPeople(offer);
+  if(people.length === 1) return people[0];
+  return modal(`<h2>Who is opening ${esc(offer.institution)}?</h2><div class="pick">${people.map(p => { const e = eligibility(offer, p);
+    return `<button class="sec" data-mval="${esc(p)}">${esc(p)}<small${e.state === 'ok' ? '' : ' class="bad"'}>${esc(e.label)}</small></button>`; }).join('')}</div>`);
 }
-// Approved: the opened date (today unless changed) and the opening steps. Save
-// turns orange while any are open, and asks before leaving them for Today.
+// Approved: the opened date (today unless changed) and the opening steps. Saving
+// with some left says they'll be on Today.
 export async function approvedFlow(accountId){
   let ticks = null, openedOn = null;
   for(;;){
@@ -101,98 +135,94 @@ export async function approvedFlow(accountId){
     const steps = accountSteps(a).filter(s => s.opening);
     if(!ticks) ticks = Object.fromEntries(steps.map(s => [s.id, !!s.done]));
     const opened = openedOn || a.dates.opened || todayISO();
-    const res = await modal(`
-      <div class="oc">
-      <h2 class="oc-title">Opening Checklist</h2>
-      <p class="oc-sub">${esc(a.institution)} for ${esc(a.person)}</p>
-      <div class="label">Opened</div>
-      <input type="date" id="oc_opened" value="${esc(opened)}" style="width:100%;margin-bottom:12px">
-      <div class="oc-list">${steps.map(s => `<label class="oc-item"><input type="checkbox" class="checkbox" id="oc_${esc(s.id)}"${ticks[s.id] ? ' checked' : ''}> <span>${esc(s.label)}</span></label>`).join('')}</div>
-      <div class="row edit-btns"><span class="edit-gap"></span><button class="oc-save" data-mval="save">Save</button></div>
+    const res = await modal(`<div class="oc">
+      <h2>Opening checklist</h2>
+      <p class="oc-sub">${esc(a.institution)} ${who(a.person)}</p>
+      <label class="label" for="oc_opened">Opened</label>
+      <input type="date" id="oc_opened" value="${esc(opened)}">
+      <div class="oc-list">${steps.map(s => `<label class="oc-item"><input type="checkbox" id="oc_${esc(s.id)}"${ticks[s.id] ? ' checked' : ''}> <span>${esc(s.label)}</span></label>`).join('')}</div>
+      <div class="m-foot"><button class="oc-save" data-mval="save">Save</button></div>
       </div>`);
     const date = ($('#oc_opened') || {}).value;
-    steps.forEach(s => { const el = document.getElementById('oc_' + s.id); if(el) ticks[s.id] = el.checked; });
+    steps.forEach(s => { const e = document.getElementById('oc_' + s.id); if(e) ticks[s.id] = e.checked; });
     if(/^\d{4}-\d{2}-\d{2}$/.test(date || '')) openedOn = date;
-    if(res !== 'save'){
-      // Closed without saving: it's still approved and open, with the steps left for Today.
-      return;
-    }
+    // Closed without saving: it's still approved and open, with the steps left for Today.
+    if(res !== 'save') return openView({kind: 'account', id: accountId});
     const left = steps.filter(s => !ticks[s.id]);
     if(left.length){
-      const go = await modal(`<p><strong>${left.length === 1 ? '1 opening step isn\'t' : `${left.length} opening steps aren't`} done</strong></p>
-        <p class="plan-text">Saving now puts ${left.length === 1 ? 'it' : 'them'} on Today.</p>
-        <div class="row"><button class="sec" data-mval="finish">Finish them</button><button data-mval="save">Save anyway</button></div>`);
-      if(go === 'finish' || !go) continue;
+      const go = await modal(`<h2>${left.length === 1 ? '1 opening step isn\'t' : `${left.length} opening steps aren't`} done</h2>
+        <p class="soft">Saving now puts ${left.length === 1 ? 'it' : 'them'} on Today.</p>
+        <div class="btns"><button class="sec" data-mval="finish">Finish them</button><button data-mval="save">Save anyway</button></div>`);
+      if(go !== 'save') continue;
     }
     const cur = accounts.find(x => x.id === accountId);
     if(!cur) return;
     cur.dates.opened = openedOn || cur.dates.opened || todayISO();
-    const doneMap = {...(cur.stepsDone || {})};
+    const doneMap = {...(cur.stepsDone || {})}, tasks = {...(cur.tasks || {})};
     steps.forEach(s => {
       if(ticks[s.id]){ if(!doneMap[s.id]) doneMap[s.id] = cur.dates.opened; }
-      else { delete doneMap[s.id]; if(cur.tasks && cur.tasks[s.id]) cur.tasks[s.id] = false; }
+      else { doneMap[s.id] = undefined; if(tasks[s.id]) tasks[s.id] = false; }
     });
-    cur.stepsDone = doneMap;
-    render_today();
+    cur.stepsDone = JSON.parse(JSON.stringify(doneMap));
+    cur.tasks = tasks;
     background(saveAccounts('Opened: ' + cur.institution));
-    await futureReminders(accountId);
-    return;
+    openView({kind: 'account', id: accountId});
+    return futureReminders(accountId);
   }
 }
-// Future Reminders (Isaiah, Dec 5): what's ahead for the account, with a date
-// and the time each takes. A date you change stays; the rest follow the terms.
+// Future Reminders (Isaiah, Dec 5): what's ahead for the account, soonest first,
+// with a date and the time each takes. A date you change stays; the rest follow
+// the terms.
 export async function futureReminders(accountId){
   const a = accounts.find(x => x.id === accountId);
   if(!a) return;
   const raw = Object.fromEntries(accountSteps(a, {raw: true}).map(s => [s.id, s.due]));
-  const steps = accountSteps(a).filter(s => !s.done && !s.opening && s.id !== 'open' && s.due);
+  const steps = accountSteps(a).filter(s => !s.done && !s.opening && s.id !== 'open' && s.due).sort((x, y) => x.due.localeCompare(y.due));
   if(!steps.length){ toast(a.institution + ' saved'); return; }
-  const res = await modal(`
-    <h2 class="oc-title">Future Reminders</h2>
-    <p class="oc-sub">${esc(a.institution)} for ${esc(a.person)}</p>
+  const res = await modal(`<h2>What's ahead</h2>
+    <p class="oc-sub">${esc(a.institution)} ${who(a.person)}</p>
+    <p class="edit-hint">These come up on Today and in your alerts. Change a date and it stays put; the rest follow the terms.</p>
     <div class="fr-list">${steps.map((s, i) => `<div class="fr-row"><div class="fr-text"><span>${esc(s.label)}</span>${s.min ? `<span class="fr-min">about ${esc(fmtMinutes(s.min))}</span>` : ''}</div>
       <input type="date" id="fr_${i}" value="${esc(s.due)}" aria-label="${esc(s.label)}"></div>`).join('')}</div>
-    <p class="edit-hint">Change a date and it stays put; the rest follow the terms.</p>
-    <div class="row edit-btns"><span class="edit-gap"></span><button data-mval="save">Done</button></div>`);
+    <div class="m-foot"><button data-mval="save">Done</button></div>`);
   if(res !== 'save') return;
   const cur = accounts.find(x => x.id === accountId);
   if(!cur) return;
-  const pins = {...(cur.stepDates || {})};
+  const pins = {...(cur.stepDates || {})}, snoozed = {...(cur.snoozed || {})};
   let changed = false;
   steps.forEach((s, i) => {
     const v = ($('#fr_' + i) || {}).value;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(v || '') || v === s.due) return;
     changed = true;
-    if(v === raw[s.id]) delete pins[s.id]; else pins[s.id] = v;
-    if(cur.snoozed) delete cur.snoozed[s.id];
+    pins[s.id] = v === raw[s.id] ? undefined : v;
+    snoozed[s.id] = undefined;
   });
   if(changed){
-    if(Object.keys(pins).length) cur.stepDates = pins; else delete cur.stepDates;
-    render_today();
-    if(editingId === accountId) render_detail();
+    cur.stepDates = JSON.parse(JSON.stringify(pins));
+    cur.snoozed = JSON.parse(JSON.stringify(snoozed));
     background(saveAccounts('Reminders: ' + cur.institution));
+    rerenderCurrent();
   }
   toast(`Reminders set for ${cur.institution}`);
 }
-// Snooze a step on Today: it comes back on the day picked.
+// Put a step on Today off: it comes back on the day picked.
 export async function snoozeStep(el, accountId, stepId){
   const a = accounts.find(x => x.id === accountId);
   if(!a) return;
-  const n = await modal(`<p><strong>Remind me again</strong></p>
-    <div class="row"><button class="sec" data-mval="1">Tomorrow</button><button class="sec" data-mval="3">In 3 days</button><button class="sec" data-mval="7">Next week</button></div>`);
+  const today = todayISO(), day = n => shiftISO(today, n);
+  const n = await modal(`<h2>Remind me again</h2><div class="pick">
+    ${[[1, 'Tomorrow'], [3, 'In 3 days'], [7, 'In a week']].map(([k, l]) => `<button class="sec" data-mval="${k}">${l}<small>${esc(fmtDate(day(k)))}</small></button>`).join('')}</div>`);
   if(!n) return;
-  a.snoozed = {...(a.snoozed || {}), [stepId]: shiftISO(todayISO(), Number(n))};
-  render_today();
-  render_today_badge();
-  background(saveAccounts('Snoozed: ' + a.institution));
+  undoable(['db/accounts.json'], 'Snoozed: ' + a.institution, `Back on ${fmtDate(day(Number(n)))}`, () => { a.snoozed = {...(a.snoozed || {}), [stepId]: day(Number(n))}; });
+  rerenderCurrent();
 }
 // An application you're waiting on: Today asks whether the bank approved it.
-export async function approveApplied(el, accountId){
+export async function approveApplied(el, accountId, ddMethod){
   const a = accounts.find(x => x.id === accountId);
   if(!a || a.status !== 'planned') return;
   a.status = 'open';
   a.dates.opened = todayISO();
-  render_today();
+  if(ddMethod) a.ddMethod = ddMethod;
   background(saveAccounts('Approved: ' + a.institution));
   await approvedFlow(accountId);
 }
@@ -200,9 +230,9 @@ export async function declineApplied(el, accountId){
   const a = accounts.find(x => x.id === accountId);
   if(!a || a.status !== 'planned') return;
   const why = await askDeclineReason(a.institution);
-  if(!why) return;
-  applyDecline(a, why);
-  render_today();
-  toast(declineToast(a));
-  background(saveAccounts('Declined: ' + a.institution));
+  if(!why || a.status !== 'planned') return;
+  const said = {institution: a.institution, dates: {}};
+  applyDecline(said, why);
+  undoable(['db/accounts.json'], 'Declined: ' + a.institution, declineToast(said), () => applyDecline(a, why));
+  rerenderCurrent();
 }

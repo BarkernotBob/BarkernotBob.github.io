@@ -7,7 +7,7 @@ const { bootApp, goTab, VIEWPORTS } = require('./support/boot')
 // that are cheap to check and expensive to miss: nothing overflows the page
 // sideways, and the console stayed clean at that width.
 
-const TABS = ['today', 'active', 'planned', 'offers', 'calendar', 'reports', 'settings']
+const TABS = ['today', 'active', 'offers', 'calendar', 'reports', 'settings']
 
 for (const [name, viewport] of Object.entries(VIEWPORTS)) {
   test(`${name} (${viewport.width}px): every tab renders without sideways overflow`, async ({

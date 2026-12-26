@@ -7,6 +7,7 @@ import { closeCost, daysLate, dollars, floatInUse, rankSettings, upcomingDeadlin
 import { getStartedHTML } from './hood.js';
 import { STEPS_FROM, accountSteps, openSteps, stepWhen } from './steps.js';
 import { paycheckAmountOn, paycheckDates } from './paycheck.js';
+import { openSpots, setSpotted, spotRows } from './feed.js';
 
 // The opening checklist's leftovers are one line for each account, not six.
 function bundle(steps){
@@ -55,6 +56,31 @@ export function computeDueToday(){
     .sort((x, y) => x.dates.plannedOpen.localeCompare(y.dates.plannedOpen));
   return { toOpen, toClose, reminders, deadlines, steps, stepsSoon, openSoon,
     count: toOpen.length + toClose.length + reminders.length + dueDeadlines + steps.length };
+}
+
+// The same list as plain data, for the 7 AM email and phone alert, which run
+// this code on the home Mac (tools/daily_alert.js in the data repo) so they can
+// never disagree with Today. `daily` marks an offer in its last week, which is
+// repeated every morning; `once` is a heads-up that isn't repeated.
+export function alertItems(spots){
+  if(spots) setSpotted(spots);
+  const today = todayISO(), D = computeDueToday(), out = [];
+  const put = (a, key, text, due, more) => out.push({key, account: a.accountId || a.id, bank: a.institution, person: a.person, text, due, ...more});
+  const ends = a => { const o = offers.find(x => x.id === a.offerId); return o && o.expires && !(a.dates || {}).applied ? o.expires : null; };
+  const lastWeek = a => { const e = ends(a); return !!e && e >= today && e <= shiftISO(today, 7); };
+  D.toOpen.forEach(a => put(a, 'open:' + a.id, a.dates.applied && !a.dates.opened ? `Applied ${fmtDate(a.dates.applied)}. Did they approve you?`
+    : `Open it for ${money(a.bonus)}${ends(a) ? `. The offer ${ends(a) < today ? 'ended' : 'ends'} ${fmtDate(ends(a))}` : ''}`, a.dates.plannedOpen, {daily: lastWeek(a)}));
+  // Planned for later, but the offer ends first or nearly.
+  accounts.filter(a => a && a.dates && a.status === 'planned' && a.dates.plannedOpen > today && lastWeek(a))
+    .forEach(a => put(a, 'ends:' + a.id, `The offer ends ${fmtDate(ends(a))}. You planned to open it ${fmtDate(a.dates.plannedOpen)}`, today, {daily: true}));
+  D.steps.forEach(x => put(x.account, 'step:' + x.account.id + ':' + x.id, x.label, x.due));
+  D.toClose.forEach(a => put(a, 'close:' + a.id, 'Close it', a.dates.closed));
+  D.reminders.forEach(r => put(r, 'rem:' + r.id, r.note || 'Reminder', r.date));
+  D.deadlines.forEach(x => put(x.account, 'dl:' + x.kind + ':' + x.account.id + (x.late < 0 ? ':soon' : ''),
+    x.kind === 'req' ? `Requirements ${x.late > 0 ? 'were ' : ''}due ${fmtDate(x.date)}` : `Keep the minimum balance until ${fmtDate(x.date)}`, x.date, x.late < 0 || x.kind !== 'req' ? {once: true} : {}));
+  readyToClose(today).forEach(({a, why}) => put(a, 'ready:' + a.id, `Ready to close. ${why}`, today, {once: true}));
+  openSpots().forEach(s => put(s.a || {id: '', institution: 'Your paycheck', person: ''}, s.id, s.text + '. Say yes or no in the app', today, {once: true}));
+  return out;
 }
 
 export function render_today_badge(){ setNavBadge(computeDueToday().count); }
@@ -207,7 +233,7 @@ export function render_today(){
   const sec = (title, rows, n) => rows.length ? `<div class="list" data-list="${n}"><div class="sec-head"><h2>${title}</h2></div>${rows.join('')}</div>` : '';
   section.innerHTML = head(`${esc(dollars(earnedIn(today.slice(0, 4))))} earned in ${today.slice(0, 4)}`) + stubHTML()
     + `<div class="list" data-list="todo"><div class="sec-head"><h2>To do</h2></div>${list.length ? list.map(x => x.html).join('') : '<p class="empty">Nothing to do today.</p>'}</div>`
-    + sec('Coming up', soon.map(x => x.html), 'soon') + sec('Ready to close', ready, 'ready');
+    + sec('Spotted in your bank feed', spotRows(), 'spots') + sec('Coming up', soon.map(x => x.html), 'soon') + sec('Ready to close', ready, 'ready');
 }
 export const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 

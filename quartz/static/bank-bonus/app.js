@@ -35,6 +35,7 @@ import './hood.js';
 import './steps.js';
 import './opening.js';
 import './today.js';
+import './feed.js';
 import './accounts.js';
 import './offers.js';
 import './paycheck.js';
@@ -49,6 +50,7 @@ import { acceptPlan, openPlan, setPlanDates, setPlanRange, showHowItWorks } from
 import { addPurchase, markStep, setDDMethod, undoStep } from './steps.js';
 import { approveApplied, declineApplied, openChecklist, openPlanned, snoozeStep } from './opening.js';
 import { keepOpen, markReminderDone, nudgeOnOpen } from './today.js';
+import { loadSpotted, spotNo, spotYes } from './feed.js';
 import { addAccount, closeSearch, movePlanned, openSearch, setPersonFilter, setSearch } from './accounts.js';
 import { addOffer, addWaiverRow, editOffer, editReopenRule, editTimeTotal, removeWaiverRow, viewOffer, waiverTypeChange } from './offers.js';
 import { calDay, calNav, calToday } from './calendar.js';
@@ -59,6 +61,7 @@ import { autosaveDetail, backFromDetail, closeAccount, deleteDD, deleteReminder,
 (async ()=>{
   await init();
   nudgeOnOpen();
+  loadSpotted();
 })();
 
 /* ---------- Click dispatch: why there are no inline handlers here ----------
@@ -108,6 +111,8 @@ const ACTIONS = {
   markReminderDone: (el, accountId, id) => markReminderDone(el, accountId, id),
   closeAccount: (el, id) => closeAccount(el, id),
   keepOpen: (el, id) => keepOpen(el, id),
+  spotYes: (el, id) => spotYes(el, id),
+  spotNo: (el, id) => spotNo(el, id),
   showFloat: () => showFloat(),
   // Lists
   setPersonFilter: (el, tab, person) => setPersonFilter(tab, person),

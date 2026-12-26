@@ -23,6 +23,9 @@ export const LS = {
   set login(v){ localStorage.setItem('bb_login', v) },
   get method(){ return localStorage.getItem('bb_method') || '' },    // 'token' (GitHub sync) or ''
   set method(v){ localStorage.setItem('bb_method', v) },
+  // The day he said the token runs out. GitHub won't tell a web page.
+  get tokenEnds(){ return localStorage.getItem('bb_token_ends') || '' },
+  set tokenEnds(v){ v ? localStorage.setItem('bb_token_ends', v) : localStorage.removeItem('bb_token_ends') },
 };
 
 /* Where data is read/written:
@@ -55,6 +58,15 @@ export const CACHE = {
     catch(_){ return null; }
   },
   clear(){ Object.keys(localStorage).filter(k => k.startsWith('bb_cache_')).forEach(k => localStorage.removeItem(k)); },
+};
+// Changes made here that GitHub doesn't have yet, one entry per file, written
+// before anything is sent and removed once it has landed. Closing the app, a
+// dead signal or an expired token can't lose what's in here.
+const OKEY = path => 'bb_outbox_' + LS.repo + '|' + path;
+export const OUTBOX = {
+  get(path){ try { return JSON.parse(localStorage.getItem(OKEY(path)) || 'null'); } catch(_){ return null; } },
+  set(path, entry){ localStorage.setItem(OKEY(path), JSON.stringify(entry)); },
+  del(path){ localStorage.removeItem(OKEY(path)); },
 };
 export const DB = new Proxy({}, {
   set(t, path, v){

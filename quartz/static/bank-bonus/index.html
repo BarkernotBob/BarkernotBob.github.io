@@ -143,6 +143,12 @@
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
     .update-bar { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); padding: 10px 14px; border-radius: 10px; box-shadow: var(--shadow-md); z-index: 1001; font-size: 14px; max-width: calc(100vw - 32px); }
     .update-bar[hidden] { display: none; }
+    .sync-mark { width: 112px; min-height: 36px; padding: 0 6px; background: none; box-shadow: none; border: 0; color: inherit; font-size: 12px; font-weight: 500; text-align: right; }
+    .sync-mark[data-state=waiting] { text-decoration: underline; }
+    .version-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; margin-bottom: 12px; }
+    .version { display: flex; justify-content: space-between; gap: 12px; text-align: left; font-weight: 500; }
+    .version-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+    .token-steps { padding-left: 18px; line-height: 1.5; font-size: 14px; }
 
     /* No backdrop-filter on the overlay: on iPhone, saved to the Home Screen,
        WebKit drew the overlay's blur (and the sticky header's) over the card,
@@ -478,7 +484,8 @@
       button { min-height: 46px; }
       input, select { min-height: 46px; }
       .summary-strip { grid-template-columns: repeat(2, 1fr); }
-      #appbar-user { display: none; }
+      #appbar-user, .kbd-help-btn { display: none; }
+      .sync-mark { width: 96px; }
       /* Stack form fields to full width — no input can spill into the next column. */
       .row { flex-direction: column; gap: 14px; }
       .row-item { min-width: 0; width: 100%; }
@@ -515,6 +522,7 @@
 <header id="appbar">
   <div class="appbar-title">Bank Bonus Tracker</div>
   <div class="appbar-right">
+    <button class="sync-mark" data-action="syncNow" hidden>Saved</button>
     <span id="appbar-user"></span>
     <button class="icon-btn" id="themeBtn" data-action="toggleTheme" title="Light or dark" aria-label="Light or dark"></button>
     <button class="icon-btn kbd-help-btn" data-action="showShortcuts" title="Keyboard shortcuts (press ?)" aria-label="Keyboard shortcuts">?</button>
@@ -532,6 +540,7 @@
 
 <main id="main"></main>
 
+<div class="update-bar" id="noticeBar" role="alert" hidden></div>
 <div class="update-bar" id="updateBar" role="status" hidden><span>A new version of the app is ready.</span><button data-action="reloadApp">Reload</button></div>
 <div class="toast" id="toast"></div>
 

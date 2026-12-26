@@ -25,7 +25,7 @@ module.exports = defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: 'python3 -m http.server 5175 --bind 127.0.0.1 --directory ../../quartz',
+    command: 'node ../shared/serve.js 5175',
     url: 'http://127.0.0.1:5175/static/bank-bonus/index.html',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

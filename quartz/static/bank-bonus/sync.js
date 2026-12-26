@@ -1,477 +1,535 @@
 // Bank Bonus Tracker: sync.js, one part of the app (app.js starts it).
-import { API, CACHE, DB, LKEY, LS, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
-import { $, b64decode, b64encode, closeModals, confirmModal, currentTab, steady, toast } from './ui.js';
-import { RENDERERS, init, lastTab, show } from './load.js';
+import { API, CACHE, DB, LKEY, LS, OUTBOX, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
+import { $, b64decode, b64encode, confirmModal, currentTab, modalOpen, notice, steady, toast, uid } from './ui.js';
+import { RENDERERS, init, lastTab, migrateData, tooNew } from './load.js';
 
 // --------- GitHub API ---------
-export function ghHeaders(){
-  return {
-    'Authorization': 'Bearer ' + LS.token,
-    'Accept': 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28'
-  };
+// Headers for any token (the saved one unless a new one is being checked).
+export function ghHeaders(token = LS.token){
+  return {'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'};
 }
+function httpError(r, what = 'GitHub'){ const e = new Error(`${what} ${r.status}`); e.status = r.status; return e; }
 
-/* =========================================================================
-   GITHUB SYNC  (optional, bring-your-own-token — no shared server)
-   The user pastes a fine-grained token scoped to their own private data repo.
-   We validate it, then either pull the repo's existing data or seed the repo
-   from what's already in this browser. The token lives only in localStorage.
-   ========================================================================= */
-
-// Connect this device to a GitHub data repo. On success, future reads/writes
-// go to GitHub and the token persists until the user disconnects.
-export async function connectGitHub(repo, token){
-  repo = (repo||'').trim().replace(/^https?:\/\/github\.com\//,'').replace(/\.git$/,'');
-  token = (token||'').trim();
-  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)){ toast('Repo must look like  your-username/bank-bonus-data'); return false; }
-  if(!token){ toast('Paste your GitHub token'); return false; }
-
-  // Validate the token against this repo without committing to github mode yet.
-  let who = '';
-  try{
-    const u = await fetch(`${API}/user`, {headers: ghHead(token)});
-    if(u.ok){ who = (await u.json()).login || ''; }
-    const r = await fetch(`${API}/repos/${repo}`, {headers: ghHead(token)});
-    if(r.status === 404) throw new Error('Repo not found — create a private repo named bank-bonus-data first, and make sure the token can see it.');
-    if(r.status === 401 || r.status === 403) throw new Error('Token rejected — check it has Contents: Read and write on this repo.');
-    if(!r.ok) throw new Error('GitHub error '+r.status);
-  }catch(e){ toast('Could not connect: '+(e.message||e)); return false; }
-
-  // Commit to github mode, then reconcile data.
-  LS.repo = repo; LS.token = token; LS.login = who; LS.method = 'token';
-  const prevMode = STORE.mode; STORE.mode = 'github';
-  try{
-    const existing = await ghContents('db/config.json');   // null if the repo has no data yet
-    if(existing === null){
-      // Empty repo → push whatever this browser currently has (first device).
-      // config.json goes last: its presence is what marks a repo as seeded, so a
-      // seed cut short is redone on the next connect rather than loaded half-empty.
-      await saveJson('db/accounts.json', accounts, 'Seed accounts from device');
-      await saveJson('db/offers.json', offers, 'Seed offers from device');
-      await saveJson('db/config.json', config, 'Seed config from device');
-      toast('Connected — your data is now synced to GitHub ✓');
-    } else {
-      toast('Connected — loaded the data already in your repo ✓');
-    }
-  }catch(e){
-    STORE.mode = prevMode;                                  // roll back on failure
-    // Forget the half-made connection too, or a reload would start in github
-    // mode against a repo whose seed never finished.
-    if(prevMode !== 'github') ['bb_repo','bb_token','bb_login','bb_method'].forEach(k => localStorage.removeItem(k));
-    toast('Connected but sync failed: '+(e.message||e));
-    return false;
-  }
-  await init();
-  return true;
+export async function ghJson(path, opts = {}){
+  const r = await fetch(`${API}/repos/${LS.repo}${path}`, {cache: 'no-store', ...opts,
+    headers: {...ghHeaders(), ...(opts.body ? {'Content-Type': 'application/json'} : {})}});
+  if(!r.ok) throw httpError(r);
+  return r.json();
 }
+export const ghPost = (path, body, method = 'POST') => ghJson(path, {method, body: JSON.stringify(body)});
 
-// Stop syncing on this device and return to local-only. The GitHub repo keeps
-// its data untouched; we just forget the token here.
-export async function disconnectGitHub(){
-  if(!await confirmModal('Disconnect GitHub sync on this device? Your synced data stays safe in your repo; this browser switches back to its own local copy.','Disconnect',true)) return;
-  localStorage.removeItem('bb_token'); localStorage.removeItem('bb_login'); localStorage.removeItem('bb_method');
-  CACHE.clear();
-  STORE.mode = 'local';
-  toast('Disconnected — back to local-only');
-  init();
-}
-
-// Headers for an arbitrary token (used while validating, before we store it).
-export function ghHead(token){
-  return { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
-}
-
-export async function ghContents(path){
-  // no-cache: ask GitHub whether the file changed (cheap when it hasn't) rather
-  // than reuse the browser's copy, which can be a minute old.
-  const r = await fetch(`${API}/repos/${LS.repo}/contents/${path}`, {headers: ghHeaders(), cache: 'no-cache'});
+// One file as {sha, text}, or null when it isn't there. no-cache asks GitHub
+// whether it changed (cheap when it hasn't) rather than reuse the browser's
+// copy. Over 1 MB GitHub leaves the content out, so it is read as a blob.
+export async function ghFile(path, ref = ''){
+  const r = await fetch(`${API}/repos/${LS.repo}/contents/${path}${ref ? '?ref=' + ref : ''}`, {headers: ghHeaders(), cache: 'no-cache'});
   if(r.status === 404) return null;
-  if(!r.ok) throw new Error(`GitHub ${r.status}`);
-  return r.json();
+  if(!r.ok) throw httpError(r);
+  const c = await r.json();
+  const content = c.content || (await ghJson(`/git/blobs/${c.sha}`)).content;
+  return {sha: c.sha, text: b64decode(content.replace(/\n/g, ''))};
 }
-
-export async function ghPut(path, contentB64, sha, message){
-  const body = { message, content: contentB64 };
-  if(sha) body.sha = sha;
-  const r = await fetch(`${API}/repos/${LS.repo}/contents/${path}`, {
-    method: 'PUT',
-    headers: ghHeaders(),
-    body: JSON.stringify(body)
-  });
-  if(!r.ok){ const err = new Error(`Save failed ${r.status}`); err.status = r.status; throw err; }
-  return r.json();
+async function ghPut(path, text, sha, message){
+  const r = await fetch(`${API}/repos/${LS.repo}/contents/${path}`, {method: 'PUT', headers: ghHeaders(),
+    body: JSON.stringify({message, content: b64encode(text), ...(sha ? {sha} : {})})});
+  if(!r.ok) throw httpError(r, 'Save failed');
+  return (await r.json()).content.sha;
 }
-
-export async function loadJson(path, fallback){
-  // Local-first: read from this browser unless GitHub sync is on.
-  if(STORE.mode !== 'github'){
-    const raw = localStorage.getItem(LKEY(path));
-    if(raw == null){
-      const v = JSON.parse(JSON.stringify(fallback));
-      DB[path] = {value: v, sha: null, base: null};
-      return v;
-    }
-    const value = JSON.parse(raw);
-    DB[path] = {value, sha: null, base: raw};
-    return value;
-  }
-  try {
-    const c = await ghContents(path);
-    if(c === null){
-      DB[path] = {value: JSON.parse(JSON.stringify(fallback)), sha: null, base: null};
-      return DB[path].value;
-    }
-    const text = b64decode(c.content);
-    const value = JSON.parse(text);
-    DB[path] = {value, sha: c.sha, base: text};
-    return value;
-  } catch(e) {
-    console.error('Error loading', path, e);
-    throw e;
-  }
-}
-
-// ---- Saving (issue #11) ----
-// Saves to one file run one at a time, in order, so two quick saves never reuse
-// the same file version. Each save sends the data as it is when its turn comes.
-// On a real conflict (the file changed elsewhere since this device last read or
-// wrote it) the whole list is NEVER re-sent over the newer version: this
-// device's changes are merged record by record with the other change, and if
-// both changed the same record, the newer data is loaded and the user is told.
-// Any failure puts the screen back to what is actually saved, says so, and
-// fails the saves queued behind it rather than letting them report success.
-// Actions that change more than one file go through saveBatch, below, which
-// writes them all in one commit or none of them (issue #17).
-export const DATA_VARS = {
-  'db/config.json':   { get: () => config,   set: setConfig },
-  'db/accounts.json': { get: () => accounts, set: setAccounts },
-  'db/offers.json':   { get: () => offers,   set: setOffers },
-};
-export const saveQueues = {};
-export const saveGen = {};   // bumped whenever a file's in-memory copy is replaced after a failure
-
-export class SaveError extends Error {
-  constructor(msg){ super(msg); this.name = 'SaveError'; this.userMessage = msg; }
-}
-
-// How many saves this device has started; the background check on opening
-// compares it to know whether to leave the in-memory data alone.
-let saves = 0;
-export const saveCount = () => saves;
-
-export function saveJson(path, value, message){
-  saves++;
-  const gen = saveGen[path] || 0;
-  const prev = saveQueues[path] || Promise.resolve();
-  const run = prev.catch(() => {}).then(() => {
-    if((saveGen[path] || 0) !== gen)
-      throw new SaveError("Not saved, because an earlier change couldn't be saved. Please redo it.");
-    return saveJsonNow(path, value, message);
-  });
-  saveQueues[path] = run;
-  return run;
-}
-
-export function currentValue(path, fallback){
-  const v = DATA_VARS[path];
-  return v ? v.get() : fallback;
-}
-
-export function setValue(path, value){
-  const v = DATA_VARS[path];
-  if(v) v.set(value);
-}
-
-// Re-draw after data was replaced. The account detail form holds its own copy
-// of the fields, so leave it rather than let a later Save write stale values.
-export function rerenderCurrent(){
-  const tab = currentTab();
-  if(tab === 'detail'){ show(lastTab); return; }
-  const fn = RENDERERS[tab];
-  if(fn) steady(fn);
-}
-
-// Replace the in-memory copy of `path` with saved data (text) after a failure.
-export function replaceWithSaved(path, text, sha){
-  const value = JSON.parse(text);
-  setValue(path, value);
-  DB[path] = {value, sha, base: text};
-  saveGen[path] = (saveGen[path] || 0) + 1;
-  closeModals();
-  rerenderCurrent();
-}
-
-export async function saveJsonNow(path, fallbackValue, message){
-  const value = currentValue(path, fallbackValue);
-  const body = JSON.stringify(value, null, 2);
-  if(STORE.mode !== 'github'){
-    localStorage.setItem(LKEY(path), body);
-    DB[path] = {value, sha: null, base: body};
-    return;
-  }
-  const entry = DB[path] || {sha: null, base: null};
-  try {
-    const res = await ghPut(path, b64encode(body), entry.sha, message);
-    DB[path] = {value, sha: res.content.sha, base: body};
-    return;
-  } catch(e) {
-    const conflict = e.status === 409 || (e.status === 422 && !entry.sha);
-    if(conflict) return resolveConflict(path, entry, value, body, message);
-    // The write may have landed even though the reply was lost: check first.
-    let c = null;
-    try { c = await ghContents(path); } catch(_) {}
-    const remoteText = c ? b64decode(c.content) : null;
-    if(remoteText === body){
-      DB[path] = {value, sha: c.sha, base: body};
-      return;
-    }
-    if(remoteText != null){
-      replaceWithSaved(path, remoteText, c.sha);
-      throw new SaveError(`Couldn't save (${e.message}). Your last change was undone.`);
-    }
-    if(entry.base != null){
-      replaceWithSaved(path, entry.base, entry.sha);
-      throw new SaveError(`Couldn't save (${e.message}). Your last change was undone.`);
-    }
-    throw new SaveError(`Couldn't save (${e.message}). Reload to see what is saved.`);
-  }
-}
-
-export async function resolveConflict(path, entry, local, localText, message){
-  let c;
-  try { c = await ghContents(path); }
-  catch(e){
-    if(entry.base != null) replaceWithSaved(path, entry.base, entry.sha);
-    throw new SaveError(`Couldn't save (${e.message}). Your last change was undone.`);
-  }
-  const remoteText = c ? b64decode(c.content) : null;
-  const remote = remoteText != null ? JSON.parse(remoteText) : null;
-  const base = entry.base != null ? JSON.parse(entry.base) : null;
-  const merged = mergeThreeWay(base, local, remote);
-  if(!merged.ok){
-    // Both sides changed the same record: keep the other change, drop ours.
-    if(remoteText != null) replaceWithSaved(path, remoteText, c.sha);
-    throw new SaveError('This changed on another device, so I loaded the latest. Please redo your last change.');
-  }
-  const body = JSON.stringify(merged.value, null, 2);
-  let res;
-  try {
-    res = await ghPut(path, b64encode(body), c ? c.sha : null, message + ' (merged)');
-  } catch(e) {
-    if(remoteText != null) replaceWithSaved(path, remoteText, c.sha);
-    throw new SaveError(`Couldn't save (${e.message}). I loaded the latest; please redo your last change.`);
-  }
-  // Keep any edit made on this device while the merge was in flight: fold the
-  // live data onto what was just saved, with what we sent as the common base.
-  const live = currentValue(path, local);
-  const folded = mergeThreeWay(JSON.parse(localText), live, merged.value);
-  const next = folded.ok ? folded.value : merged.value;
-  setValue(path, next);
-  DB[path] = {value: next, sha: res.content.sha, base: body};
-  // Redraw only when the other device's changes are visible.
-  if(body !== localText) rerenderCurrent();
-}
-
-// ---- All-or-nothing saves across files (issue #17) ----
-// Promoting an offer changes accounts and offers together; saving them one at a
-// time could leave the account made but the offer still in the backlog. A batch
-// waits behind every queued save to its files, then writes them as ONE commit
-// (Git Data API: blobs -> tree -> commit -> move main), so either every file
-// changes or none does. A file changed elsewhere is merged record by record as
-// in a single save; a race on main is retried; a failure puts every file in the
-// batch back to what is saved.
-export function saveBatch(paths, message){
-  saves++;
-  const gens = paths.map(p => saveGen[p] || 0);
-  const prev = Promise.all(paths.map(p => (saveQueues[p] || Promise.resolve()).catch(() => {})));
-  const run = prev.then(() => {
-    if(paths.some((p, i) => (saveGen[p] || 0) !== gens[i]))
-      throw new SaveError("Not saved, because an earlier change couldn't be saved. Please redo it.");
-    return saveBatchNow(paths, message);
-  });
-  paths.forEach(p => { saveQueues[p] = run; });
-  return run;
-}
-
 export let branchCache = {repo: null, name: null};   // the data repo's default branch, per repo
 export async function dataBranch(){
   if(branchCache.repo !== LS.repo)
     branchCache = {repo: LS.repo, name: (await ghJson('')).default_branch || 'main'};
   return branchCache.name;
 }
-// Did `sha` land on the branch? True if it is the head or behind it.
-export async function commitLanded(sha, branch){
-  let now = null;
-  try { now = (await ghJson(`/git/ref/heads/${branch}`)).object.sha; } catch(_) { return false; }
-  if(now === sha) return true;
-  try {
-    const cmp = await ghJson(`/compare/${sha}...${now}`);
-    return cmp.status === 'ahead' || cmp.status === 'identical';
-  } catch(_) { return false; }
-}
-export async function ghJson(path, opts = {}){
-  const r = await fetch(`${API}/repos/${LS.repo}${path}`, {cache: 'no-store', ...opts,
-    headers: {...ghHeaders(), ...(opts.body ? {'Content-Type': 'application/json'} : {})}});
-  if(!r.ok){ const err = new Error(`GitHub ${r.status}`); err.status = r.status; throw err; }
-  return r.json();
-}
-export const ghPost = (path, body, method = 'POST') => ghJson(path, {method, body: JSON.stringify(body)});
 
-// Put every file in the batch back to its last saved copy after a failure. A
-// file with no saved copy on this device can't be put back from memory, so
-// reload everything from storage instead.
-export function revertBatch(paths, latest = {}){
-  let reload = false;
-  paths.forEach(p => {
-    if(latest[p]) return replaceWithSaved(p, latest[p].text, latest[p].sha);
-    const e = DB[p];
-    if(e && e.base != null) return replaceWithSaved(p, e.base, e.sha);
-    saveGen[p] = (saveGen[p] || 0) + 1;
-    reload = true;
-  });
-  if(reload) setTimeout(() => init(), 0);
+// --------- The data in memory ---------
+export const DATA_VARS = {
+  'db/config.json':   { get: () => config,   set: setConfig },
+  'db/accounts.json': { get: () => accounts, set: setAccounts },
+  'db/offers.json':   { get: () => offers,   set: setOffers },
+};
+export const PATHS = Object.keys(DATA_VARS);
+const textOf = v => JSON.stringify(v, null, 2);
+const parse = t => t == null ? null : JSON.parse(t);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+
+// Put new data in memory while keeping the records themselves: a screen or a
+// dialog that is holding an account goes on holding the live one, so an edit it
+// makes a moment later still counts.
+export function adopt(path, next){
+  const v = DATA_VARS[path], cur = v.get();
+  const into = (old, now) => {
+    if(!isObj(old) || !isObj(now) || same(old, now)) return isObj(old) && isObj(now) ? old : now;
+    Object.keys(old).forEach(k => { if(!(k in now)) delete old[k]; });
+    Object.assign(old, now);
+    return old;
+  };
+  if(Array.isArray(next)){
+    const old = new Map((Array.isArray(cur) ? cur : []).filter(x => x && x.id != null).map(x => [x.id, x]));
+    v.set(next.map(x => x && old.has(x.id) ? into(old.get(x.id), x) : x));
+  } else v.set(into(cur, next));
 }
 
-export async function saveBatchNow(paths, message){
-  const items = paths.map(p => { const value = currentValue(p); return {path: p, value, body: JSON.stringify(value, null, 2)}; });
-  if(STORE.mode !== 'github'){
-    const old = paths.map(p => localStorage.getItem(LKEY(p)));
-    try { items.forEach(it => localStorage.setItem(LKEY(it.path), it.body)); }
-    catch(e){
-      paths.forEach((p, i) => { try { old[i] == null ? localStorage.removeItem(LKEY(p)) : localStorage.setItem(LKEY(p), old[i]); } catch(_){} });
-      revertBatch(paths);
-      throw new SaveError(`Couldn't save (${e.message}). Your last change was undone.`);
+// Three-way merge. base = the last copy both sides had, local = this device,
+// remote = the other side. Goes down to single fields: records match by id,
+// objects by key. A field both sides changed keeps this device's value (the
+// other is still in the repo's history) and is listed in `clashes`. A record
+// deleted on one side and edited on the other is kept.
+export function mergeThreeWay(base, local, remote){
+  const clashes = [], noBase = base == null;
+  const hasIds = a => a.every(x => isObj(x) && x.id != null);
+  const go = (b, l, r, path) => {
+    if(same(l, r)) return l;
+    if(b !== undefined || !noBase){
+      if(same(l, b)) return r;
+      if(same(r, b)) return l;
     }
-    items.forEach(it => { DB[it.path] = {value: it.value, sha: null, base: it.body}; });
+    if(l === undefined) return r;
+    if(r === undefined) return l;
+    if(Array.isArray(l) && Array.isArray(r) && hasIds(l) && hasIds(r)){
+      const by = a => new Map((Array.isArray(a) ? a : []).filter(isObj).map(x => [x.id, x]));
+      const B = by(b), L = by(l), R = by(r);
+      return [...new Set([...R.keys(), ...L.keys()])].map(id => go(B.get(id), L.get(id), R.get(id), [...path, id])).filter(x => x !== undefined);
+    }
+    if(isObj(l) && isObj(r)){
+      const out = {}, B = isObj(b) ? b : {};
+      for(const k of new Set([...Object.keys(r), ...Object.keys(l)])){
+        const v = go(B[k], l[k], r[k], [...path, k]);
+        if(v !== undefined) out[k] = v;
+      }
+      return out;
+    }
+    clashes.push(path);
+    return noBase ? r : l;
+  };
+  if(remote == null) return {value: local, clashes};
+  return {value: go(noBase ? undefined : base, local, remote, []), clashes};
+}
+
+// --------- Loading ---------
+export async function loadJson(path, fallback){
+  if(STORE.mode !== 'github'){
+    const raw = localStorage.getItem(LKEY(path));
+    const value = raw == null ? JSON.parse(JSON.stringify(fallback)) : JSON.parse(raw);
+    DB[path] = {value, sha: null, base: raw};
+    return value;
+  }
+  const f = await ghFile(path);
+  const value = f ? JSON.parse(f.text) : JSON.parse(JSON.stringify(fallback));
+  DB[path] = f ? {value, sha: f.sha, base: f.text} : {value, sha: null, base: null};
+  return value;
+}
+
+// Changes from last time that never reached GitHub, put back on top of what
+// was just loaded. Called whenever the data is loaded.
+export function replayOutbox(){
+  if(STORE.mode !== 'github') return 0;
+  let n = 0;
+  PATHS.forEach(p => {
+    const e = OUTBOX.get(p);
+    if(!e) return;
+    adopt(p, mergeThreeWay(parse(e.base), JSON.parse(e.text), DB[p].base == null ? null : JSON.parse(DB[p].base)).value);
+    OUTBOX.set(p, {...e, text: textOf(DATA_VARS[p].get()), base: DB[p].base, by: TAB});
+    n++;
+  });
+  if(n) flush();
+  return n;
+}
+
+// --------- Saving ---------
+// Every change is written to the outbox on this device first, then sent. One
+// send runs at a time and takes everything waiting: one file as a plain write,
+// several as a single commit, so an action that touches two files never lands
+// halfway. A file that changed elsewhere is merged field by field. Whatever goes
+// wrong, the change stays on screen and in the outbox and is tried again.
+const TAB = uid('w');
+export class SaveError extends Error {
+  constructor(msg){ super(msg); this.name = 'SaveError'; this.userMessage = msg; }
+}
+// After a data upgrade the next save writes all three files together, so the
+// version number never lands without the data it describes.
+let saveAll = false;
+export function saveAllNext(){ saveAll = true; }
+
+function backToSaved(paths){
+  paths.forEach(p => {
+    const e = STORE.mode === 'github' && OUTBOX.get(p);
+    const text = e ? e.text : DB[p] && DB[p].base;
+    if(text != null) adopt(p, JSON.parse(text));
+  });
+  redraw();
+}
+// A bug must never be able to empty the list: a save that would drop most of
+// the records on file is refused. Import and restore say so when they mean it.
+function guard(paths){
+  paths.forEach(p => {
+    const was = parse(DB[p] && DB[p].base), now = DATA_VARS[p].get();
+    if(Array.isArray(was) !== Array.isArray(now) && was != null) throw new SaveError('That would have broken your data, so it was not saved.');
+    if(!Array.isArray(was) || was.length < 3) return;
+    const ids = new Set(now.map(x => x && x.id));
+    const gone = was.filter(x => !ids.has(x.id)).length;
+    if(gone > was.length / 2) throw new SaveError(`That would have removed ${gone} of ${was.length} records, so it was not saved.`);
+  });
+}
+
+export function saveJson(path, value, message){ return saveBatch([path], message); }
+export async function saveBatch(paths, message, {replacing = false} = {}){
+  if(saveAll){ paths = PATHS; saveAll = false; }
+  if(tooNew()){ backToSaved(paths); throw new SaveError('A newer version of the app saved this data. Reload, then make the change again.'); }
+  if(!replacing) try { guard(paths); } catch(e){ backToSaved(paths); throw e; }
+  if(STORE.mode !== 'github') return saveLocal(paths);
+  try {
+    paths.forEach(p => {
+      const prev = OUTBOX.get(p), e = DB[p] || {base: null};
+      // Another window of the app is also waiting to send: keep both.
+      if(prev && prev.by !== TAB) adopt(p, mergeThreeWay(parse(prev.base), DATA_VARS[p].get(), JSON.parse(prev.text)).value);
+      const msgs = [...((prev && prev.msgs) || []), message];
+      OUTBOX.set(p, {text: textOf(DATA_VARS[p].get()), base: e.base, msgs, by: TAB, at: (prev && prev.at) || Date.now()});
+    });
+  } catch(e){
+    console.warn('Could not keep a copy on this device', e);
+    toast("This device is out of storage, so keep the app open until it says Saved.", 8000);
+    paths.forEach(p => { unkept[p] = message; });
+  }
+  return flush();
+}
+const unkept = {};   // files whose change couldn't be written to the outbox (storage full)
+const waiting = () => PATHS.filter(p => OUTBOX.get(p) || unkept[p]);
+export const pendingCount = () => STORE.mode === 'github' ? PATHS.reduce((n, p) => Math.max(n, ((OUTBOX.get(p) || {}).msgs || (unkept[p] ? [1] : [])).length), 0) : 0;
+
+function saveLocal(paths){
+  const old = paths.map(p => localStorage.getItem(LKEY(p)));
+  try {
+    paths.forEach((p, i) => {
+      // Changed in another tab since this one read it: keep both.
+      if(old[i] != null && DB[p] && DB[p].base != null && old[i] !== DB[p].base)
+        adopt(p, mergeThreeWay(parse(DB[p].base), DATA_VARS[p].get(), JSON.parse(old[i])).value);
+      const text = textOf(DATA_VARS[p].get());
+      localStorage.setItem(LKEY(p), text);
+      DB[p] = {value: DATA_VARS[p].get(), sha: null, base: text};
+    });
+  } catch(e){
+    paths.forEach((p, i) => { try { old[i] == null ? localStorage.removeItem(LKEY(p)) : localStorage.setItem(LKEY(p), old[i]); DB[p] = {...DB[p], base: old[i]}; } catch(_){} });
+    backToSaved(paths);
+    throw new SaveError("This browser's storage is full, so that wasn't saved. Export a backup in Settings, then free up space.");
+  }
+  return 'saved';
+}
+
+let running = null, retry = null, tries = 0;
+// Send what is waiting. Resolves 'saved' once nothing is, or 'waiting' when it
+// has to be tried again later; it never throws.
+export function flush(){
+  if(STORE.mode !== 'github') return Promise.resolve('saved');
+  if(running) return running.then(() => waiting().length && !retry ? flush() : (waiting().length ? 'waiting' : 'saved'));
+  clearTimeout(retry); retry = null;
+  running = send().finally(() => { running = null; });
+  return running;
+}
+export const saving = () => !!running;
+
+async function send(){
+  for(let paths; (paths = waiting()).length;){
+    mark('saving');
+    try {
+      paths.length === 1 ? await sendOne(paths[0]) : await sendMany(paths);
+      tries = 0;
+    } catch(e){ hold(e); return 'waiting'; }
+  }
+  if(trouble === 'token') notice(null);
+  trouble = '';
+  mark('saved');
+  return 'saved';
+}
+const outText = p => (OUTBOX.get(p) || {}).text || textOf(DATA_VARS[p].get());
+const outMsg = paths => {
+  const msgs = [...new Set(paths.flatMap(p => (OUTBOX.get(p) || {}).msgs || [unkept[p]]).filter(Boolean))];
+  return msgs.length > 3 ? `${msgs[0]} and ${msgs.length - 1} more changes\n\n${msgs.join('\n')}` : msgs.join('; ') || 'Update';
+};
+
+// `sent` went out and the file now reads `saved` (the same, or merged with a
+// change from elsewhere). Anything edited here meanwhile stays waiting.
+function landed(path, sent, saved, sha){
+  if(saved !== sent) adopt(path, mergeThreeWay(JSON.parse(sent), DATA_VARS[path].get(), JSON.parse(saved)).value);
+  DB[path] = {value: DATA_VARS[path].get(), sha, base: saved};
+  delete unkept[path];
+  const e = OUTBOX.get(path);
+  if(e && e.text !== sent) OUTBOX.set(path, {...e, text: textOf(DATA_VARS[path].get()), base: saved, msgs: e.msgs.slice(-1)});
+  else OUTBOX.del(path);
+  if(saved !== sent) redraw();
+}
+function merged(path, sent, remote){
+  if(remote == null || remote === sent) return sent;
+  const m = mergeThreeWay(parse(DB[path] && DB[path].base), JSON.parse(sent), JSON.parse(remote));
+  if(m.clashes.length) toast('Another device changed the same thing. Kept what you entered here.', 5000);
+  const text = textOf(m.value);
+  return same(m.value, JSON.parse(remote)) ? remote : text;
+}
+
+async function sendOne(path){
+  const sent = outText(path), message = outMsg([path]);
+  let text = sent, sha = (DB[path] || {}).sha || null;
+  for(let i = 0; i < 5; i++){
+    try { return landed(path, sent, text, await ghPut(path, text, sha, message)); }
+    catch(e){ if(e.status !== 409 && !(e.status === 422 && !sha)) throw e; }
+    // It changed since this device last read it, or an earlier try did land.
+    const now = await ghFile(path);
+    text = merged(path, sent, now && now.text);
+    if(now && now.text === text) return landed(path, sent, text, now.sha);
+    sha = now ? now.sha : null;
+  }
+  throw new Error('GitHub kept changing');
+}
+
+// Several files as one commit: blobs, tree, commit, then move the branch.
+async function sendMany(paths){
+  const branch = await dataBranch(), message = outMsg(paths);
+  const sent = Object.fromEntries(paths.map(p => [p, outText(p)]));
+  for(let i = 0; i < 5; i++){
+    if(i) await new Promise(r => setTimeout(r, 250 * i));
+    const head = (await ghJson(`/git/ref/heads/${branch}`)).object.sha;
+    const treeSha = (await ghJson(`/git/commits/${head}`)).tree.sha;
+    const tree = await ghJson(`/git/trees/${treeSha}?recursive=1`);
+    const shaAt = {};
+    (tree.tree || []).forEach(e => { if(e.type === 'blob') shaAt[e.path] = e.sha; });
+    const out = [];
+    for(const p of paths){
+      let at = shaAt[p] || null;
+      if(!at && tree.truncated) at = ((await ghFile(p)) || {}).sha || null;
+      let text = sent[p];
+      if(at && at !== (DB[p] || {}).sha) text = merged(p, text, b64decode((await ghJson(`/git/blobs/${at}`)).content.replace(/\n/g, '')));
+      out.push({p, text, sha: (await ghPost('/git/blobs', {content: b64encode(text), encoding: 'base64'})).sha, at});
+    }
+    // An earlier try landed after all: nothing left to write.
+    if(out.every(f => f.sha === f.at)){ out.forEach(f => landed(f.p, sent[f.p], f.text, f.sha)); return; }
+    const newTree = await ghPost('/git/trees', {base_tree: treeSha, tree: out.map(f => ({path: f.p, mode: '100644', type: 'blob', sha: f.sha}))});
+    const commit = await ghPost('/git/commits', {message, tree: newTree.sha, parents: [head]});
+    try { await ghPost(`/git/refs/heads/${branch}`, {sha: commit.sha, force: false}, 'PATCH'); }
+    catch(e){ if(e.status === 422 || e.status === 409) continue; throw e; }   // the branch moved: read it again
+    out.forEach(f => landed(f.p, sent[f.p], f.text, f.sha));
     return;
   }
-  const latest = {};   // remote copies read along the way, for a revert
+  throw new Error('GitHub kept changing');
+}
+
+// A send failed. Say why once, keep the change, and try again by itself.
+let trouble = '';
+const WAITS = [1500, 5000, 15000, 30000, 60000];
+function hold(e){
+  console.warn('Waiting to sync:', e && e.message);
+  const kind = e.status === 401 ? 'token' : e.status === 404 || e.status === 403 ? 'refused' : 'offline';
+  if(kind === 'token') tokenExpired();
+  else if(kind !== trouble && (kind === 'refused' || tries >= 1 || navigator.onLine === false))
+    toast(kind === 'refused' ? `GitHub refused the save (${e.status}). Your change is kept on this device. Check the token in Settings.`
+      : "Can't reach GitHub. Your change is kept on this device and will sync by itself.", 6000);
+  if(kind !== 'offline' || tries >= 1) trouble = kind;
+  mark('waiting');
+  clearTimeout(retry);
+  retry = setTimeout(() => { retry = null; flush(); }, kind === 'token' ? 60000 : WAITS[Math.min(tries++, WAITS.length - 1)]);
+}
+export function tokenExpired(){
+  trouble = 'token';
+  notice('Your GitHub token expired. Changes are kept on this device.', 'Replace token', 'showToken');
+}
+export function syncNow(){
+  if(STORE.mode !== 'github') return Promise.resolve('saved');
+  clearTimeout(retry); retry = null; tries = 0;
+  return flush();
+}
+
+// The mark in the top bar (phone) or side menu (computer): always the same size.
+const MARKS = {saved: 'Saved', saving: 'Saving', waiting: 'Waiting to sync'};
+let markTimer = null;
+export function mark(state = waiting().length ? (running ? 'saving' : 'waiting') : 'saved'){
+  document.querySelectorAll('.sync-mark').forEach(m => {
+    m.hidden = STORE.mode !== 'github';
+    m.dataset.state = state;
+    m.textContent = MARKS[state];
+    m.setAttribute('aria-label', state === 'waiting' ? 'Waiting to sync. Try now' : MARKS[state]);
+  });
+}
+
+// --------- Picking up changes made elsewhere ---------
+// Reads the three files and folds in whatever changed, leaving anything edited
+// here alone. Runs on opening and on coming back to the app.
+let lastFresh = 0;
+export async function freshen({quiet = false} = {}){
+  if(STORE.mode !== 'github') return false;
+  lastFresh = Date.now();
   try {
-    const branch = await dataBranch();
-    const refPath = `/git/refs/heads/${branch}`;
-    for(let attempt = 0; attempt < 5; attempt++){
-      if(attempt) await new Promise(r => setTimeout(r, 250 * attempt));
-      const head = (await ghJson(`/git/ref/heads/${branch}`)).object.sha;
-      const treeSha = (await ghJson(`/git/commits/${head}`)).tree.sha;
-      const tree = await ghJson(`/git/trees/${treeSha}?recursive=1`);
-      const shaAt = {};
-      (tree.tree || []).forEach(e => { if(e.type === 'blob') shaAt[e.path] = e.sha; });
-      // Work out what to write for each file: ours as is, or merged with a change
-      // made elsewhere since this device last synced it.
-      const plan = [];
-      for(const it of items){
-        const entry = DB[it.path] || {sha: null, base: null};
-        let remoteSha = shaAt[it.path];
-        if(remoteSha === undefined && tree.truncated){
-          const c = await ghContents(it.path); remoteSha = c ? c.sha : undefined;
-        }
-        if((remoteSha || null) === (entry.sha || null)){ plan.push({...it, out: it.value, outBody: it.body}); continue; }
-        let remoteValue = null;   // the file is gone on GitHub: ours stands
-        if(remoteSha){
-          const remoteText = b64decode((await ghJson(`/git/blobs/${remoteSha}`)).content.replace(/\n/g, ''));
-          latest[it.path] = {text: remoteText, sha: remoteSha};
-          remoteValue = JSON.parse(remoteText);
-        }
-        const merged = mergeThreeWay(entry.base != null ? JSON.parse(entry.base) : null, it.value, remoteValue);
-        if(!merged.ok){
-          revertBatch(paths, latest);
-          throw new SaveError('This changed on another device, so I loaded the latest. Please redo your last change.');
-        }
-        plan.push({...it, out: merged.value, outBody: JSON.stringify(merged.value, null, 2)});
-      }
-      const entries = [];
-      for(const f of plan){
-        const blob = await ghPost('/git/blobs', {content: b64encode(f.outBody), encoding: 'base64'});
-        f.blobSha = blob.sha;
-        entries.push({path: f.path, mode: '100644', type: 'blob', sha: blob.sha});
-      }
-      const newTree = await ghPost('/git/trees', {base_tree: treeSha, tree: entries});
-      const commit = await ghPost('/git/commits', {message, tree: newTree.sha, parents: [head]});
-      let moved = false;
-      try {
-        await ghPost(refPath, {sha: commit.sha, force: false}, 'PATCH');
-        moved = true;
-      } catch(e) {
-        if(e.status === 422 || e.status === 409) continue;   // main moved underneath us: read it again and retry
-        // The commit may have landed even though the reply was lost (and other
-        // commits may already sit on top of it): check before calling it failed.
-        if(!(await commitLanded(commit.sha, branch))) throw e;
-        moved = true;
-      }
-      if(moved){
-        for(const f of plan){
-          if(f.outBody === f.body){ DB[f.path] = {value: f.value, sha: f.blobSha, base: f.body}; continue; }
-          // Merged with another device's change: keep any edit made here meanwhile.
-          const live = currentValue(f.path, f.value);
-          const folded = mergeThreeWay(JSON.parse(f.body), live, f.out);
-          const next = folded.ok ? folded.value : f.out;
-          setValue(f.path, next);
-          DB[f.path] = {value: next, sha: f.blobSha, base: f.outBody};
-        }
-        if(plan.some(f => f.outBody !== f.body)) rerenderCurrent();
-        return;
-      }
-    }
-    throw new Error('main kept changing');
-  } catch(e) {
-    if(e instanceof SaveError) throw e;
-    revertBatch(paths, latest);
-    throw new SaveError(`Couldn't save (${e.message}). Your last change was undone.`);
+    if(running) await running;
+    const before = PATHS.map(p => (DB[p] || {}).sha);
+    const files = await Promise.all(PATHS.map(p => ghFile(p)));
+    if(running) await running;
+    let changed = false;
+    PATHS.forEach((p, i) => {
+      const f = files[i], e = DB[p];
+      if(!f || !e || e.sha !== before[i] || f.sha === e.sha) return;
+      adopt(p, mergeThreeWay(parse(e.base), DATA_VARS[p].get(), JSON.parse(f.text)).value);
+      DB[p] = {value: DATA_VARS[p].get(), sha: f.sha, base: f.text};
+      const o = OUTBOX.get(p);
+      if(o) OUTBOX.set(p, {...o, text: textOf(DATA_VARS[p].get()), base: f.text});
+      changed = true;
+    });
+    if(changed){ migrateData(); redraw(); }
+    return changed;
+  } catch(e){
+    console.warn('Could not check GitHub for newer data', e);
+    if(e.status === 401) tokenExpired();
+    else if(!quiet) toast("Can't reach GitHub, so this is the copy kept on this device.", 4000);
+    return false;
   }
 }
+function comeBack(){
+  if(document.visibilityState !== 'visible' || STORE.mode !== 'github' || !DB['db/config.json']) return;
+  if(waiting().length) syncNow();
+  if(Date.now() - lastFresh > 30000) freshen({quiet: true});
+}
+document.addEventListener('visibilitychange', comeBack);
+window.addEventListener('focus', comeBack);
+window.addEventListener('online', () => { if(waiting().length) syncNow(); });
 
-// Three-way merge of one data file. base = last copy this device synced,
-// local = this device now, remote = what GitHub has now. Lists are merged by
-// record id, objects (config) by top-level key. A record changed on both sides
-// in different ways is a conflict; so is anything that can't be matched up.
-export function mergeThreeWay(base, local, remote){
-  if(remote == null) return {ok: true, value: local};
-  if(base == null) return {ok: false};
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const pick = (b, l, r) => {
-    if(same(l, r)) return {ok: true, v: l};
-    if(same(l, b)) return {ok: true, v: r};
-    if(same(r, b)) return {ok: true, v: l};
-    return {ok: false};
-  };
-  if(Array.isArray(base) && Array.isArray(local) && Array.isArray(remote)){
-    const all = [...base, ...local, ...remote];
-    if(all.some(x => !x || typeof x !== 'object' || x.id == null)) return {ok: false};
-    const byId = arr => new Map(arr.map(x => [x.id, x]));
-    const B = byId(base), L = byId(local), R = byId(remote);
-    const order = [...remote.map(x => x.id), ...local.map(x => x.id).filter(id => !R.has(id))];
-    const out = [];
-    for(const id of new Set(order)){
-      const r = pick(B.get(id), L.get(id), R.get(id));
-      if(!r.ok) return {ok: false};
-      if(r.v !== undefined) out.push(r.v);
-    }
-    return {ok: true, value: out};
-  }
-  const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
-  if(isObj(base) && isObj(local) && isObj(remote)){
-    const out = {};
-    for(const k of new Set([...Object.keys(remote), ...Object.keys(local), ...Object.keys(base)])){
-      const r = pick(base[k], local[k], remote[k]);
-      if(!r.ok) return {ok: false};
-      if(r.v !== undefined) out[k] = r.v;
-    }
-    return {ok: true, value: out};
-  }
-  return {ok: false};
+// Draw the open screen again, once nobody is typing in it or in a dialog.
+let drawLater = null;
+export function redraw(){
+  clearTimeout(drawLater);
+  const f = document.activeElement;
+  if(modalOpen() || (f && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName) && f.closest('.section'))){ drawLater = setTimeout(redraw, 400); return; }
+  rerenderCurrent();
+}
+export function rerenderCurrent(){
+  const fn = RENDERERS[currentTab()];
+  if(fn) steady(fn);
 }
 
-// A save that fails inside a button handler must never fail silently.
-// Start a save without waiting for it, so the screen moves on at once (his ask,
-// Dec 6: the app has to feel snappy). Saves to a file still run one at a time,
-// in order; a failure puts the screen back to what is saved and says so.
+// Start a save without waiting for it, so the screen moves on at once.
 export function background(p){ p.catch(reportSaveError); return p; }
-
 export function reportSaveError(e){
   console.warn('Save problem:', e && e.message);
-  toast((e && e.userMessage) || ('Something went wrong: ' + ((e && e.message) || e)), 5000);
+  toast((e && e.userMessage) || ('That didn\'t work: ' + ((e && e.message) || e)), 6000);
 }
 window.addEventListener('unhandledrejection', (ev) => {
   if(ev.reason instanceof SaveError){ ev.preventDefault(); reportSaveError(ev.reason); }
 });
+
+// Do something that can be taken back: change() edits the data, the toast
+// carries Undo, and Undo takes back only what change() did, so an edit made in
+// between stays.
+export function undoable(paths, message, label, change, after){
+  const copy = () => Object.fromEntries(paths.map(p => [p, JSON.parse(JSON.stringify(DATA_VARS[p].get()))]));
+  const before = copy();
+  const out = change();
+  const done = copy();
+  background(saveBatch(paths, message));
+  toast(label, 8000, 'Undo', () => {
+    paths.forEach(p => adopt(p, mergeThreeWay(done[p], DATA_VARS[p].get(), before[p]).value));
+    background(saveBatch(paths, 'Undo: ' + message));
+    if(after) after();
+    rerenderCurrent();
+    toast('Undone');
+  });
+  return out;
+}
+
+/* --------- Connecting (optional, bring your own token) ---------
+   He pastes a fine-grained token for his own private data repo. It lives only
+   in this browser and talks straight to api.github.com. */
+async function checkToken(repo, token){
+  const r = await fetch(`${API}/repos/${repo}`, {headers: ghHeaders(token)});
+  if(r.status === 401) throw new Error('GitHub says that token is wrong or expired.');
+  if(r.status === 404) throw new Error(`That token can't see ${repo}. Check the repo name and that the token includes it.`);
+  if(!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a minute.`);
+  const u = await fetch(`${API}/user`, {headers: ghHeaders(token)});
+  return u.ok ? (await u.json()).login || '' : '';
+}
+// A new token for the repo that's already connected. Nothing on screen changes.
+export async function replaceToken(token, ends){
+  token = (token || '').trim();
+  if(!token) throw new Error('Paste the new token first.');
+  LS.login = await checkToken(LS.repo, token) || LS.login;
+  LS.token = token; LS.tokenEnds = ends || '';
+  trouble = ''; notice(null);
+  const r = await syncNow();
+  freshen({quiet: true});
+  return r;
+}
+
+const LEFT = 'bb_left';   // what the data was when this device was disconnected
+export async function connectGitHub(repo, token, ends){
+  repo = (repo || '').trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
+  token = (token || '').trim();
+  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('The repo should look like your-username/bank-bonus-data.');
+  if(!token) throw new Error('Paste your GitHub token.');
+  const login = await checkToken(repo, token);
+  const mine = Object.fromEntries(PATHS.map(p => [p, JSON.parse(JSON.stringify(DATA_VARS[p].get()))]));
+  const prev = {mode: STORE.mode, repo: LS.repo};
+  LS.repo = repo; LS.token = token; LS.login = login; LS.method = 'token'; LS.tokenEnds = ends || '';
+  STORE.mode = 'github';
+  try {
+    if(await ghFile('db/config.json') === null){
+      // A new repo: send what this browser has. config.json goes last, since its
+      // presence marks the repo as filled; a send cut short is redone next time.
+      for(const p of ['db/accounts.json', 'db/offers.json', 'db/config.json'])
+        await ghPut(p, textOf(mine[p]), ((await ghFile(p)) || {}).sha, 'First copy from this device');
+      await init();
+      toast('Connected. Your data is now in your repo.');
+      return true;
+    }
+  } catch(e){
+    STORE.mode = prev.mode; LS.repo = prev.repo;
+    if(prev.mode !== 'github') ['bb_repo', 'bb_token', 'bb_login', 'bb_method', 'bb_token_ends'].forEach(k => localStorage.removeItem(k));
+    throw e;
+  }
+  await init();
+  toast('Connected. This is the data in your repo.');
+  await addWorkFromDevice(repo, mine);
+  return true;
+}
+// Entries made on this device while it was disconnected: offer to add them.
+async function addWorkFromDevice(repo, mine){
+  let left = null;
+  try { left = JSON.parse(localStorage.getItem(LEFT) || 'null'); } catch(_){}
+  const next = {};
+  let n = 0;
+  if(left && left.repo === repo){
+    PATHS.forEach(p => {
+      const now = DATA_VARS[p].get(), v = mergeThreeWay(left.base[p], mine[p], now).value;
+      if(same(v, now)) return;
+      next[p] = v;
+      const was = new Map((Array.isArray(now) ? now : []).map(x => [x.id, x]));
+      n += Array.isArray(v) ? v.filter(x => !same(x, was.get(x.id))).length + now.filter(x => !v.some(y => y.id === x.id)).length : 1;
+    });
+  } else {
+    const have = new Set(accounts.map(a => a.id)), extra = mine['db/accounts.json'].filter(a => !have.has(a.id));
+    if(extra.length){ n = extra.length; next['db/accounts.json'] = [...accounts, ...extra]; }
+  }
+  if(n && await confirmModal(`This device has ${n} ${n === 1 ? 'change' : 'changes'} your repo doesn't: made while it wasn't connected. Add ${n === 1 ? 'it' : 'them'}?`, 'Add', 'Leave out')){
+    const paths = Object.keys(next);
+    paths.forEach(p => adopt(p, next[p]));
+    await saveBatch(paths, 'Add changes made while disconnected');
+    rerenderCurrent();
+    toast(n === 1 ? 'Change added' : n + ' changes added');
+  }
+  localStorage.removeItem(LEFT);
+}
+
+// Stop syncing on this device. It keeps working on its own copy of the data,
+// and connecting again offers to add whatever changed in between. The repo is
+// left as it is; changes still waiting stay on this device and are sent then.
+export async function disconnectGitHub(){
+  const n = pendingCount();
+  if(!await confirmModal(`Stop syncing on this device? Your repo keeps everything, and this device keeps its own copy.${n ? ' Changes still waiting are sent when you connect again.' : ''}`, 'Disconnect')) return;
+  const base = Object.fromEntries(PATHS.map(p => [p, JSON.parse(JSON.stringify(DATA_VARS[p].get()))]));
+  try {
+    PATHS.forEach(p => localStorage.setItem(LKEY(p), textOf(base[p])));
+    localStorage.setItem(LEFT, JSON.stringify({repo: LS.repo, base}));
+  } catch(e){ toast("This device is out of storage, so it can't keep its own copy. Still connected.", 6000); return; }
+  localStorage.setItem('bb_seeded', '1');
+  ['bb_token', 'bb_login', 'bb_method', 'bb_token_ends'].forEach(k => localStorage.removeItem(k));
+  CACHE.clear();
+  STORE.mode = 'local';
+  notice(null);
+  await init();
+  toast('Disconnected. This device now keeps its own copy.');
+}

@@ -59,53 +59,43 @@ test('a change made elsewhere to another record is kept, not overwritten', async
   expect(unexpected, unexpected.join('\n')).toEqual([])
 })
 
-test('when both sides changed the same record, the other change wins and the user is told', async ({
-  page,
-}) => {
+test('both sides changed the same record: each keeps its own fields, nothing is undone', async ({ page }) => {
   const { mock } = await bootSynced(page, { mock: strict, prepare })
   await goTab(page, 'offers')
   const [a] = flagged()
   const other = flagged()
   other[0].notes = 'Changed elsewhere'
   mock.injectRemote({ [OFFERS]: JSON.stringify(other, null, 2) })
-
   await markVerified(page, a.institution)
-  await expect(page.locator('.toast')).toContainText('changed on another device')
-  const remote = remoteOffers(mock)
-  expect(remote[0].notes).toBe('Changed elsewhere')
-  expect(remote[0].needsVerification).toBe(true)
-  // The screen shows what is saved: the flag is back.
-  await expect(
-    page.locator('#section-offers .offer-card', { hasText: a.institution }).first().locator('.pill-verify')
-  ).toBeVisible()
+  await expect.poll(() => remoteOffers(mock)[0].needsVerification).toBeUndefined()
+  expect(remoteOffers(mock)[0].notes).toBe('Changed elsewhere')
 })
 
-test('a failed save is reported and the screen goes back to the saved data', async ({ page }) => {
+test('both sides changed the same field: what was typed here stays, and it says so', async ({ page }) => {
   const { mock } = await bootSynced(page, { mock: strict, prepare })
   await goTab(page, 'offers')
   const [a] = flagged()
-  mock.armContentsPutFailure(500)
-  await markVerified(page, a.institution)
-  await expect(page.locator('.toast')).toContainText("Couldn't save")
-  expect(remoteOffers(mock)[0].needsVerification).toBe(true)
-  await expect(
-    page.locator('#section-offers .offer-card', { hasText: a.institution }).first().locator('.pill-verify')
-  ).toBeVisible()
+  const other = flagged()
+  other[0].bonus = 999
+  mock.injectRemote({ [OFFERS]: JSON.stringify(other, null, 2) })
+  await page.locator('#section-offers .offer-card', { hasText: a.institution }).first().locator('.card-title').click()
+  await page.locator('#eo_bonus').fill('450')
+  await page.locator('.modal-ov:not([data-closing])').getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.locator('.toast')).toContainText('Another device changed the same thing')
+  await expect.poll(() => remoteOffers(mock)[0].bonus).toBe(450)
 })
 
-test('a change queued behind a failed save is not reported as saved', async ({ page }) => {
+test('a failed save keeps the change on screen and sends it again by itself', async ({ page }) => {
   const { mock } = await bootSynced(page, { mock: strict, prepare })
   await goTab(page, 'offers')
   const [a, b] = flagged()
-  mock.armContentsPutFailure(500, 1500)
+  mock.armContentsPutFailure(500, 800)
   await markVerified(page, a.institution)
-  await markVerified(page, b.institution) // queued while the first save is still failing
-  await expect(page.locator('.toast')).toContainText(/Not saved|Couldn't save/)
-  // Both offers still read Verify terms, on each person's card (2 offers x 2 people).
-  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(4)
-  const remote = remoteOffers(mock)
-  expect(remote[0].needsVerification).toBe(true)
-  expect(remote[1].needsVerification).toBe(true)
+  await markVerified(page, b.institution) // waiting behind the failing save
+  await expect(page.locator('.sync-mark').first()).toHaveText('Waiting to sync')
+  await expect(page.locator('#section-offers .pill-verify')).toHaveCount(0)
+  await expect.poll(() => remoteOffers(mock).filter((o) => o.needsVerification).length, { timeout: 8000 }).toBe(0)
+  await expect(page.locator('.sync-mark').first()).toHaveText('Saved')
 })
 
 test('a save whose reply was lost but which landed counts as saved', async ({ page }) => {

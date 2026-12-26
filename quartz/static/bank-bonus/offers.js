@@ -2,7 +2,7 @@
 import { esc } from '/static/shared/text.js';
 import { accounts, offers } from './store.js';
 import { $, confirmModal, el, fmtDate, fmtMoneyInput, modal, money, parseMoney, personChip, reformatMoney, toast, todayISO, uid } from './ui.js';
-import { background, saveBatch } from './sync.js';
+import { adopt, background, mergeThreeWay, saveBatch } from './sync.js';
 import { afterAccountsSaved, saveOffers, show } from './load.js';
 import { REOPEN_FROM, WAIVER_TYPES, bonusPurchases, checkedLine, dollars, eligibility, eligibilityLine, endsLine, floatInUse, ignoreOffer, ignoreState, inPlanByHand, isBusinessOffer, offerPeople, parseStates, personGroup, planSummaryHTML, rankOffer, rankSettings, reopenRule, showFloat, timeOverrides, unignoreOffer } from './rules.js';
 import { showHowItWorks } from './hood.js';
@@ -279,7 +279,10 @@ export function quoteBtn(o, path){
 // One fee waiver row. The fields shown follow the type; "Counted as" lists
 // the kinds WAIVER_TYPES knows for it.
 export function waiverRowHTML(i, w){
-  const t = WAIVER_TYPES[w.type] ? w.type : 'balance';
+  // A kind of waiver this version doesn't know (a newer app added it) is shown
+  // by name and kept as it is.
+  if(!WAIVER_TYPES[w.type]) return `<div class="wv-row" data-i="${i}" data-keep="1"><div class="row"><div class="row-item"><div class="label">Waived by</div><div>${esc(w.text || w.type)}</div></div></div></div>`;
+  const t = w.type;
   const W = WAIVER_TYPES[t], kinds = Object.entries(W.kinds);
   const v = n => n == null ? '' : esc(String(n));
   const types = Object.entries(WAIVER_TYPES).map(([k, x]) => `<option value="${k}"${k === t ? ' selected' : ''}>${esc(x.label)}</option>`).join('');
@@ -335,8 +338,9 @@ export function readWaiverRows(orig){
   document.querySelectorAll('.modal-ov #eo_waivers .wv-row').forEach(row => {
     const i = row.dataset.i, g = id => document.getElementById(`eo_wv_${id}_${i}`);
     const t = (g('type') || {}).value;
-    if(!WAIVER_TYPES[t]) return;
     const o = row.dataset.orig != null ? orig[+row.dataset.orig] : null;
+    if(row.dataset.keep && o) out.push(o);
+    if(!WAIVER_TYPES[t]) return;
     const w = o && o.type === t ? {...o} : {type: t};
     const money = el => { const n = el ? parseMoney(el.value) : null; return n == null ? null : Math.max(0, n); };
     const whole = el => { const n = money(el); return n == null ? null : Math.round(n); };
@@ -382,6 +386,7 @@ export function editTimeTotal(){
 export async function editOffer(offerId, focus){
   const o = offers.find(x => x.id === offerId);
   if(!o) return;
+  const opened = JSON.parse(JSON.stringify(o));   // as it was when the form opened
   const askLink = focus === 'link' && !bankPage(o);
   const fee = o.fee || {};
   const v = n => n == null ? '' : esc(String(n));
@@ -473,10 +478,11 @@ export async function editOffer(offerId, focus){
   const gs = id => { const e = $('#' + id); return e ? (e.value || '').trim() : ''; };
   const gn = id => { const e = $('#' + id); if(!e) return null; const n = parseMoney(e.value); return n == null ? null : Math.max(0, n); };
   const int = id => { const n = gn(id); return n == null ? null : Math.round(n); };
-  // A save or sync may have replaced the offers list while the form was open.
-  const cur = offers.find(x => x.id === offerId);
-  if(!cur){ toast('That offer was removed, so the edit wasn\'t saved'); return; }
-  const before = JSON.parse(JSON.stringify(cur));
+  const live = offers.find(x => x.id === offerId);
+  if(!live){ toast('That offer was removed, so the edit wasn\'t saved'); return; }
+  // The form is read onto the offer as it was when it opened; only what changed
+  // goes onto the offer as it is now (the weekly review may have updated it).
+  const before = opened, cur = JSON.parse(JSON.stringify(opened));
   const inst = gs('eo_inst') || cur.institution;
   const waivers = readWaiverRows(avoid);
   const newFee = {...(cur.fee || {}), monthly: gn('eo_fee'), graceMonths: int('eo_grace') || 0, avoid: waivers,
@@ -534,6 +540,7 @@ export async function editOffer(offerId, focus){
   // What you typed wins over the weekly review (Isaiah, Dec 5).
   const typed = new Set([...(cur.typedFields || []), ...typedChanges(before, cur)]);
   if(typed.size) cur.typedFields = [...typed].sort();
+  adopt('db/offers.json', offers.map(x => x === live ? mergeThreeWay(opened, cur, live).value : x));
   background(saveOffers('Edit offer: ' + inst));
   render_offers();
   // Its rank may have changed: bring the edited card back into view.

@@ -75,26 +75,40 @@ export function fmtDate(iso){
   return m[2] + '/' + m[3] + '/' + m[1].slice(2);
 }
 
-export function toast(msg, ms=2600){
+// A short message at the bottom. With a label it carries one button (Undo,
+// Retry). The next toast replaces it, button and all.
+export function toast(msg, ms = 2600, label, fn){
   const t = $('#toast');
   t.textContent = msg;
+  if(label){
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'toast-btn'; b.textContent = label;
+    b.addEventListener('click', () => { t.classList.remove('show'); fn(); });
+    t.appendChild(b);
+  }
   t.classList.add('show');
   clearTimeout(t._t);
   t._t = setTimeout(() => t.classList.remove('show'), ms);
 }
-
-// A message with one button (Retry), up longer than a plain toast. The next
-// toast() replaces it, button and all.
-export function toastAction(msg, label, fn, ms=12000){
-  const t = $('#toast');
-  t.textContent = msg + ' ';
-  const b = document.createElement('button');
-  b.type = 'button'; b.className = 'toast-btn'; b.textContent = label;
-  b.addEventListener('click', () => { t.classList.remove('show'); fn(); });
-  t.appendChild(b);
-  t.classList.add('show');
-  clearTimeout(t._t);
-  t._t = setTimeout(() => t.classList.remove('show'), ms);
+// A message that stays until it's dealt with (an expired token, an old app).
+// One at a time; notice(null) clears it.
+export function notice(msg, label, action){
+  const bar = $('#noticeBar');
+  if(!bar) return;
+  bar.hidden = !msg;
+  if(!msg) return;
+  bar.innerHTML = `<span>${esc(msg)}</span><button>${esc(label)}</button>`;
+  bar.lastElementChild.dataset.action = action;
+}
+// Whether a field was changed since it was drawn, or since it was last read.
+// Only changed fields are written back, so a form drawn before a change from
+// another device arrived can't put the old value back over it.
+export function edited(f){
+  const was = f.dataset.was !== undefined ? f.dataset.was
+    : f.tagName === 'SELECT' ? ([...f.options].find(o => o.defaultSelected) || f.options[0] || {}).value : f.defaultValue;
+  if(f.value === was) return false;
+  f.dataset.was = f.value;
+  return true;
 }
 
 // --------- Theme (light / dark) ---------
@@ -319,9 +333,11 @@ export function modal(innerHtml){
   });
 }
 
-export function confirmModal(message, okLabel='OK', danger=false){
+// The last argument is either true for a red button, or the label of the no button.
+export function confirmModal(message, okLabel='OK', last=false){
+  const danger = last === true, no = typeof last === 'string' ? last : 'Cancel';
   return modal(`<p style="margin:0 0 14px">${esc(message)}</p>
-    <div class="row"><button class="sec" data-mcancel>Cancel</button><button class="${danger?'danger':''}" data-mval="yes">${esc(okLabel)}</button></div>`)
+    <div class="row"><button class="sec" data-mcancel>${esc(no)}</button><button class="${danger?'danger':''}" data-mval="yes">${esc(okLabel)}</button></div>`)
     .then(v=>v==='yes');
 }
 

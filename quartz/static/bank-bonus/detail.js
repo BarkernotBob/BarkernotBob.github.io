@@ -1,9 +1,9 @@
 // Bank Bonus Tracker: detail.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
-import { accounts, config, offers, setAccounts } from './store.js';
-import { $, confirmModal, fmtDate, fmtMoneyInput, modal, money, parseMoney, shiftISO, toast, toastAction, todayISO, uid } from './ui.js';
-import { background, reportSaveError, saveBatch } from './sync.js';
-import { afterAccountsSaved, lastTab, saveAccounts, show } from './load.js';
+import { STORE, accounts, config, offers, setAccounts } from './store.js';
+import { $, confirmModal, edited, fmtDate, fmtMoneyInput, modal, money, parseMoney, shiftISO, toast, todayISO, uid } from './ui.js';
+import { background, reportSaveError, saveBatch, undoable } from './sync.js';
+import { afterAccountsSaved, dateProblem, lastTab, saveAccounts, show } from './load.js';
 import { REOPEN_FROM, avoidLabel, bonusPurchases, deadlineLine, deadlinesFor, dollars, fillReopenAfter, reopenDate, reopenRule } from './rules.js';
 import { accountSteps, declineCardHTML, todoListHTML } from './steps.js';
 import { futureReminders } from './opening.js';
@@ -20,46 +20,41 @@ export function editAccount(accountId){
   show('detail');
 }
 
-// Read every field input back into the in-memory account object, so edits are
-// never lost when the detail view re-renders (e.g. after adding a reminder).
+// Read the fields that were changed back into the account, so edits are never
+// lost when the page redraws. A field nobody touched is left alone: another
+// device may have changed it since. False when a date can't be right.
+const CAPTURE = {
+  text: ['institution', 'bonusTiming', 'avoidFees', 'additionalRequirements', 'notes'],
+  number: ['bonus', 'referralValue', 'directDepositTotal', 'nbDeposits', 'minBalance', 'minBalDays', 'daysToCompleteReq', 'monthsTillReopen'],
+  date: ['plannedOpen', 'opened', 'firstDD', 'bonusPaidOut', 'closed', 'reopenAfter'],
+};
 export function captureFields(){
   const a = accounts.find(x => x.id === editingId);
-  if(!a) return;
-  const gv = id => { const e = $('#' + id); return e ? e.value : undefined; };
-  const gs = id => { const v = gv(id); return v === undefined ? undefined : v.trim(); };
-  const gn = id => { const v = gv(id); if(v === undefined) return undefined; const c = String(v).replace(/[^0-9.\-]/g, ''); if(c === '' || c === '-' || c === '.') return null; const n = parseFloat(c); return isNaN(n) ? null : n; };
-  const gd = id => { const v = gv(id); return v === undefined ? undefined : (v.trim() === '' ? null : v.trim()); };
-
-  if(gs('d_institution') !== undefined) a.institution = gs('d_institution');
-  if(gv('d_person') !== undefined) a.person = gv('d_person');
-  if(gv('d_status') !== undefined && gv('d_status') !== 'move_offers') a.status = gv('d_status');
-  if(gn('d_bonus') !== undefined) a.bonus = gn('d_bonus');
-  if(gn('d_referralValue') !== undefined) a.referralValue = gn('d_referralValue');
-  if(gn('d_directDepositTotal') !== undefined) a.directDepositTotal = gn('d_directDepositTotal');
-  if(gn('d_nbDeposits') !== undefined) a.nbDeposits = gn('d_nbDeposits');
-  if(gn('d_minBalance') !== undefined) a.minBalance = gn('d_minBalance');
-  if(gn('d_minBalDays') !== undefined) a.minBalDays = gn('d_minBalDays');
-  if(gn('d_daysToCompleteReq') !== undefined) a.daysToCompleteReq = gn('d_daysToCompleteReq');
-  if(gn('d_monthsTillReopen') !== undefined) a.monthsTillReopen = gn('d_monthsTillReopen');
-  if(gv('d_reopenRule') !== undefined){
-    const rule = gv('d_reopenRule');
+  if(!a) return true;
+  const got = (id, fn) => { const e = $('#d_' + id); if(e && edited(e)) fn(e.value.trim(), e); };
+  let ok = true;
+  CAPTURE.text.forEach(k => got(k, v => { if(v || k !== 'institution') a[k] = v; }));
+  CAPTURE.number.forEach(k => got(k, v => { a[k] = parseMoney(v); }));
+  got('person', v => { a.person = v; });
+  got('status', v => { if(v !== 'move_offers') a.status = v; });
+  got('reopenRule', rule => {
     if(rule) a.reopenRule = rule; else delete a.reopenRule;
     if(rule === 'once') a.monthsTillReopen = null;
     a.churnable = reopenRule(a) === 'wait';
-  }
-  if(gv('d_reopenFrom') !== undefined){ const f = gv('d_reopenFrom'); if(f && f !== 'paid') a.reopenFrom = f; else delete a.reopenFrom; }
-  if(gs('d_bonusTiming') !== undefined) a.bonusTiming = gs('d_bonusTiming');
-  if(gs('d_avoidFees') !== undefined) a.avoidFees = gs('d_avoidFees');
-  if(gs('d_additionalRequirements') !== undefined) a.additionalRequirements = gs('d_additionalRequirements');
-  if(gs('d_notes') !== undefined) a.notes = gs('d_notes');
-
-  if(gd('d_date_plannedOpen') !== undefined) a.dates.plannedOpen = gd('d_date_plannedOpen');
-  if(gd('d_date_opened') !== undefined) a.dates.opened = gd('d_date_opened');
-  if(gd('d_date_firstDD') !== undefined) a.dates.firstDD = gd('d_date_firstDD');
-  if(gd('d_date_bonusPaidOut') !== undefined) a.dates.bonusPaidOut = gd('d_date_bonusPaidOut');
-  if(gd('d_date_closed') !== undefined) a.dates.closed = gd('d_date_closed');
-  if(gd('d_date_reopenAfter') !== undefined) a.dates.reopenAfter = gd('d_date_reopenAfter');
+  });
+  got('reopenFrom', f => { if(f && f !== 'paid') a.reopenFrom = f; else delete a.reopenFrom; });
+  CAPTURE.date.forEach(k => got('date_' + k, (v, e) => {
+    const was = a.dates[k] || null;
+    a.dates[k] = v || null;
+    const wrong = dateProblem(a.dates);
+    if(!wrong) return;
+    a.dates[k] = was;
+    e.value = e.dataset.was = was || '';
+    ok = false;
+    toast(wrong, 5000);
+  }));
   fillReopenAfter(a);   // issue #14: every path that saves the detail page goes through here
+  return ok;
 }
 
 // The account page (Isaiah, Dec 6: built from the whiteboard mockup). The
@@ -310,12 +305,12 @@ export function toggleAddDD(){ captureFields(); addingDD = !addingDD; render_det
 // Fields save as they change: no Save button. The header says when it's done.
 function savedNote(t){ const e = $('#d_saved'); if(e) e.textContent = t ? '· ' + t : ''; }
 export function autosaveDetail(){
-  captureFields();
+  if(!captureFields()) return;
   const a = accounts.find(x => x.id === editingId);
   if(!a) return;
   savedNote('Saving…');
-  return saveAccounts('Update account: ' + a.institution).then(() => {
-    savedNote('Saved');
+  return saveAccounts('Update account: ' + a.institution).then(r => {
+    savedNote(r === 'waiting' ? 'Kept on this device' : 'Saved');
     const s = $('#d_summary');
     if(s && editingId === a.id) s.innerHTML = summaryHTML(a);
   }, e => { savedNote('Not saved'); reportSaveError(e); });
@@ -351,7 +346,7 @@ export async function transferMoney(){
 
 export function backFromDetail(){
   captureFields();
-  saveAccounts('Update account').catch(e => toast('Save error: ' + e.message));
+  background(saveAccounts('Update account'));
   editingId = null;
   show(lastTab);
 }
@@ -453,22 +448,11 @@ export async function saveAccountDetail(){
 }
 
 // Close account (Isaiah, Dec 6: it should be instant). After the one
-// question, the page leaves at once and the save runs behind it; if the save
-// fails, a message with Retry stays up so the close isn't lost.
+// question, the page leaves at once and the save runs behind it.
 function applyClose(a){
   a.status = 'closed';
   if(!a.dates.closed) a.dates.closed = todayISO();
   fillReopenAfter(a);
-}
-function saveClose(id, inst){
-  return saveAccounts('Close account: ' + inst).catch(e => {
-    console.warn('Close not saved:', e && e.message);
-    toastAction(`${inst} wasn't saved as closed.`, 'Retry', () => {
-      const a = accounts.find(x => x.id === id);
-      if(a && a.status !== 'closed') applyClose(a);
-      saveClose(id, inst);
-    });
-  });
 }
 export async function closeAccountDetail(){
   const a0 = accounts.find(x => x.id === editingId);
@@ -483,7 +467,7 @@ export async function closeAccountDetail(){
   editingId = null;
   toast(a.institution + ' closed');
   if(calReturnMonth) backToCalendar(); else show(lastTab);
-  saveClose(a.id, a.institution);
+  background(saveAccounts('Close account: ' + a.institution));
 }
 
 // Status dropdown handler: intercept "move to offers" and reset on cancel.
@@ -524,7 +508,7 @@ export async function moveToOffers(){
 }
 
 export async function deleteAccountDetail(){
-  const ok = await modal(`<p>Permanently delete this account? This cannot be undone.</p>
+  const ok = await modal(`<p>Delete this account and everything tracked on it?${STORE.mode === 'github' ? ' Settings can bring back an earlier version.' : ' There is no copy of it unless you exported one.'}</p>
     <div class="row"><button class="sec" data-mcancel>Cancel</button><button class="danger" data-mval="yes">Delete</button></div>`);
   if(ok !== 'yes') return;
   setAccounts(accounts.filter(x => x.id !== editingId));

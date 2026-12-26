@@ -32,5 +32,5 @@ test('a new version skips the browser cache when it stores its files', () => {
 test('the setup guide asks for a token that expires', () => {
   const s = fs.readFileSync(path.join(DIR, 'settings.js'), 'utf8')
   expect(s).not.toContain('No expiration')
-  expect(s).toContain('Expiration: 1 year')
+  expect(s).toContain('Set it to run out in 1 year')
 })

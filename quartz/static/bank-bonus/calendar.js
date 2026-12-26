@@ -107,7 +107,7 @@ export function render_calendar(){
   const over = Object.keys(alloc).filter(d => d >= today && payState(alloc[d], paycheckAmountOn(d)) === 'over').sort();
   const opens = evs.filter(e => e.kind === 'open').length, total = deps.reduce((s, d) => s + d.amount, 0);
   const sub = over.length ? `<button class="link late" data-action="calDay" data-a1="${esc(over[0])}">${esc(fmtDate(over[0]))} has more going out than the paycheck</button>`
-    : esc([opens ? `${count(opens, 'account')} to open` : '', total ? `${dollars(total)} of paychecks spoken for` : ''].filter(Boolean).join(', ') || (C.pending ? 'Adding your plan' : 'Nothing this month'));
+    : esc([opens ? `${count(opens, 'account')} to open` : '', total ? `${dollars(total)} of paychecks spoken for` : ''].filter(Boolean).join(', ') || (evs.length ? `${count(evs.length, 'date')} this month` : C.pending ? 'Adding your plan' : 'Nothing this month'));
   // On a phone the month is dots, and what they stand for is listed under it.
   const by = {};
   evs.forEach(e => (by[e.date] || (by[e.date] = [])).push([e, `<span class="tag"><i class="cal-ev-${e.kind}"></i>${esc(CAL_KINDS[e.kind])}</span>`]));

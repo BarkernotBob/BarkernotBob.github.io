@@ -19,6 +19,11 @@ export function earnText(o){
   if(p) parts.push(`${p} card purchases`);
   return parts.join(', ');
 }
+// The same in full, for its own page. Purchases are read out of the other
+// requirements, so those words stand for them here.
+export function toEarn(x){
+  return [earnText({...x, additionalRequirements: ''}), x.additionalRequirements].filter(Boolean).join('. ');
+}
 
 export function render_offers(){
   $('#section-offers').innerHTML = `<div class="top"><div><h1>Offers</h1><p class="soft">Best pay for your time first <button class="info-btn" data-action="showHowItWorks" aria-label="How it works">?</button></p></div><button class="link" data-action="addOffer">Add</button></div>
@@ -108,13 +113,13 @@ export function render_offer(offerId, person){
   if(!o || o.status === 'deleted'){ section.innerHTML = '<p class="empty">This offer was deleted.</p>'; return; }
   const p = person || null, r = rankOffer(o), g = personGroup(o, r, p), ig = ignoreState(o, p), S = rankSettings();
   const page = bankPage(o), ends = endsText(o), days = o.daysToCompleteReq, checked = offerChecked(o), free = S.floatLimit - floatInUse();
-  const canOpen = g === 0 || g === 1 || g === 8;
+  const canOpen = g === 0 || g === 1 || g === 8, elig = p ? eligibility(o, p) : {label: ''};
   const why = {8: "It ends before your paychecks and cash have room for it. Open it anyway if you'd move something else.", 1: 'Its terms aren\'t on file. Read them on the bank\'s page, then add them with Edit terms.',
-    2: `${p} can get it ${p ? eligibility(o, p).label : ''}.`, 3: `${p} already has one: ${p ? eligibility(o, p).label : ''}.`, 4: `${p} had one before, and the terms on file don't say if it pays again.`,
+    2: /^declined/.test(elig.label) ? `${p} was ${elig.label}.` : `${p} can get it ${elig.label}.`, 3: elig.label === 'planned' ? `${p} has this one planned already.` : `${p} already has one open.`, 4: `${p} had one before, and the terms on file don't say if it pays again.`,
     5: `Only for people in ${(o.states || []).join(', ')}.`, 7: `${p} already had this bonus, and it pays once.`}[g];
   const note = ig && ig.active ? `You ignored this ${fmtDate(ig.on)}.` : ig && ig.changed ? `The terms changed since you ignored it ${fmtDate(ig.on)}.` : why
     || (o.needsVerification ? "These terms haven't been checked on the bank's page yet." : r.float > free ? `It needs ${dollars(r.float)} sitting in it, and you have ${dollars(Math.max(0, free))} to spare.` : '');
-  const earn = [earnText(o), o.additionalRequirements].filter(Boolean).join('. ');
+  const earn = toEarn(o);
   const biz = isBusinessOffer(o);
   section.innerHTML = `<div class="back-bar"><button class="back" data-action="backFromDetail"><span aria-hidden="true">‹</span>${esc(cameFrom ? 'Your plan' : backLabel())}</button></div>
     <div class="d-head"><h1>${esc(o.institution)}</h1><span>${who(p)}</span></div>
@@ -131,7 +136,7 @@ export function render_offer(offerId, person){
       ['Offer ends', ends ? (ends.late ? `<span class="late">${esc(ends.late.replace(/^Ends /, '').replace(/^Ended /, 'It ended '))}</span>` : esc(ends.replace(/^Ends /, ''))) : 'No end date on file', true],
       canOpen && p ? ['Best days to open', `<span id="offer-when">${esc(adviceText(o, p))}</span>`, true] : null,
       ['Bonus arrives', o.bonusTiming],
-      ['Monthly fee', feeText(o)],
+      ['Monthly fee', feeText(o) + (r.feeCost ? `. Paying it costs ${dollars(r.feeCost)} in all${((o.fee || {}).avoid || []).length ? ', and is worth more than skipping it' : ''}` : '')],
       (o.fee || {}).earlyCloseFee ? ['Early closing fee', `${money(o.fee.earlyCloseFee)}${o.fee.earlyCloseDays ? ` if closed within ${o.fee.earlyCloseDays} days` : ''}`] : o.keepOpenDays ? ['Keep it open', `${o.keepOpenDays} days`] : null,
       ['Your time', r.missingTerms ? '' : `About ${fmtMinutes(r.minutes)}`],
       ['Cash it holds', r.float ? `${dollars(r.float)}${r.lost >= 0.5 ? `, costing ${dollars(r.lost)} in interest` : ''}` : ''],

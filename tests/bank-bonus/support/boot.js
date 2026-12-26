@@ -105,39 +105,69 @@ async function bootSynced(page, { viewport = VIEWPORTS.mobile, mock: mockOpts = 
   return { errors, mock, VIEWPORTS }
 }
 
-// Switch tabs and wait for that section to be the active one.
-// Five tabs plus a gear: Planned is a status chip under Accounts, and
-// Settings is the gear in the top bar.
+// Switch tabs and wait for that section to be the active one. Settings is the
+// gear on a phone and in the side menu on a computer.
 async function goTab(page, tab) {
-  if (tab === 'planned') {
-    await page.click('.nav-btn[data-tab="active"]')
-    await page.locator('#section-active.active').waitFor({ state: 'visible' })
-    await page.click('#section-active .chip[data-a1="planned"]')
-  } else if (tab === 'settings') {
+  const nav = page.locator(`.nav-btn[data-tab="${tab}"]`)
+  if (tab === 'settings' && !(await nav.isVisible())) {
+    // An open account or offer takes the whole phone; the gear is on the lists.
+    if (!(await page.locator('#settingsBtn').isVisible())) await page.click('.nav-btn[data-tab="today"]')
     await page.click('#settingsBtn')
-  } else {
-    await page.click(`.nav-btn[data-tab="${tab}"]`)
   }
+  else await nav.click()
   await page.locator(`#section-${tab}.active`).waitFor({ state: 'visible' })
 }
 
-// Each offer shows one card per person (Isaiah, Dec 5). With a person, the
-// card for that person; without, every card for the offer.
-function offerCard(page, institution, person) {
-  const c = page.locator('#section-offers .offer-card', { hasText: institution })
-  return person ? c.filter({ has: page.locator('.person-chip', { hasText: person }) }) : c
-}
+// The open dialog, if there is one.
+const dialog = (page) => page.locator('.modal-ov:not([data-closing])')
 
-// Open on a card, then Approved on the Opening Checklist (Isaiah, Dec 5). With
-// close, the approved account's checklist is closed without saving.
-async function approveOpen(page, card, { close = true } = {}) {
-  await card.getByRole('button', { name: 'Open', exact: true }).click()
-  const ov = page.locator('.modal-ov:not([data-closing])')
-  await ov.getByRole('button', { name: 'Approved', exact: true }).click()
+// One line of a list, by bank and (when a bank shows once for each person) whose.
+function row(page, section, bank, person) {
+  const r = page.locator(`#section-${section} .item`, { has: page.locator('b', { hasText: new RegExp(`^${bank}$`) }) })
+  return person ? r.filter({ has: page.locator('.who', { hasText: person }) }) : r
+}
+const offerCard = (page, bank, person) => row(page, 'offers', bank, person)
+
+// Open the page of an offer or an account from its line in a list.
+async function openRow(page, r) {
+  const fold = r.locator('xpath=ancestor::details[not(@open)]')
+  if (await fold.count()) await fold.locator('summary').click()
+  await r.locator('.item-main').click()
+  await page.locator('#section-detail.active').waitFor({ state: 'visible' })
+  return page.locator('#section-detail')
+}
+const accountPage = (page, bank, person) => goTab(page, 'active').then(() => openRow(page, row(page, 'active', bank, person)))
+
+// Open on an offer's page, then Approved on the Opening Checklist (Isaiah, Dec
+// 5). With close, the approved account's checklist is closed without saving.
+async function approveOpen(page, r, { close = true } = {}) {
+  await (await openRow(page, r)).getByRole('button', { name: 'Open', exact: true }).click()
+  await dialog(page).getByRole('button', { name: 'Approved', exact: true }).click()
   if (close) {
-    await ov.locator('#oc_opened').waitFor()
-    await ov.locator('.modal-x').click()
+    await dialog(page).locator('#oc_opened').waitFor()
+    await dialog(page).locator('.modal-x').click()
   }
 }
 
-module.exports = { bootApp, bootSynced, goTab, offerCard, approveOpen, fixture, localSeed, APP_URL, VIEWPORTS, FIXTURES }
+// The saved data, as the app wrote it (local mode).
+const saved = (page, name) => page.evaluate((n) => JSON.parse(localStorage.getItem(`bb_local_db/${n}.json`)), name)
+
+// Your plan, from the line at the top of Offers, once it's worked out.
+async function openPlan(page) {
+  await goTab(page, 'offers')
+  await page.locator('.plan-strip').click()
+  const d = page.locator('#section-detail')
+  await d.locator('.facts').waitFor()
+  await d.locator('.d-sub', { hasText: 'before tax' }).waitFor()
+  return d
+}
+// Change one setting the way a person does: type it and leave the field.
+async function setSetting(page, key, value) {
+  const f = page.locator('#set_' + key)
+  if (typeof value === 'boolean') await f.setChecked(value)
+  else if ((await f.evaluate((e) => e.tagName)) === 'SELECT') await f.selectOption(value)
+  else { await f.fill(value); await f.blur() }
+  await page.locator('.toast.show', { hasText: 'Saved' }).waitFor()
+}
+
+module.exports = { openPlan, setSetting, bootApp, bootSynced, goTab, dialog, row, offerCard, openRow, accountPage, approveOpen, saved, fixture, localSeed, APP_URL, VIEWPORTS, FIXTURES }

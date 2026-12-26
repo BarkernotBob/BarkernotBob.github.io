@@ -207,7 +207,7 @@ export function render_today(){
   const sec = (title, rows, n) => rows.length ? `<div class="list" data-list="${n}"><div class="sec-head"><h2>${title}</h2></div>${rows.join('')}</div>` : '';
   section.innerHTML = head(`${esc(dollars(earnedIn(today.slice(0, 4))))} earned in ${today.slice(0, 4)}`) + stubHTML()
     + `<div class="list" data-list="todo"><div class="sec-head"><h2>To do</h2></div>${list.length ? list.map(x => x.html).join('') : '<p class="empty">Nothing to do today.</p>'}</div>`
-    + sec('Next 2 weeks', soon.map(x => x.html), 'soon') + sec('Ready to close', ready, 'ready');
+    + sec('Coming up', soon.map(x => x.html), 'soon') + sec('Ready to close', ready, 'ready');
 }
 export const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 

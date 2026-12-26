@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test')
 const fs = require('fs')
 const path = require('path')
-const { bootApp, goTab, offerCard } = require('./support/boot')
+const { bootApp, goTab, offerCard, openRow, accountPage, dialog } = require('./support/boot')
 
 // Reopen details (Isaiah, Dec 5: "In our mockups I didn't see space to add
 // reopen details"). The edit screen has a "Getting it again" card: whether the
@@ -18,13 +18,13 @@ async function bootAt(page, iso, seed) {
 }
 async function openEdit(page, institution) {
   await goTab(page, 'offers')
-  await offerCard(page, institution, 'Me').locator('.card-title').click()
-  const dlg = page.locator('.modal-ov:not([data-closing]) .modal-card')
-  await expect(dlg).toContainText('Edit ' + institution)
+  await (await openRow(page, offerCard(page, institution, 'Me'))).getByRole('button', { name: 'Edit terms' }).click()
+  const dlg = dialog(page)
+  await expect(dlg.locator('h2')).toHaveText(institution)
   return dlg
 }
 
-test('the edit screen saves an only-once bonus and hides the wait', async ({ page }) => {
+test('the edit screen saves an only-once bonus and dims the wait', async ({ page }) => {
   const { errors } = await bootAt(page, '2026-11-26')
   const dlg = await openEdit(page, 'Fixture Federal Credit Union')
   // The fixture has 12 months on file, so it reads as "after a wait".
@@ -32,8 +32,8 @@ test('the edit screen saves an only-once bonus and hides the wait', async ({ pag
   await expect(dlg.locator('#eo_reopen')).toBeVisible()
   await expect(dlg.locator('#eo_rfrom')).toHaveValue('paid')
   await dlg.locator('#eo_rrule').selectOption('once')
-  await expect(dlg.locator('#eo_reopen')).toBeHidden()
-  await dlg.getByRole('button', { name: 'Confirm' }).click()
+  await expect(dlg.locator('.reopen-wait')).toHaveCSS('opacity', '0.4')
+  await dlg.getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('.toast').last()).toContainText('saved')
   const saved = (await inStore(page, 'offers.json')).find((o) => o.id === 'seed_test_01')
   expect(saved.reopenRule).toBe('once')
@@ -47,11 +47,11 @@ test('the edit screen saves the wait and what it is counted from', async ({ page
   const { errors } = await bootAt(page, '2026-11-26')
   const dlg = await openEdit(page, 'Testbank & Trust')
   await expect(dlg.locator('#eo_rrule')).toHaveValue('')
-  await expect(dlg.locator('#eo_reopen')).toBeHidden()
+  await expect(dlg.locator('.reopen-wait')).toHaveCSS('opacity', '0.4')
   await dlg.locator('#eo_rrule').selectOption('wait')
   await dlg.locator('#eo_reopen').fill('6')
   await dlg.locator('#eo_rfrom').selectOption('closed')
-  await dlg.getByRole('button', { name: 'Confirm' }).click()
+  await dlg.getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('.toast').last()).toContainText('saved')
   const saved = (await inStore(page, 'offers.json')).find((o) => o.id === 'seed_test_02')
   expect(saved.reopenRule).toBe('wait')
@@ -74,23 +74,23 @@ test('someone who had an only-once bonus sees it can\'t be had again', async ({ 
   })
   await goTab(page, 'offers')
   const card = offerCard(page, 'Second Savings Bank', 'Me')
-  await expect(card.locator('.elig')).toContainText('× Me: once only, already had it')
-  await expect(card.locator('.rank-group')).toHaveText('Once only, already had it')
-  await expect(card.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
+  await expect(page.locator('[data-fold="g7"] .item', { hasText: 'Second Savings Bank' })).toHaveCount(1)
+  const d = await openRow(page, card)
+  await expect(d.locator('.d-note')).toContainText('Me already had this bonus, and it pays once.')
+  await expect(d.getByRole('button', { name: 'Open', exact: true })).toBeDisabled()
   expect(errors).toEqual([])
 })
 
 test('an account counted from its closing gets its reopen date from the close', async ({ page }) => {
   const { errors } = await bootAt(page, '2026-11-25')
-  await goTab(page, 'active')
-  await page.locator('#section-active .card', { hasText: 'Paid Out Bank' }).locator('.card-title').click()
-  await page.locator('#section-detail').getByRole('tab', { name: 'Terms' }).click()
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const d = await accountPage(page, 'Paid Out Bank')
+  await d.getByRole('tab', { name: 'Terms' }).click()
+  await d.getByRole('button', { name: 'Edit terms' }).click()
   await page.locator('#d_reopenRule').selectOption('wait')
   await page.locator('#d_monthsTillReopen').fill('12')
   await page.locator('#d_reopenFrom').selectOption('closed')
-  await page.getByRole('button', { name: 'Close account' }).click()
-  await page.locator('.modal-ov').getByRole('button', { name: 'Close account' }).click()
+  await dialog(page).getByRole('button', { name: 'Done' }).click()
+  await d.getByRole('button', { name: 'Close account' }).click()
   await expect.poll(async () => (await inStore(page, 'accounts.json')).find((x) => x.id === 'a_paid_1').status).toBe('closed')
   const saved = (await inStore(page, 'accounts.json')).find((x) => x.id === 'a_paid_1')
   expect(saved.reopenFrom).toBe('closed')

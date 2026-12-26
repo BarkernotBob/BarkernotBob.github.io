@@ -1,11 +1,10 @@
 const path = require('path')
 const { test, expect } = require('@playwright/test')
-const { bootApp, bootSynced, goTab, fixture } = require('./support/boot')
+const { bootApp, bootSynced, accountPage, dialog, fixture, saved } = require('./support/boot')
 
-// The account page as Isaiah's whiteboard mockup has it (Dec 6): a summary, Transfer
-// money and Close account on top, then To do / Money / Terms. To do opens
-// first, terms are read-only until Edit, rare actions sit in More, fields save
-// as they change, and Close account leaves at once with the save behind it.
+// The account page: a summary and the main buttons on top, then To do, Money
+// and Terms. Fields save as they change, rare actions sit in More, and nothing
+// asks first when Undo will do.
 
 const NEW = {
   id: 'a_new', institution: 'Newday Bank', person: 'Me', status: 'open',
@@ -19,111 +18,139 @@ const NEW = {
   ddPlan: [{ payrollDate: '2026-12-04', amount: 500, received: '2026-12-04' }, { payrollDate: '2026-12-18', amount: 500, auto: true }],
 }
 
-function seed() {
-  const accounts = JSON.parse(fixture('accounts.json'))
-  accounts.push(JSON.parse(JSON.stringify(NEW)))
-  return { 'bb_local_db/accounts.json': JSON.stringify(accounts) }
-}
-const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/accounts.json')))
-async function openNewday(page) {
-  await goTab(page, 'active')
-  await page.locator('#section-active .card', { hasText: 'Newday Bank' }).locator('.card-title').click()
-  return page.locator('#section-detail')
-}
-
-test('the account page opens on To do with the summary and the two main buttons', async ({ page }) => {
+async function boot(page, over = {}, seed = {}) {
   await page.clock.setFixedTime(new Date('2026-12-12T17:00:00Z'))
-  const { errors } = await bootApp(page, { seed: seed() })
-  const d = await openNewday(page)
-  await expect(d.locator('.acct-name')).toHaveText('Newday Bank')
-  await expect(d.locator('.acct-sub')).toContainText('Me · opened 12/01/26')
+  const accounts = JSON.parse(fixture('accounts.json'))
+  accounts.push({ ...JSON.parse(JSON.stringify(NEW)), ...over })
+  const { errors } = await bootApp(page, { seed: { 'bb_local_db/accounts.json': JSON.stringify(accounts), ...seed } })
+  return { errors, d: await accountPage(page, 'Newday Bank') }
+}
+const mine = async (page) => (await saved(page, 'accounts')).find((a) => a.id === 'a_new')
+const shot = (page, name) => page.screenshot({ path: path.join(__dirname, 'screenshots', name), fullPage: true })
+const undo = (page) => page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
+
+test('it opens on To do, with the summary and the main buttons on top', async ({ page }) => {
+  const { errors, d } = await boot(page)
+  await expect(d.locator('.d-amt')).toHaveText('$300')
+  await expect(d).toContainText('Opened December 1')
   const sum = d.locator('#d_summary')
-  await expect(sum).toContainText('$300 bonus')
-  await expect(sum).toContainText('$500 of $1,000 · by 01/30/27')
-  await expect(sum).toContainText('Close from')
-  await expect(d.getByRole('button', { name: 'Transfer money', exact: true })).toBeVisible()
+  await expect(sum).toContainText('$500 of $1,000 in direct deposit')
+  await expect(sum).toContainText('by January 30')
+  await expect(sum.locator('.prog')).toHaveAttribute('aria-valuenow', '500')
+  await expect(sum).toContainText('Bonus due by March 1')
+  await expect(sum).toContainText('Free to close')
+  await expect(d.getByRole('button', { name: 'Money moved', exact: true })).toBeVisible()
   await expect(d.getByRole('button', { name: 'Close account' })).toBeVisible()
   // No Save button: fields save as they change.
   await expect(d.getByRole('button', { name: /^Save/ })).toHaveCount(0)
   await expect(d.getByRole('tab', { name: 'To do' })).toHaveAttribute('aria-selected', 'true')
-  await expect(d.locator('.todo-list .acct-sec')).toHaveText('Next up')
-  await expect(d.locator('.steps-done summary')).toHaveText(/^\d+ done$/)
+  await expect(d.locator('[data-fold="steps"] summary')).toHaveText(/^Done\d+$/)
   await expect(d.locator('.reminder-item')).toContainText('Ask about the fee waiver')
-  await page.screenshot({ path: path.join(__dirname, 'screenshots', 'account-todo.png'), fullPage: true })
+  await shot(page, 'account-todo.png')
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('Money shows deposits, fees and dates; a date saves as it changes', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-12-12T17:00:00Z'))
-  const { errors } = await bootApp(page, { seed: seed() })
-  const d = await openNewday(page)
+test('Money shows deposits and dates; a date saves as it changes', async ({ page }) => {
+  const { errors, d } = await boot(page)
   await d.getByRole('tab', { name: 'Money' }).click()
-  await expect(d.locator('.dd-card')).toContainText('$500 · landed')
-  await expect(d.locator('.dd-card')).toContainText('$500 · suggested')
-  await expect(d).toContainText('$5 a month, waived by $500 deposit a month')
-  await expect(d).toContainText('$25 until 05/30/27')
+  await expect(d.locator('.reminder-item')).toHaveText([/December 4Landed\s*\$500/, /December 18Planned for you\s*\$500/])
   await d.locator('#d_date_firstDD').fill('2026-12-05')
-  await expect(d.locator('#d_saved')).toHaveText('· Saved')
-  expect((await stored(page)).find((a) => a.id === 'a_new').dates.firstDD).toBe('2026-12-05')
-  await page.screenshot({ path: path.join(__dirname, 'screenshots', 'account-money.png'), fullPage: true })
+  await expect(d.locator('#d_saved')).toHaveText('Saved')
+  expect((await mine(page)).dates.firstDD).toBe('2026-12-05')
+  await shot(page, 'account-money.png')
+  // A deposit goes at once, and Undo brings it back.
+  await d.getByRole('button', { name: 'Remove the December 18 deposit' }).click()
+  await expect(d.locator('.reminder-item')).toHaveCount(1)
+  await undo(page)
+  await expect(d.locator('.reminder-item')).toHaveCount(2)
+  expect((await mine(page)).ddPlan).toHaveLength(2)
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('Terms are read-only until Edit, and an edit saves on its own', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-12-12T17:00:00Z'))
-  const { errors } = await bootApp(page, { seed: seed() })
-  const d = await openNewday(page)
+test('Terms read as plain facts; Edit terms saves each field as it changes', async ({ page }) => {
+  const { errors, d } = await boot(page)
   await d.getByRole('tab', { name: 'Terms' }).click()
-  await expect(d.locator('.acct-lock')).toContainText('Set when you opened it on 12/01/26')
-  await expect(d.locator('#d_bonus')).toHaveCount(0)
-  const terms = d.locator('.terms-list')
-  await expect(terms).toContainText('$1,000 over 2 deposits in 60 days')
-  await expect(terms).toContainText('Debit purchases3')
-  await expect(terms).toContainText('24 months after closing')
-  await expect(terms).toContainText('Within 60 days')
-  await page.screenshot({ path: path.join(__dirname, 'screenshots', 'account-terms.png'), fullPage: true })
-  await d.getByRole('button', { name: 'Edit', exact: true }).click()
-  await d.locator('#d_bonus').fill('350')
-  await d.locator('#d_bonus').blur()
-  await expect(d.locator('#d_saved')).toHaveText('· Saved')
-  expect((await stored(page)).find((a) => a.id === 'a_new').bonus).toBe(350)
-  await expect(d.locator('#d_summary')).toContainText('$350 bonus')
-  await d.getByRole('button', { name: 'Done', exact: true }).click()
-  await expect(terms).toContainText('$350')
-  // Notes are always open to type in.
+  const facts = d.locator('.facts')
+  await expect(facts).toContainText('2 direct deposits totaling $1,000. Make 3 debit card purchases')
+  await expect(facts).toContainText('$5 a month. To skip it: $500 deposit a month')
+  await expect(facts).toContainText('$25 if closed before May 30')
+  await expect(facts).toContainText('24 months after closing')
+  await expect(facts).toContainText('Within 60 days')
+  await shot(page, 'account-terms.png')
+  await d.getByRole('button', { name: 'Edit terms' }).click()
+  await dialog(page).locator('#d_bonus').fill('350')
+  await dialog(page).locator('#d_bonus').blur()
+  await expect.poll(async () => (await mine(page)).bonus).toBe(350)
+  // One still being typed when it closes is saved too.
+  await dialog(page).locator('#d_minBalance').fill('250')
+  await dialog(page).getByRole('button', { name: 'Done' }).click()
+  await expect.poll(async () => (await mine(page)).minBalance).toBe(250)
+  await expect(d.locator('.d-amt')).toHaveText('$350')
   await d.locator('#d_notes').fill('Called about the waiver')
   await d.locator('#d_notes').blur()
-  await expect.poll(async () => (await stored(page)).find((a) => a.id === 'a_new').notes).toBe('Called about the waiver')
+  await expect.poll(async () => (await mine(page)).notes).toBe('Called about the waiver')
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('More holds the rare actions; Transfer money records the money as moved', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-12-12T17:00:00Z'))
-  const { errors } = await bootApp(page, { seed: seed() })
-  const d = await openNewday(page)
-  await d.getByRole('button', { name: 'More', exact: true }).click()
-  const sheet = page.locator('.modal-ov:not([data-closing]) .more-sheet')
-  await expect(sheet.getByRole('button')).toHaveText(['Edit terms', 'Change step dates', 'Move back to Offers', 'Delete this account'])
-  await page.locator('.modal-ov:not([data-closing]) .modal-x').click()
+test("an account shows the offer's research apart from your notes", async ({ page }) => {
+  const offers = JSON.parse(fixture('offers.json')), offer = offers[0]
+  offer.notes = 'Read on a deals site in July.'
+  const { d } = await boot(page, { offerId: offer.id, notes: offer.notes }, { 'bb_local_db/offers.json': JSON.stringify(offers) })
+  await d.getByRole('tab', { name: 'Terms' }).click()
+  // Older accounts carry a copy of the research. That isn't his note.
+  await expect(d.locator('#d_notes')).toHaveValue('')
+  await d.locator('[data-fold="research"] summary').click()
+  await expect(d.locator('[data-fold="research"] .prose')).toHaveText(offer.notes)
+})
 
-  await d.getByRole('button', { name: 'Transfer money', exact: true }).click()
-  await expect.poll(async () => (await stored(page)).find((a) => a.id === 'a_new').stepsDone).toEqual({ moveOut: '2026-12-12' })
-  await expect(d.locator('.acct-moved')).toHaveText('Money moved 12/12/26')
+test('More holds the rare actions; Money moved is recorded and can be undone', async ({ page }) => {
+  const { errors, d } = await boot(page)
+  await d.getByRole('button', { name: 'More', exact: true }).click()
+  await expect(dialog(page).locator('.pick button')).toHaveText(['Edit terms', "Change what's ahead", 'Move back to Offers', 'Delete this account'])
+  await dialog(page).locator('.modal-x').click()
+  await d.getByRole('button', { name: 'Money moved', exact: true }).click()
+  await expect.poll(async () => (await mine(page)).stepsDone).toEqual({ moveOut: '2026-12-12' })
+  await expect(d.getByRole('button', { name: 'Money moved', exact: true })).toBeDisabled()
   // Closing is then just closing.
   await expect(d.locator('.step-row[data-step="close"] .step-label')).toHaveText('Close the account')
+  await undo(page)
+  await expect.poll(async () => (await mine(page)).stepsDone || {}).toEqual({})
+  expect(errors, errors.join('\n')).toEqual([])
+})
+
+test('a reminder can be added, and only deleting the account asks first', async ({ page }) => {
+  const { errors, d } = await boot(page)
+  await d.getByRole('button', { name: 'Add', exact: true }).click()
+  await dialog(page).locator('#d_new_rem_note').fill('Call the branch')
+  await dialog(page).locator('#d_new_rem_date').fill('2026-12-15')
+  await dialog(page).getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(d.locator('.reminder-item').first()).toContainText('Call the branch')
+  expect((await mine(page)).reminders).toHaveLength(2)
+  await d.getByRole('button', { name: 'More', exact: true }).click()
+  await dialog(page).getByRole('button', { name: 'Delete this account' }).click()
+  await expect(dialog(page)).toContainText('Delete Newday Bank and everything tracked on it?')
+  await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect.poll(() => mine(page)).toBeUndefined()
   expect(errors, errors.join('\n')).toEqual([])
 })
 
 test('Close account leaves at once; a failed save is sent again by itself', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-12T17:00:00Z'))
   const { mock } = await bootSynced(page)
-  await goTab(page, 'active')
-  await page.locator('#section-active .card', { hasText: 'Openbank One' }).locator('.card-title').click()
+  const d = await accountPage(page, 'Openbank One')
   // The next save fails, after a pause, so the page must leave before it answers.
   mock.armContentsPutFailure(500, 1500)
-  await page.locator('#section-detail').getByRole('button', { name: 'Close account' }).click()
-  await page.locator('.modal-ov').getByRole('button', { name: 'Close account' }).click()
+  await d.getByRole('button', { name: 'Close account' }).click()
   await expect(page.locator('#section-active')).toBeVisible({ timeout: 1000 })
   await expect(page.locator('.toast')).toContainText('Openbank One closed', { timeout: 1000 })
   await expect.poll(() => JSON.parse(mock.readFile('db/accounts.json')).find((a) => a.institution === 'Openbank One').status, { timeout: 8000 }).toBe('closed')
+})
+
+test('closing early says what it may cost', async ({ page }) => {
+  const { d } = await boot(page)
+  await d.getByRole('button', { name: 'Close account' }).click()
+  await expect(page.locator('.toast')).toContainText('Newday Bank closed. The bank may charge $25 for closing this early')
+  await undo(page)
+  expect((await mine(page)).status).toBe('open')
+  expect((await mine(page)).dates.closed).toBeNull()
 })

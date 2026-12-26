@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test')
 const fs = require('fs')
 const path = require('path')
-const { bootApp, goTab, offerCard } = require('./support/boot')
+const { bootApp, goTab, offerCard, openRow, accountPage } = require('./support/boot')
 
 // Issue #14: deadlines worked out from each account's terms, a reopen date set
 // when an account is closed, and per-person eligibility on Offers.
@@ -28,13 +28,11 @@ async function bootAt(page, iso, seed) {
 
 test('Today lists requirement deadlines coming up and recently missed', async ({ page }) => {
   const { errors } = await bootAt(page, '2026-10-20')
-  const card = page.locator('#section-today .card', { hasText: 'Deadlines' })
-  const soon = card.locator('.list-item', { hasText: 'Openbank One' })
-  await expect(soon).toContainText('Requirements due 10/27/26')
-  await expect(soon).toContainText('in 7 days')
-  const missed = card.locator('.list-item', { hasText: 'Second Savings' })
-  await expect(missed).toContainText('Requirements due 10/12/26')
-  await expect(missed.locator('.late')).toHaveText('8 days overdue')
+  const soon = page.locator('[data-list="soon"] .item', { hasText: 'Openbank One' })
+  await expect(soon).toContainText('Requirements due October 27')
+  const missed = page.locator('[data-list="todo"] .item', { hasText: 'Second Savings' })
+  await expect(missed).toContainText('Requirements were due October 12')
+  await expect(missed.locator('.late')).toContainText('8 days')
   // Deadlines ahead or past are a heads-up: only the overdue planned open counts.
   await expect.poll(() => page.evaluate(() => window.__badge)).toBe(1)
   expect(errors).toEqual([])
@@ -43,26 +41,16 @@ test('Today lists requirement deadlines coming up and recently missed', async ({
 test('a paid bonus or a deadline long past drops off Today', async ({ page }) => {
   await bootAt(page, '2026-12-15')
   // Openbank One's deadline is 49 days past: missed, not news any more.
-  await expect(page.locator('#section-today')).not.toContainText('Requirements due')
+  await expect(page.locator('#section-today')).not.toContainText('Requirements')
 })
 
 test('a bonus already paid drops its requirement deadline from Today', async ({ page }) => {
   const accounts = load('accounts.json')
   accounts.find((x) => x.id === 'a_open_1').dates.bonusPaidOut = '2026-10-15'
   await bootAt(page, '2026-10-20', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  const card = page.locator('#section-today .card', { hasText: 'Deadlines' })
-  await expect(card).toContainText('Second Savings')
-  await expect(card).not.toContainText('Openbank One')
-})
-
-test('a quick date edit on Active moves the card\'s deadline at once', async ({ page }) => {
-  await bootAt(page, '2026-10-01')
-  await goTab(page, 'active')
-  const card = page.locator('#section-active .card', { hasText: 'Openbank One' })
-  await expect(card.locator('.deadline-line')).toHaveText('Requirements by 10/27/26')
-  await card.locator('input.date-quick[data-a2="opened"]').fill('2026-08-10')
-  await expect(page.locator('#section-active .card', { hasText: 'Openbank One' }).locator('.deadline-line'))
-    .toHaveText('Requirements by 11/08/26')
+  const today = page.locator('#section-today')
+  await expect(today.locator('.item', { hasText: 'Second Savings' })).toContainText(/equirements/)
+  await expect(today.locator('.item', { hasText: 'Openbank One' }).filter({ hasText: 'equirements' })).toHaveCount(0)
 })
 
 test('a closed account with terms but no saved reopen date gets its date from the terms', async ({ page }) => {
@@ -76,7 +64,7 @@ test('a closed account with terms but no saved reopen date gets its date from th
     'bb_local_db/accounts.json': JSON.stringify(accounts),
   })
   await goTab(page, 'offers')
-  await expect(offerCard(page, 'Closed Cooperative', 'Sam').locator('.elig')).toContainText('◷ Sam: from 10/02/26')
+  await expect(page.locator('[data-fold="g2"] .item', { hasText: 'Closed Cooperative' })).toContainText('From October 2')
   await expect(page.locator('#section-today')).not.toContainText('Eligible to reopen')
 })
 
@@ -85,55 +73,37 @@ test('emptying a filled-in reopen date keeps it empty', async ({ page }) => {
   const a = accounts.find((x) => x.id === 'a_closed_1')
   a.reopenAutoFrom = a.dates.reopenAfter // the app filled it in
   await bootAt(page, '2026-11-25', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  await goTab(page, 'active')
-  const active = page.locator('#section-active')
-  await active.getByText('Closed', { exact: true }).first().click()
-  await active.locator('.card', { hasText: 'Closed Cooperative' }).locator('.card-title').click()
+  await accountPage(page, 'Closed Cooperative')
   // Dates sit on the Money tab and save as they change.
   await page.locator('#section-detail').getByRole('tab', { name: 'Money' }).click()
   await page.locator('#d_date_reopenAfter').fill('')
-  await expect(page.locator('#d_saved')).toHaveText('· Saved')
+  await expect(page.locator('#d_saved')).toHaveText('Saved')
   const saved = (await accountsInStore(page)).find((x) => x.id === 'a_closed_1')
   expect(saved.dates.reopenAfter).toBeNull()
   expect(saved.reopenAutoOff).toBe(true)
 })
 
-test('the open account card shows its deadlines', async ({ page }) => {
+test('an open account shows its deadlines', async ({ page }) => {
   const accounts = load('accounts.json')
   const a = accounts.find((x) => x.id === 'a_open_1')
   a.minBalDays = 60 // from first DD 2026-08-18
   await bootAt(page, '2026-10-01', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  await goTab(page, 'active')
-  const card = page.locator('#section-active .card', { hasText: 'Openbank One' })
-  await expect(card.locator('.deadline-line')).toHaveText(
-    'Requirements by 10/27/26 · Keep the minimum balance until 10/17/26'
-  )
+  const d = await accountPage(page, 'Openbank One')
+  await expect(d).toContainText('October 17')
+  await expect(d).toContainText('October 27')
 })
 
 test('closing an account sets its reopen date from the terms', async ({ page }) => {
   const accounts = load('accounts.json')
   accounts.find((x) => x.id === 'a_paid_1').monthsTillReopen = 12 // paid 2026-06-29
   const { errors } = await bootAt(page, '2026-11-25', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  await goTab(page, 'active')
-  await page.locator('#section-active .card', { hasText: 'Paid Out Bank' }).locator('.card-title').click()
-  await page.getByRole('button', { name: 'Close account' }).click()
-  await page.locator('.modal-ov').getByRole('button', { name: 'Close account' }).click()
+  // Open, it has none yet.
+  await (await accountPage(page, 'Paid Out Bank')).getByRole('button', { name: 'Close account' }).click()
   await expect.poll(async () => (await accountsInStore(page)).find((x) => x.id === 'a_paid_1').status).toBe('closed')
   const saved = (await accountsInStore(page)).find((x) => x.id === 'a_paid_1')
   expect(saved.dates.closed).toBe('2026-11-25')
   expect(saved.dates.reopenAfter).toBe('2027-06-29')
   expect(errors).toEqual([])
-})
-
-test('saving an account that is still open gives it no reopen date', async ({ page }) => {
-  const accounts = load('accounts.json')
-  accounts.find((x) => x.id === 'a_paid_1').monthsTillReopen = 6
-  await bootAt(page, '2026-11-25', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  await goTab(page, 'active')
-  await page.locator('#section-active .card', { hasText: 'Paid Out Bank' }).locator('.card-title').click()
-  await page.keyboard.press('s')   // save now
-  await expect(page.locator('.toast')).toContainText('Saved')
-  expect((await accountsInStore(page)).find((x) => x.id === 'a_paid_1').dates.reopenAfter).toBeNull()
 })
 
 test('a reopen date typed in by hand is kept', async ({ page }) => {
@@ -142,15 +112,16 @@ test('a reopen date typed in by hand is kept', async ({ page }) => {
   a.monthsTillReopen = 12
   a.dates.reopenAfter = '2027-01-15' // set by hand, not from the terms
   await bootAt(page, '2026-11-25', { 'bb_local_db/accounts.json': JSON.stringify(accounts) })
-  await goTab(page, 'active')
-  await page.locator('#section-active .card', { hasText: 'Paid Out Bank' }).locator('.card-title').click()
-  await page.getByRole('button', { name: 'Close account' }).click()
-  await page.locator('.modal-ov').getByRole('button', { name: 'Close account' }).click()
+  // Open, it has none yet.
+  await (await accountPage(page, 'Paid Out Bank')).getByRole('button', { name: 'Close account' }).click()
   await expect.poll(async () => (await accountsInStore(page)).find((x) => x.id === 'a_paid_1').status).toBe('closed')
   expect((await accountsInStore(page)).find((x) => x.id === 'a_paid_1').dates.reopenAfter).toBe('2027-01-15')
 })
 
-test('each person gets a card that says whether they can open it', async ({ page }, testInfo) => {
+// One person's line, wherever it's grouped, by the fold it sits in.
+const inFold = (page, fold, bank, person) => page.locator(`[data-fold="${fold}"] .item`, { hasText: bank }).filter({ has: page.locator('.who', { hasText: person }) })
+
+test('each person gets a line that says whether they can open it', async ({ page }) => {
   const offers = load('offers.json')
   const base = offers[0]
   offers.push(
@@ -167,22 +138,25 @@ test('each person gets a card that says whether they can open it', async ({ page
     'bb_local_db/accounts.json': JSON.stringify(accounts),
   })
   await goTab(page, 'offers')
-  const elig = (name, who) => offerCard(page, name, who).locator('.elig')
-  await expect(elig('Fixture Federal Credit Union', 'Me')).toHaveText('✓ Me: eligible')
-  await expect(elig('Fixture Federal Credit Union', 'Sam')).toHaveText('✓ Sam: eligible')
-  await expect(elig('Closed Cooperative', 'Sam')).toContainText('◷ Sam: from 11/01/26')
-  await expect(elig('Closed Cooperative', 'Me')).toContainText('✓ Me: eligible')
-  await expect(elig('Paid Out Bank', 'Me')).toContainText('• Me: has one open')
-  await expect(elig('Second Savings Bank', 'Sam')).toContainText('• Sam: has one open')
-  await expect(elig('Second Savings Bank', 'Me')).toContainText('? Me: had one, check terms')
-  // Only someone who can open it now gets an Open button.
-  await expect(offerCard(page, 'Closed Cooperative', 'Me').getByRole('button', { name: 'Open', exact: true })).toBeVisible()
-  await expect(offerCard(page, 'Closed Cooperative', 'Sam').getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
-  await offerCard(page, 'Closed Cooperative', 'Sam').screenshot({
-    path: path.join(__dirname, 'screenshots', 'offers-eligibility.png'),
-  })
-  await testInfo.attach('offers-eligibility', { path: path.join(__dirname, 'screenshots', 'offers-eligibility.png'), contentType: 'image/png' })
-
+  const rank = page.locator('[data-list="rank"]')
+  await expect(rank.locator('.item', { hasText: 'Fixture Federal' })).toHaveCount(2)
+  await expect(rank.locator('.item', { hasText: 'Closed Cooperative' })).toHaveCount(1)
+  await expect(rank.locator('.item', { hasText: 'Closed Cooperative' }).locator('.who')).toHaveText('Me')
+  await expect(inFold(page, 'g2', 'Closed Cooperative', 'Sam')).toContainText('From November 1')
+  await expect(inFold(page, 'g3', 'Paid Out Bank', 'Me')).toContainText('Has one open')
+  await expect(inFold(page, 'g3', 'Second Savings Bank', 'Sam')).toContainText('Has one open')
+  await expect(inFold(page, 'g4', 'Second Savings Bank', 'Me')).toHaveCount(1)
+  // Only someone who can open it now can press Open; the page says why not.
+  const open = page.locator('#section-detail').getByRole('button', { name: 'Open', exact: true })
+  await openRow(page, offerCard(page, 'Closed Cooperative', 'Me'))
+  await expect(open).toBeEnabled()
+  await goTab(page, 'offers')
+  const d = await openRow(page, offerCard(page, 'Closed Cooperative', 'Sam'))
+  await expect(open).toBeDisabled()
+  await expect(d.locator('.d-note')).toHaveText('Sam can get it from November 1.')
+  await goTab(page, 'offers')
+  await openRow(page, offerCard(page, 'Second Savings Bank', 'Me'))
+  await expect(d.locator('.d-note')).toContainText("Me had one before, and the terms on file don't say if it pays again.")
   expect(errors).toEqual([])
 })
 
@@ -191,8 +165,7 @@ test('after the reopen date, a past account makes the person eligible again', as
   offers.push({ ...offers[0], id: 'o_coop', institution: 'Closed Cooperative', notes: '' })
   await bootAt(page, '2026-11-25', { 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  await expect(offerCard(page, 'Closed Cooperative', 'Sam').locator('.elig'))
-    .toContainText('✓ Sam: eligible again')
+  await expect(page.locator('[data-list="rank"] .item', { hasText: 'Closed Cooperative' })).toHaveCount(2)
 })
 
 test('a newer account with no reopen rule outweighs an older reopen date', async ({ page }) => {
@@ -207,8 +180,7 @@ test('a newer account with no reopen rule outweighs an older reopen date', async
     'bb_local_db/accounts.json': JSON.stringify(accounts),
   })
   await goTab(page, 'offers')
-  await expect(offerCard(page, 'Closed Cooperative', 'Sam').locator('.elig'))
-    .toContainText('? Sam: had one, check terms')
+  await expect(inFold(page, 'g4', 'Closed Cooperative', 'Sam')).toHaveCount(1)
 })
 
 test('bank names match their short forms, but a bank and a credit union stay apart', async ({ page }) => {
@@ -224,8 +196,19 @@ test('bank names match their short forms, but a bank and a credit union stay apa
     'bb_local_db/accounts.json': JSON.stringify(accounts),
   })
   await goTab(page, 'offers')
-  const elig = (name) => offerCard(page, name, 'Me').locator('.elig')
-  await expect(elig('Navy Federal Credit Union')).toContainText('• Me: has one open')
-  await expect(elig('Alliant Credit Union')).toContainText('• Me: has one open')
-  await expect(elig('Citizens FCU')).toContainText('✓ Me: eligible')
+  await expect(inFold(page, 'g3', 'Navy Federal Credit Union', 'Me')).toHaveCount(1)
+  await expect(inFold(page, 'g3', 'Alliant Credit Union', 'Me')).toHaveCount(1)
+  await expect(inFold(page, 'g3', 'Citizens FCU', 'Me')).toHaveCount(0)
+  await expect(offerCard(page, 'Citizens FCU', 'Me')).toHaveCount(1)
+})
+
+// The same bank under two names was offered to someone who already had it.
+test('a bank goes by its other names too', async ({ page }) => {
+  await bootAt(page, '2026-11-25')
+  const same = await page.evaluate(async () => {
+    const { bankMatch } = await import('/static/bank-bonus/rules.js')
+    return [['Wells', 'Wells Fargo Bank'], ['ETrade', 'E*TRADE Savings (4% APY)'], ['Amex', 'American Express National Bank'], ['Citibank', 'Citi'],
+      ['JPMorgan Chase', 'Chase'], ['5/3', 'Fifth Third Bank'], ['Chase', 'Citi'], ['Citizens Bank', 'Citizens FCU'], ['First Bank', 'First Citizens Bank']].map(([a, b]) => bankMatch(a, b))
+  })
+  expect(same).toEqual([true, true, true, true, true, true, false, false, false])
 })

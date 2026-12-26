@@ -4,11 +4,11 @@ import { STORE, accounts, config, offers, setAccounts } from './store.js';
 import { $, confirmModal, edited, fmtDate, fmtMoneyInput, foldHTML, modal, money, parseMoney, shiftISO, still, toast, todayISO, uid, who } from './ui.js';
 import { background, reportSaveError, rerenderCurrent, saveBatch, undoable } from './sync.js';
 import { beside, cameFrom, dateProblem, lastTab, openView, saveAccounts, show } from './load.js';
-import { REOPEN_FROM, bonusPurchases, closeCost, deadlinesFor, dollars, fillReopenAfter, reopenDate, reopenRule } from './rules.js';
+import { REOPEN_FROM, closeCost, deadlinesFor, dollars, fillReopenAfter, reopenDate, reopenRule } from './rules.js';
 import { accountSteps, declineCardHTML, todoListHTML } from './steps.js';
 import { futureReminders } from './opening.js';
 import { settleRow } from './today.js';
-import { backLabel, bankPage, earnText, factsHTML, feeText } from './offers.js';
+import { backLabel, bankPage, earnText, factsHTML, feeText, toEarn } from './offers.js';
 import { reopenWhy } from './hood.js';
 import { ddWindow, planDeposits } from './paycheck.js';
 
@@ -120,13 +120,13 @@ function moneyTab(a){
 }
 
 function termsTab(a, page){
-  const o = offers.find(x => x.id === a.offerId), days = a.daysToCompleteReq, purch = bonusPurchases(a).count;
+  const o = offers.find(x => x.id === a.offerId), days = a.daysToCompleteReq;
   // Accounts made before research notes stayed with the offer carry a copy of
   // them. That copy isn't shown as his own note.
   const copied = o && a.notes && a.notes === o.notes, research = o && o.notes;
   return `<div class="d-block"><div class="head"><h2>Terms</h2><button class="link" data-action="editDetailTerms">Edit terms</button></div>
-    ${factsHTML([['To earn it', [earnText(a), a.additionalRequirements].filter(Boolean).join('. ') || 'Not on file'],
-      days ? ['Time to do it', `${days} days from opening`] : null, purch ? ['Card purchases', String(purch)] : null,
+    ${factsHTML([['To earn it', toEarn(a) || 'Not on file'],
+      days ? ['Time to do it', `${days} days from opening`] : null,
       a.referralValue ? ['Referral', dollars(a.referralValue)] : null,
       ['Bonus arrives', a.bonusTiming], ['Monthly fee', feeText(a)], ['Early closing fee', earlyFeeText(a)], ['Get it again', reopenText(a)],
       page ? ["Bank's page", `<a href="${esc(page)}" target="_blank" rel="noopener noreferrer">${esc(a.institution)} offer</a>`, true] : null])}

@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test')
 const fs = require('fs')
 const path = require('path')
-const { bootApp, goTab, offerCard } = require('./support/boot')
+const { bootApp, goTab, offerCard, openRow, openPlan, saved } = require('./support/boot')
 
 // Business offers (Isaiah, Dec 5): each is only for the business, never for the
 // two people, and stays out of the opening plan until he adds it by hand. An
@@ -21,24 +21,19 @@ test('a business offer stays out of the plan until added by hand', async ({ page
     'bb_local_db/offers.json': JSON.stringify(offers),
   } })
   await goTab(page, 'offers')
-  // One card, for the business only.
-  await expect(page.locator('#section-offers .offer-card', { hasText: 'Bizbank' })).toHaveCount(1)
-  const card = offerCard(page, 'Bizbank', 'Business')
-  await expect(card).toContainText('Business offer: not in the plan unless you add it')
-  const plan = page.locator('#section-offers .plan-card')
-  await expect(plan).toContainText('The plan suggests 4 new accounts')
-
-  await card.getByRole('button', { name: 'Add to plan' }).click()
-  await expect(page.locator('.toast').last()).toContainText('Bizbank is in the plan')
-  const cfg = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')))
-  expect(cfg.planInclude).toEqual(['o_biz'])
-  await expect(plan).toContainText('The plan suggests 5 new accounts')
-  await plan.getByRole('button', { name: 'See the plan' }).click()
-  const item = page.locator('.modal-card .plan-item', { hasText: 'Bizbank (Business)' })
-  await expect(item).toContainText('Business deposit: $2,000 moved in when you open it')
-  await page.locator('.modal-card').getByRole('button', { name: 'Close', exact: true }).click()
-
-  await offerCard(page, 'Bizbank', 'Business').getByRole('button', { name: 'Take out of plan' }).click()
-  await expect(plan).toContainText('The plan suggests 4 new accounts')
+  // One line, for the business only.
+  await expect(offerCard(page, 'Bizbank')).toHaveCount(1)
+  const d = await openRow(page, offerCard(page, 'Bizbank', 'Business'))
+  await expect(d.locator('.facts')).toContainText('No, business offers stay out unless you add them')
+  await d.getByRole('button', { name: 'Add it' }).click()
+  await expect.poll(async () => (await saved(page, 'config')).planInclude).toEqual(['o_biz'])
+  await openPlan(page)
+  await expect(d.locator('.plan-item')).toHaveCount(5)
+  await expect(d.locator('.plan-item', { hasText: 'Bizbank' })).toContainText('$2,000 moved in when you open it')
+  await goTab(page, 'offers')
+  await openRow(page, offerCard(page, 'Bizbank', 'Business'))
+  await d.getByRole('button', { name: 'Take it out' }).click()
+  await openPlan(page)
+  await expect(d.locator('.plan-item')).toHaveCount(4)
   expect(errors).toEqual([])
 })

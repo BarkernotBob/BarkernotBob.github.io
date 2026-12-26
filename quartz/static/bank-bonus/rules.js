@@ -120,7 +120,7 @@ export function bankKey(name){
 // Other names for the same bank, after the words above are taken off.
 // tools/daily_digest.py in the data repo has the same list.
 const BANK_ALIASES = {'wells': 'wells fargo', 'one': 'onepay', 'one pay': 'onepay', 'one finance': 'onepay', 'e trade': 'etrade',
-  'american express': 'amex', 'citibank': 'citi', 'keybank': 'key', 'jpmorgan chase': 'chase', 'jp morgan chase': 'chase',
+  'american express': 'amex', 'american express national': 'amex', 'citibank': 'citi', 'keybank': 'key', 'jpmorgan chase': 'chase', 'jp morgan chase': 'chase',
   'bofa': 'of america', 'boa': 'of america', 'usbank': 'us', '5 3': 'fifth third', '53': 'fifth third', 'fifththird': 'fifth third'};
 export function bankKeyNow(name){
   let s = String(name || '').toLowerCase().replace(/\([^)]*\)/g, ' ')
@@ -714,9 +714,6 @@ function addPlaced(placed, F, alloc, span){
 const offerBankMemo = new WeakMap();
 export function offerBank(o){ let v = offerBankMemo.get(o); if(!v){ v = bankKey(o.institution); offerBankMemo.set(o, v); } return v; }
 export function bankUntil(o, r, open){ return planReopenAfter(o, r, open) || shiftISO(open, r.closeDay + 1); }
-// Places candidates in the order given, reopens included (each candidate's
-// start comes from longStart).
-export function placeInOrder(order, ctx){ return placeLong(order, ctx); }
 // The plan is the same until the data or the day changes, and it takes a moment
 // to work out, so the last one is kept.
 const planMemo = new Map();   // the last few, by what they were worked out from
@@ -792,10 +789,10 @@ export function planNow(today = todayISO(), H = planHorizon(today)){
   return {P: {...was.plan, items: was.plan.items.filter(x => !gone(x))}, pending: true};
 }
 function planSlice(){
-  const job = planJob, until = Date.now() + 12;
+  const job = planJob, until = performance.now() + 12;
   const [sig, steps] = job.want.entries().next().value;
   let r;
-  try { do r = steps.next(); while(!r.done && Date.now() < until); }
+  try { do r = steps.next(); while(!r.done && performance.now() < until); }
   catch(e){ console.error(e); r = {done: true, value: null}; }
   if(r.done){
     job.want.delete(sig);
@@ -870,7 +867,7 @@ function* planNowSteps(today, H){
   // all, the plan with more total dollars wins.
   cands.sort((x, y) => y.r.perHour - x.r.perHour);
   let order = cands.slice();
-  let best = placeInOrder(order, ctx);
+  let best = yield* placeSteps(order, ctx);
   yield;
   const moved = new Set();
   const keyOf = c => planKey(c.o, c.p);
@@ -883,7 +880,7 @@ function* planNowSteps(today, H){
   for(const c of ending){
     const wasEarly = isEarly(best, c);
     if(!wasEarly && best.items.some(x => x.key === keyOf(c))) continue;
-    const alone = placeInOrder([c], ctx);
+    const alone = yield* placeSteps([c], ctx);
     yield;
     if(!alone.items.length || (wasEarly && early(alone))) continue;   // can't fit (on time) even alone
     const pos = new Map(order.map((x, i) => [keyOf(x), i]));
@@ -899,7 +896,7 @@ function* planNowSteps(today, H){
     let keep = null, richer = null;
     for(const i of spots.slice(0, 8)){
       const tryOrder = rest.slice(0, i).concat([c], rest.slice(i));
-      const res = placeInOrder(tryOrder, ctx);
+      const res = yield* placeSteps(tryOrder, ctx);
       yield;
       if(!res.items.some(x => x.key === keyOf(c)) || (wasEarly ? early(res) >= early(best) : early(res) > early(best))) continue;
       if(mustKeep.every(k => res.items.some(x => x.key === k))){ keep = {order: tryOrder, res}; break; }
@@ -979,7 +976,9 @@ export function longStart(c, today){
 // Places the order from position `from` on, starting from the state another
 // run saved there (`base`), so a swap late in the order doesn't redo the start.
 // With `keep`, saves the state before each position for the next runs.
-export function placeLong(order, ctx, from = 0, base = null, keep = false){
+export function placeLong(order, ctx, from = 0, base = null, keep = false){ return finishPlan(placeSteps(order, ctx, from, base, keep)); }
+// Pauses after each candidate: one order over 36 months can take a second.
+function* placeSteps(order, ctx, from = 0, base = null, keep = false){
   const {today, H, span} = ctx;
   const cp = base && from > 0 ? base.saved[from] : null;
   const F = cp ? cp.F.slice() : ctx.F0.slice(), alloc = new Map(cp ? cp.alloc : ctx.alloc0);
@@ -1016,6 +1015,7 @@ export function placeLong(order, ctx, from = 0, base = null, keep = false){
       start = planReopenAfter(c.o, c.r, placed.open);
     }
     if(!k) (c.start.check && !everOk ? notEligible : notFit).push(c);
+    yield;
   }
   return {items, notFit, notEligible, F, saved, net: items.reduce((s, x) => s + x.r.net, 0)};
 }
@@ -1049,13 +1049,13 @@ function* longPlanSteps(today, tries = LONG_TRIES, sig = null, H = LONG_DAYS){
   let n = 0;
   // A try re-places only from the first position it changed; the best order's
   // saved states are kept for that.
-  const run = (order, from = 0, base = null) => { n++; const res = placeLong(order, ctx, from, base); res.order = order; res.score = score(res); return res; };
-  const keepBest = res => res.saved ? res : Object.assign(placeLong(res.order, ctx, 0, null, true), {order: res.order, score: res.score});
+  const run = function*(order, from = 0, base = null){ n++; const res = yield* placeSteps(order, ctx, from, base); res.order = order; res.score = score(res); return res; };
+  const keepBest = function*(res){ return res.saved ? res : Object.assign(yield* placeSteps(res.order, ctx, 0, null, true), {order: res.order, score: res.score}); };
   const sorts = [(x, y) => y.perMonth - x.perMonth, (x, y) => y.r.perHour - x.r.perHour, (x, y) => y.r.net - x.r.net];
   const firsts = [];
-  for(const f of sorts){ firsts.push(run(cands.slice().sort(f))); yield; }
+  for(const f of sorts){ firsts.push(yield* run(cands.slice().sort(f))); yield; }
   const byHour = firsts[1];
-  let best = keepBest(firsts.reduce((a, b) => b.score > a.score + 0.005 ? b : a));
+  let best = yield* keepBest(firsts.reduce((a, b) => b.score > a.score + 0.005 ? b : a));
   yield;
   const fp = sig ? fingerprint(sig) : null;
   let cached = null;
@@ -1065,7 +1065,7 @@ function* longPlanSteps(today, tries = LONG_TRIES, sig = null, H = LONG_DAYS){
     const byKey = new Map(cands.map(c => [planKey(c.o, c.p), c]));
     const order = cached.order.map(k => byKey.get(k)).filter(Boolean);
     if(order.length === cands.length){
-      const res = run(order);
+      const res = yield* run(order);
       if(res.score >= best.score - 0.005){ best = res; better = false; fromCache = true; }
     }
   }
@@ -1073,15 +1073,15 @@ function* longPlanSteps(today, tries = LONG_TRIES, sig = null, H = LONG_DAYS){
     better = false;
     for(let i = 1; i < best.order.length && n < tries; i++){
       const o2 = best.order.slice(); [o2[i - 1], o2[i]] = [o2[i], o2[i - 1]];
-      const res = run(o2, i - 1, best);
+      const res = yield* run(o2, i - 1, best);
       yield;
-      if(res.score > best.score + 0.005){ best = keepBest(res); better = true; yield; }
+      if(res.score > best.score + 0.005){ best = yield* keepBest(res); better = true; yield; }
     }
     for(let i = 1; i < best.order.length && n < tries; i++){
       const o2 = best.order.slice(); o2.unshift(o2.splice(i, 1)[0]);
-      const res = run(o2);
+      const res = yield* run(o2);
       yield;
-      if(res.score > best.score + 0.005){ best = keepBest(res); better = true; yield; }
+      if(res.score > best.score + 0.005){ best = yield* keepBest(res); better = true; yield; }
     }
   }
   if(fp && !fromCache) try { localStorage.setItem(LONG_CACHE_KEY, JSON.stringify({fp, order: best.order.map(c => planKey(c.o, c.p))})); } catch(_){}

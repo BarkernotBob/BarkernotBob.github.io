@@ -257,7 +257,7 @@ body:has(.modal-ov:not([data-closing])) .toast { left: 50%; bottom: auto; top: c
 .wv-remove { flex: none; align-self: flex-end; }
 .grace-row, .reopen-wait { transition: opacity .12s; }
 /* Kept in place when they don't apply, so switching never moves what's below. */
-.fee-group:has(#eo_expect:checked) .grace-row, .reopen-wait.off { opacity: .4; }
+.fee-group:has(#eo_expect:checked) .grace-row, .reopen-wait.off { opacity: .4; pointer-events: none; }
 .time-head { display: flex; justify-content: space-between; }
 .time-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; }
 .time-line .unit-field { width: 128px; flex: none; }

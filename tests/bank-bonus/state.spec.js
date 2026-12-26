@@ -1,13 +1,10 @@
 const { test, expect } = require('@playwright/test')
-const fs = require('fs')
-const path = require('path')
-const { bootApp, goTab } = require('./support/boot')
+const { bootApp, goTab, dialog, offerCard, openRow, saved, fixture } = require('./support/boot')
 
-// State picker (wish-list #6): offers limited to other states drop to the
-// bottom of Offers and stay out of the opening plan.
+// State picker (wish-list #6): offers limited to other states are
+// folded away on Offers and stay out of the opening plan.
 
-const FIX = path.join(__dirname, 'fixtures', 'db')
-const read = (f) => JSON.parse(fs.readFileSync(path.join(FIX, f), 'utf8'))
+const read = (f) => JSON.parse(fixture(f))
 
 async function boot(page, seed) {
   await page.clock.setFixedTime(new Date('2026-11-26T17:00:00Z'))
@@ -18,55 +15,45 @@ test('your state is saved from Settings', async ({ page }) => {
   await boot(page)
   await goTab(page, 'settings')
   await page.locator('#set_state').selectOption('IN')
-  await expect(page.locator('.toast').last()).toContainText('State set to IN')
-  const cfg = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/config.json')))
-  expect(cfg.state).toBe('IN')
+  await expect(page.locator('.toast')).toContainText('Saved')
+  expect((await saved(page, 'config')).state).toBe('IN')
 })
 
-test('an offer only for another state goes last and out of the plan', async ({ page }) => {
-  const config = read('config.json')
+test('an offer only for another state is folded away and out of the plan', async ({ page }) => {
+  const config = read('config.json'), offers = read('offers.json')
   config.state = 'IN'
-  const offers = read('offers.json')
   offers.find((o) => o.id === 'seed_test_02').states = ['OH']
-  const { errors } = await boot(page, {
-    'bb_local_db/config.json': JSON.stringify(config),
-    'bb_local_db/offers.json': JSON.stringify(offers),
-  })
+  const { errors } = await boot(page, { 'bb_local_db/config.json': JSON.stringify(config), 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  const cards = page.locator('#section-offers .offer-card')
-  await expect(cards.nth(0)).toContainText('Fixture Federal Credit Union')
-  const tb = page.locator('#section-offers .offer-card', { hasText: 'Testbank & Trust' }).first()
-  await expect(tb.locator('.rank-group')).toHaveText('Not in your state')
-  await expect(tb).toContainText('OH only')
-  await expect(page.locator('#section-offers .plan-card')).not.toContainText('Testbank')
+  await expect(page.locator('[data-list="rank"]')).not.toContainText('Testbank')
+  await expect(page.locator('[data-fold="g5"] summary')).toHaveText('Not in your state2')
+  await expect(page.locator('#plan-strip')).not.toContainText('Working it out')
+  await expect(page.locator('#plan-strip')).not.toContainText('Testbank')
+  const d = await openRow(page, offerCard(page, 'Testbank & Trust', 'Me'))
+  await expect(d.locator('.d-note')).toHaveText('Only for people in OH.')
+  await expect(d.getByRole('button', { name: 'Open', exact: true })).toBeDisabled()
   expect(errors).toEqual([])
 })
 
 test('an offer in your state, or with no states on file, ranks as usual', async ({ page }) => {
-  const config = read('config.json')
+  const config = read('config.json'), offers = read('offers.json')
   config.state = 'OH'
-  const offers = read('offers.json')
   offers.find((o) => o.id === 'seed_test_02').states = ['OH', 'IN']
-  await boot(page, {
-    'bb_local_db/config.json': JSON.stringify(config),
-    'bb_local_db/offers.json': JSON.stringify(offers),
-  })
+  await boot(page, { 'bb_local_db/config.json': JSON.stringify(config), 'bb_local_db/offers.json': JSON.stringify(offers) })
   await goTab(page, 'offers')
-  const cards = page.locator('#section-offers .offer-card')
-  await expect(cards.nth(0)).toContainText('Testbank & Trust')
-  await expect(cards.nth(0)).toContainText('OH, IN only')
-  await expect(cards.nth(2)).toContainText('Fixture Federal Credit Union')
-  await expect(cards.nth(2).locator('.rank-line')).toHaveText(/#3/)
+  const rows = page.locator('[data-list="rank"] .item')
+  await expect(rows).toHaveCount(4)
+  await expect(rows.nth(0)).toContainText('Testbank & Trust')
+  await expect(rows.nth(2)).toContainText('Fixture Federal Credit Union')
+  await expect((await openRow(page, rows.nth(0))).locator('.facts')).toContainText('OH, IN')
 })
 
 test('the states an offer is open in are set when editing it', async ({ page }) => {
   await boot(page)
   await goTab(page, 'offers')
-  await page.locator('#section-offers .offer-card', { hasText: 'Fixture Federal Credit Union' }).first().locator('.card-title').click()
-  const dlg = page.locator('.modal-card')
-  await dlg.locator('#eo_states').fill('in, oh, xx, IN')
-  await dlg.getByRole('button', { name: 'Confirm' }).click()
-  await expect(page.locator('.toast').last()).toContainText('Fixture Federal Credit Union saved')
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('bb_local_db/offers.json')).find((o) => o.id === 'seed_test_01'))
-  expect(saved.states).toEqual(['IN', 'OH'])
+  const d = await openRow(page, offerCard(page, 'Fixture Federal Credit Union', 'Me'))
+  await d.getByRole('button', { name: 'Edit terms' }).click()
+  await dialog(page).locator('#eo_states').fill('in, oh, xx, IN')
+  await dialog(page).getByRole('button', { name: 'Save' }).click()
+  await expect.poll(async () => (await saved(page, 'offers')).find((o) => o.id === 'seed_test_01').states).toEqual(['IN', 'OH'])
 })

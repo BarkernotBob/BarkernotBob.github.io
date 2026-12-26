@@ -1,7 +1,7 @@
 const fs = require('fs')
 const path = require('path')
 const { test, expect } = require('@playwright/test')
-const { bootApp, goTab, fixture, approveOpen } = require('./support/boot')
+const { bootApp, goTab, dialog, fixture, approveOpen, openRow, offerCard } = require('./support/boot')
 
 // Read from disk, not from the live page: counting a rendered document would
 // fold an injected attribute into the baseline and the assertion could never
@@ -38,7 +38,7 @@ const HOSTILE = `<img src=x onerror="window.__pwned=1"><script>window.__pwned=1<
 // which is exactly what GAP-W4 (#112) is for.
 const HANDLER_BREAKOUT = `x'),window.__pwned=1,('`
 
-const TABS = ['today', 'active', 'planned', 'offers', 'calendar', 'reports', 'settings']
+const TABS = ['today', 'active', 'offers', 'calendar', 'reports', 'settings']
 
 function accountsWith(value) {
   const accounts = JSON.parse(fixture('accounts.json'))
@@ -118,8 +118,8 @@ test('a hostile person name renders as text and never executes', async ({ page }
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('a hostile person name is inert on offer cards and when opening for them', async ({ page }) => {
-  // Each person has an offer card (Dec 5), so a name lands in the card, its
+test('a hostile person name is inert on offer lines and when opening for them', async ({ page }) => {
+  // Each person has a line per offer, so a name lands in the line, its
   // buttons' data attributes and the account made by Open.
   const { errors } = await bootApp(page, {
     seed: { 'bb_local_db/config.json': configWith(HOSTILE) },
@@ -127,9 +127,10 @@ test('a hostile person name is inert on offer cards and when opening for them', 
   const baselineScripts = await page.evaluate(() => document.querySelectorAll('script').length)
 
   await goTab(page, 'offers')
-  const hostileCard = page.locator('#section-offers .offer-card').filter({ has: page.locator('.person-chip', { hasText: 'img' }) }).first()
+  const hostileCard = page.locator('#section-offers .item').filter({ has: page.locator('.who', { hasText: 'img' }) }).first()
   await approveOpen(page, hostileCard)
-  await expect(page.locator('.toast').last()).toContainText('opened for')
+  await goTab(page, 'active')
+  await expect(page.locator('#section-active .item .who', { hasText: 'img' })).toHaveCount(1)
 
   expect(await page.evaluate(() => window.__pwned), 'payload executed').toBeFalsy()
   expect(await page.locator('img[src="x"]').count(), 'payload became a real element').toBe(0)
@@ -143,10 +144,9 @@ test('a hostile value typed into the app is stored and re-rendered inert', async
   await goTab(page, 'active')
   const baselineScripts = await page.evaluate(() => document.querySelectorAll('script').length)
 
-  await page.getByRole('button', { name: '+ Add Account' }).first().click()
-  const dialog = page.locator('.modal-ov')
-  await dialog.locator('#na_inst').fill(HOSTILE)
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.locator('#section-active').getByRole('button', { name: /^Add/ }).first().click()
+  await dialog(page).locator('#na_inst').fill(HOSTILE)
+  await dialog(page).getByRole('button', { name: 'Add', exact: true }).click()
 
   await expect
     .poll(async () =>
@@ -230,10 +230,9 @@ test('every wired action resolves in the dispatch table', async ({ page }) => {
   for (const attr of ['action', 'change', 'input', 'blur', 'enter']) {
     for (const m of APP_HTML.matchAll(new RegExp(`data-${attr}="([^"]*)"`, 'g'))) wired.add(m[1])
   }
-  // backFn picks between two names at render time.
-  wired.delete('${backFn}')
-  wired.add('backToCalendar')
-  wired.add('backFromDetail')
+  // A list row takes its action as an argument, so the calls are read too.
+  wired.delete('${esc(action)}')
+  for (const m of APP_HTML.matchAll(/\baction: ?'([^']*)'/g)) wired.add(m[1])
 
   // Read the table out of the source, not off the page. The app is a module
   // now (it imports the shared escaper, #111), so ACTIONS is module-scoped:
@@ -307,12 +306,14 @@ test("a scraped offer links its bank page, but only a plain https address", asyn
   offers[1].source = { bank: 'javascript:window.__pwned=1' }
   if (offers[2]) offers[2].source = { bank: `https://x.example/"><img src=x onerror="window.__pwned=1">` }
   const { errors } = await bootApp(page, { seed: { 'bb_local_db/offers.json': JSON.stringify(offers) } })
-  await goTab(page, 'offers')
 
-  // Each person's card for the first offer gets a Terms link; the bad addresses get none.
-  const links = page.locator('#section-offers a.btn', { hasText: 'Terms' })
-  await expect(links.first()).toBeVisible()
-  const hrefs = await links.evaluateAll((as) => as.map((a) => [a.getAttribute('href'), a.getAttribute('rel')]))
+  // The first offer's page gets a Terms link; the bad addresses get none.
+  const hrefs = []
+  for (const o of offers) {
+    await goTab(page, 'offers')
+    await openRow(page, offerCard(page, o.institution, 'Me'))
+    hrefs.push(...await page.locator('#section-detail a').evaluateAll((as) => as.map((a) => [a.getAttribute('href'), a.getAttribute('rel')])))
+  }
   expect(hrefs.length).toBeGreaterThan(0)
   for (const [href, rel] of hrefs) {
     expect(href).toBe('https://bank.example/offer?a=1')

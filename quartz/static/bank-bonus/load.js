@@ -49,8 +49,10 @@ export function renderView(){
 }
 // The row whose account or offer is open beside the list.
 export function markRow(){
-  const key = beside() ? viewKey(view) : null;
-  $$('#main > .section.active [data-sel]').forEach(x => x.classList.toggle('sel', x.dataset.sel === key));
+  const key = beside() ? viewKey(view) : null, rows = $$('#main > .section.active [data-sel]'), of = [...rows].filter(x => x.dataset.sel === key);
+  // Today can list one account twice: only the row that was pressed is marked.
+  const one = of.find(x => x.dataset.key === pressed) || of[0];
+  rows.forEach(x => x.classList.toggle('sel', x === one));
 }
 function setView(v){
   view = v;
@@ -92,6 +94,7 @@ export function show(tab){
     b.classList.toggle('active', on);
     if(on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
+  $('#settingsBtn').classList.toggle('active', lastTab === 'settings');
   $('#corner').hidden = tab === 'detail' && !paned;
   const list = $(`#section-${lastTab}`);
   if(tab !== 'detail' || paned){
@@ -108,8 +111,11 @@ export function show(tab){
   if(tab !== 'detail') window.scrollTo(0, back ? scrolled[tab] || 0 : 0);
 }
 // After a change made on one side, draw the other side again.
-let acted = null, besideLater = false;
-export function actedIn(el){ acted = el.closest('#pane') ? 'pane' : el.closest('#main') ? 'main' : acted; }
+let acted = null, besideLater = false, pressed = '';
+export function actedIn(el){
+  const row = el.closest('#main .item');
+  if(row) pressed = row.dataset.key;
+  acted = el.closest('#pane') ? 'pane' : el.closest('#main') ? 'main' : acted; }
 export function refreshBeside(){
   if(besideLater || !beside()) return;
   besideLater = true;

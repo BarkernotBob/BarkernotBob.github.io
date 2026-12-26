@@ -1,7 +1,7 @@
 // Bank Bonus Tracker: today.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, offers } from './store.js';
-import { $, count, el, fmtDate, itemHTML, money, personClass, shiftISO, todayISO } from './ui.js';
+import { $, barHTML, count, el, fmtDate, itemHTML, money, personClass, shiftISO, todayISO } from './ui.js';
 import { undoable } from './sync.js';
 import { closeCost, daysLate, dollars, floatInUse, rankSettings, upcomingDeadlines } from './rules.js';
 import { getStartedHTML } from './hood.js';
@@ -152,8 +152,9 @@ export function earnedIn(year){
     return d && d <= today && d.startsWith(year) ? s + (a.bonus || 0) + (a.referralValue || 0) : s; }, 0);
 }
 
-// The next paycheck as a pay stub: what each account takes from it and what's
-// left for you. The bar is to scale; each line under it opens its account.
+// The next paycheck, to scale: what each account takes from it, filled in that
+// person's color, and what's left for you, pale. Each line under it opens its
+// account. An amount shows inside its part when it fits (app.css).
 export function stubHTML(){
   const today = todayISO();
   const day = paycheckDates(today, 1)[0], pay = day ? paycheckAmountOn(day) : 0;
@@ -165,18 +166,19 @@ export function stubHTML(){
   takes.sort((x, y) => y.amount - x.amount);
   takes.forEach(t => {
     const p = personClass(t.a.person) || 'p0', n = seen[p] = (seen[p] || 0) + 1;
-    t.color = `var(--${p}${n % 2 ? '' : 'b'})`;   // the same person twice: two shades of their color
+    t.color = `var(--${p}${n % 2 ? '' : 'b'})`; t.alt = n % 2 === 0;   // the same person twice: two shades of their color
   });
   const out = takes.reduce((s, t) => s + t.amount, 0), rest = pay - out;
-  const seg = t => `<div style="flex:${t.amount} 1 0;background:${t.color}">${t.amount / pay > .16 ? esc(money(t.amount)) : ''}</div>`;
+  const seg = t => `<div${t.alt ? ' class="alt"' : ''} style="flex:${t.amount} 1 0;background:${t.color}"><span>${esc(money(t.amount))}</span></div>`;
   const when = new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', {weekday: 'long', timeZone: 'UTC'}) + ', ' + fmtDate(day);
   const S = rankSettings();
   return `<section class="stub" aria-label="Next paycheck">
     <div class="stub-head"><div><h2>Next paycheck</h2><span class="soft sm">${esc(when)}</span></div><span class="amt">${esc(money(pay))}</span></div>
-    <div class="stub-bar" aria-hidden="true">${takes.map(seg).join('')}${rest > 0.005 ? `<div class="rest" style="flex:${rest} 1 0">${rest / pay > .16 ? esc(money(rest)) : ''}</div>` : ''}</div>
+    <div class="stub-bar" aria-hidden="true">${takes.map(seg).join('')}${rest > 0.005 ? `<div class="rest" style="flex:${rest} 1 0"><span>${esc(money(rest))}</span></div>` : ''}</div>
     <ul class="stub-key">${takes.map(t => `<li><button data-action="editAccount" data-a1="${esc(t.a.id)}"><i class="dot" style="background:${t.color}"></i><span>${esc(t.a.institution)}, ${esc(t.a.person)}</span><span>${esc(money(t.amount))}</span></button></li>`).join('')}
-      <li><button data-action="calDay" data-a1="${esc(day)}"><i class="dot" style="background:var(--rest)"></i><span>${rest < -0.005 ? '<span class="late">More than this paycheck</span>' : takes.length ? 'The rest, to you' : 'All of it to you'}</span><span>${esc(money(Math.abs(rest)))}</span></button></li></ul>
+      <li><button data-action="calDay" data-a1="${esc(day)}"><i class="dot" style="background:var(--track)"></i><span>${rest < -0.005 ? '<span class="late">More than this paycheck</span>' : takes.length ? 'The rest, to you' : 'All of it to you'}</span><span>${esc(money(Math.abs(rest)))}</span></button></li></ul>
     <div class="stub-foot"><span>In bonus accounts now</span><button class="link sm" data-action="showFloat">${esc(dollars(floatInUse(today)))} of ${esc(dollars(S.floatLimit))}</button></div>
+    ${barHTML([{n: floatInUse(today), on: true}, {n: S.floatLimit - floatInUse(today)}], {cls: 'stub-float'})}
   </section>`;
 }
 

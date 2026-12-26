@@ -1,7 +1,7 @@
 // Bank Bonus Tracker: hood.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, offers } from './store.js';
-import { $, count, fmtDate, foldHTML, itemHTML, modal, money, toast, todayISO } from './ui.js';
+import { $, count, fmtDate, foldHTML, itemHTML, modal, money, still, toast, todayISO } from './ui.js';
 import { openView } from './load.js';
 import { rerenderCurrent, undoable } from './sync.js';
 import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, isBusinessOffer, isLongTerm, planWindow, rankSettings, timeOverrides } from './rules.js';
@@ -71,7 +71,7 @@ function planAcctHTML(x){
 }
 export function render_plan(){
   const W = planWindow(), P = W.P, R = W.R, y = +todayISO().slice(0, 4), S = rankSettings();
-  const chip = (k, label) => `<button class="chip${R.kind === k || (!R.kind && isLongTerm() && k === 'm36') ? ' active' : ''}" data-action="setPlanRange" data-a1="${k}">${label}</button>`;
+  const chip = (k, label) => `<button class="chip${R.kind === k || (!R.kind && isLongTerm() && k === 'm36') ? ' active' : ''}" data-action="setPlanRange" data-a1="${k}">${still(label)}</button>`;
   const firm = W.suggested.filter(g => g.x.firm !== false), later = W.suggested.filter(g => g.x.firm === false);
   const list = (title, n, html) => `<div class="list" data-list="${n}"><div class="sec-head"><h2>${title}</h2></div>${html}</div>`;
   const facts = [
@@ -83,6 +83,7 @@ export function render_plan(){
     W.before ? ['Before then', `${count(W.before, 'more opening')} before ${fmtDate(R.from)}`] : null,
     P && P.notFit.length ? ['Left out', `${count(P.notFit.length, 'offer')} that don't fit your paychecks or cash in this time`] : null,
   ];
+  $('#section-detail').style.removeProperty('--c');
   $('#section-detail').innerHTML = `<div class="back-bar"><button class="back" data-action="backFromDetail"><span aria-hidden="true">‹</span>${esc(backLabel())}</button></div>
     <div class="d-head"><h1>Your plan</h1><button class="info-btn" data-action="showHowItWorks" aria-label="How it works">?</button></div>
     <div class="amt d-amt${W.pending ? ' soft' : ''}">${W.pending && !P ? '&nbsp;' : esc(dollars(W.total))}</div>

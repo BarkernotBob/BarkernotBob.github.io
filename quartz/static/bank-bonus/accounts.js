@@ -1,11 +1,11 @@
 // Bank Bonus Tracker: accounts.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, config, offers } from './store.js';
-import { $, $$, fmtDate, foldHTML, itemHTML, modal, money, parseMoney, toast, todayISO, uid } from './ui.js';
+import { $, $$, fmtDate, foldHTML, itemHTML, modal, money, parseMoney, personHue, still, toast, todayISO, uid } from './ui.js';
 import { background, rerenderCurrent, undoable } from './sync.js';
 import { beside, openView, saveAccounts, show } from './load.js';
 import { reopenDate, reopenRule } from './rules.js';
-import { DECLINE_REASONS, accountSteps, stepWhen } from './steps.js';
+import { DECLINE_REASONS, accountFill, accountSteps, fillSays, stepWhen } from './steps.js';
 import { cap } from './today.js';
 import { render_offerList } from './offers.js';
 import { resetDetailView } from './detail.js';
@@ -19,7 +19,7 @@ export function filterHTML(tab){
   const f = listFilter[tab];
   const people = ['all', ...(config.people || [])];
   return `<div class="filter" id="filter-${esc(tab)}"><div class="chips">${people.map(p =>
-      `<button class="chip${f.person === p ? ' active' : ''}" aria-pressed="${f.person === p}" data-action="setPersonFilter" data-a1="${esc(tab)}" data-a2="${esc(p)}">${p === 'all' ? 'Everyone' : esc(p)}</button>`).join('')}</div>
+      `<button class="chip${f.person === p ? ' active' : ''}" aria-pressed="${f.person === p}" data-action="setPersonFilter" data-a1="${esc(tab)}" data-a2="${esc(p)}"${p === 'all' ? '' : ` style="--c:${personHue(p)}"`}>${still(p === 'all' ? 'Everyone' : p)}</button>`).join('')}</div>
     <button class="sec search-btn" data-action="openSearch" data-a1="${esc(tab)}"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span class="vh">Search</span></button>
     <div class="search"${f.searching ? '' : ' hidden'}><input type="search" placeholder="Bank name" aria-label="Search by bank" autocomplete="off" value="${esc(f.q)}" data-input="setSearch" data-a1="${esc(tab)}">
       <button class="sec" data-action="closeSearch" data-a1="${esc(tab)}">Cancel</button></div></div>`;
@@ -60,8 +60,8 @@ export function render_accountList(){
   if(!box) return;
   const today = todayISO(), searching = !!listFilter.active.q.trim();
   const of = s => accounts.filter(a => a && a.status === s && matches('active', a.institution, a.person));
-  const row = (a, subs, per) => itemHTML({key: 'a:' + a.id, sel: 'a:' + a.id, action: 'editAccount', a1: a.id, title: a.institution, person: a.person,
-    subs, amount: a.bonus ? money(a.bonus) : '', per});
+  const row = (a, subs, cls = '') => itemHTML({key: 'a:' + a.id, sel: 'a:' + a.id, action: 'editAccount', a1: a.id, title: a.institution, person: a.person,
+    subs, amount: a.bonus ? money(a.bonus) : '', per: fillSays(a), fill: accountFill(a), cls});
   const by = (k, dir = 1) => (x, y) => dir * String((x.dates || {})[k] || '9999').localeCompare(String((y.dates || {})[k] || '9999'));
   const planned = of('planned').sort(by('plannedOpen')).map(a => {
     const d = a.dates, at = d.plannedOpen;
@@ -72,7 +72,7 @@ export function render_accountList(){
     const next = accountSteps(a).filter(s => !s.done && s.due && s.id !== 'open').sort((x, y) => x.due.localeCompare(y.due))[0];
     const paid = a.dates.bonusPaidOut;
     return {paid, html: row(a, [paid ? `Bonus paid ${fmtDate(paid)}` : next ? next.label : a.dates.opened ? `Opened ${fmtDate(a.dates.opened)}` : 'No opening date on file',
-      !paid && next && next.due >= today ? cap(stepWhen(next, today)) : null])};
+      !paid && next && next.due >= today ? cap(stepWhen(next, today)) : null], paid ? 'paid' : '')};
   }).sort((x, y) => (x.paid ? 1 : 0) - (y.paid ? 1 : 0)).map(x => x.html);
   const closed = of('closed').sort(by('closed', -1)).map(a => {
     const again = reopenDate(a), when = a.dates.closed ? `Closed ${fmtDate(a.dates.closed)}` : 'Closed, no date on file';

@@ -6,8 +6,8 @@
   "scope": "/static/bank-bonus/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#E9EEF4",
-  "theme_color": "#E9EEF4",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF",
   "icons": [
     {
       "src": "/static/bank-bonus/icon-192.png",

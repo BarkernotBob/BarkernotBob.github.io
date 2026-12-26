@@ -1,7 +1,7 @@
 // Bank Bonus Tracker: settings.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { API, LS, STORE, accounts, config, offers } from './store.js';
-import { $, confirmModal, count, currentTab, fmtDate, fmtMoneyInput, foldHTML, itemHTML, modal, money, parseMoney, shiftISO, toast, todayISO, who } from './ui.js';
+import { $, barHTML, confirmModal, count, currentTab, fmtDate, fmtMoneyInput, foldHTML, itemHTML, modal, money, parseMoney, personClass, personHue, shiftISO, still, toast, todayISO, who } from './ui.js';
 import { adopt, background, connectGitHub, dataBranch, ghFile, ghHeaders, ghJson, replaceToken, rerenderCurrent, saveBatch, syncNow, undoable } from './sync.js';
 import { DATA_VERSION, dataNotices, dataProblems, init, loadError, migrateData, show } from './load.js';
 import { US_STATES, dollars, planSettings, rankOffer, rankSettings } from './rules.js';
@@ -35,10 +35,14 @@ export function render_reports(){
   const yearOf = a => { const d = paidOn(a) || (a.dates || {}).closed; return d ? d.slice(0, 4) : ''; };
   const all = accounts.filter(isEarned), cols = people.length > 1 ? people : [];
   const years = [...new Set(all.filter(a => gross(a)).map(yearOf))].sort().reverse();
-  const cells = list => cols.map(p => `<td>${money(sum(list.filter(a => a.person === p))) || '$0'}</td>`).join('') + `<td>${money(sum(list))}</td>`;
-  const table = years.length ? `<table><thead><tr><th></th>${cols.map(p => `<th>${who(p)}</th>`).join('')}<th>Total</th></tr></thead><tbody>
-      ${years.map(y => `<tr><td>${y || 'No date'}</td>${cells(all.filter(a => yearOf(a) === y))}</tr>`).join('')}
-      ${years.length > 1 ? `<tr class="sum"><td>All</td>${cells(all)}</tr>` : ''}</tbody></table>` : '<p class="empty">No bonus paid yet.</p>';
+  // Each year's line is its bar: split by person, and as long as the year was
+  // good next to the best one. The last row splits everything.
+  const yearSum = y => sum(all.filter(a => yearOf(a) === y)), best = Math.max(0, ...years.map(yearSum));
+  const yearBar = (list, of) => `<td class="year-bar" aria-hidden="true">${barHTML([...(cols.length ? cols : people).map(p => ({n: sum(list.filter(a => a.person === p)), on: true, hue: personHue(p)})), {n: of - sum(list)}])}</td>`;
+  const cells = list => cols.map(p => `<td role="cell">${money(sum(list.filter(a => a.person === p))) || '$0'}</td>`).join('') + `<td role="cell">${money(sum(list))}</td>`;
+  const table = years.length ? `<table class="years" role="table" style="--cols:${cols.length + 1}"><thead role="rowgroup"><tr role="row"><th></th>${cols.map(p => `<th role="columnheader">${who(p)}</th>`).join('')}<th role="columnheader">Total</th></tr></thead><tbody role="rowgroup">
+      ${years.map(y => `<tr role="row"><td role="rowheader">${y || 'No date'}</td>${cells(all.filter(a => yearOf(a) === y))}${yearBar(all.filter(a => yearOf(a) === y), best)}</tr>`).join('')}
+      ${years.length > 1 ? `<tr class="sum" role="row"><td role="rowheader">All</td>${cells(all)}${yearBar(all, sum(all))}</tr>` : ''}</tbody></table>` : '<p class="empty">No bonus paid yet.</p>';
 
   // What your time earned, timed the same way as the offer ranking. An open
   // account hasn't been closed yet, so its closing time isn't counted.
@@ -51,11 +55,15 @@ export function render_reports(){
   const rows = earned.filter(gross).sort((x, y) => (paidOn(y) || y.dates.closed || '').localeCompare(paidOn(x) || x.dates.closed || '')).map(a => itemHTML({key: 'rep:' + a.id, action: 'editAccount', a1: a.id, title: a.institution, person: a.person,
     subs: [paidOn(a) ? `Paid ${fmtDate(paidOn(a))}` : a.dates.closed ? `Closed ${fmtDate(a.dates.closed)}, no payout date on file` : 'No payout date on file', apy(a)], amount: money(gross(a))}));
 
-  const stat = (label, v, n) => `<div><span class="soft sm">${label}</span><span class="amt">${esc(dollars(v))}</span><span class="soft sm">${count(n, 'account')}</span></div>`;
+  // Earned is filled, on the way is the lighter shade, planned is still pale.
+  const pc = personClass(reportPerson) || 'act', HUE = pc === 'act' ? ['var(--act)', 'var(--act-b)', 'var(--track)'] : [`var(--${pc})`, `var(--${pc}b)`, 'var(--track)'];
+  const totals = [earned, waiting, planned].map((l, i) => ({n: sum(l), on: true, hue: HUE[i]}));
+  const stat = (label, v, n, i) => `<div><span class="soft sm"><i class="dot" style="background:${HUE[i]}"></i>${label}</span><span class="amt">${esc(dollars(v))}</span><span class="soft sm">${count(n, 'account')}</span></div>`;
   $('#section-reports').innerHTML = `<div class="top"><h1>Reports</h1><span class="meta">Before tax</span></div>
     <div class="set-group">${table}</div>
-    ${people.length > 1 ? `<div class="chips rep-chips">${['all', ...people].map(p => `<button class="chip${reportPerson === p ? ' active' : ''}" aria-pressed="${reportPerson === p}" data-action="setReportPerson" data-a1="${esc(p)}">${p === 'all' ? 'Everyone' : esc(p)}</button>`).join('')}</div>` : ''}
-    <div class="big3">${stat('Earned', sum(earned), earned.length)}${stat('On the way', sum(waiting), waiting.length)}${stat('Planned', sum(planned), planned.length)}</div>
+    ${people.length > 1 ? `<div class="chips rep-chips">${['all', ...people].map(p => `<button class="chip${reportPerson === p ? ' active' : ''}" aria-pressed="${reportPerson === p}" data-action="setReportPerson" data-a1="${esc(p)}"${p === 'all' ? '' : ` style="--c:${personHue(p)}"`}>${still(p === 'all' ? 'Everyone' : p)}</button>`).join('')}</div>` : ''}
+    ${totals.some(x => x.n) ? barHTML(totals, {cls: 'totals'}) : ''}
+    <div class="big3">${stat('Earned', sum(earned), earned.length, 0)}${stat('On the way', sum(waiting), waiting.length, 1)}${stat('Planned', sum(planned), planned.length, 2)}</div>
     <dl class="facts"><dt>After tax</dt><dd>${esc(dollars(made))}, earned and on the way, at ${+((config.taxRate || 0) * 100).toFixed(2)}% tax</dd>
       <dt>Your time</dt><dd>About ${count(Math.round(hours), 'hour')}${hours >= 1 ? `, so ${esc(dollars(made / hours))} an hour after tax` : ''}</dd></dl>
     ${rows.length ? foldHTML('repall', 'Every bonus', rows.length, rows.join('')) : ''}`;

@@ -31,8 +31,8 @@ test('no emoji and no "hub" anywhere on screen', async ({ page }) => {
 test('it stays light when the device is dark, with its own typefaces', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await bootApp(page)
-  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(233, 238, 244)')
-  expect(await page.evaluate(async () => { await document.fonts.ready; return ['600 20px Besley', '16px "Instrument Sans"'].map((f) => document.fonts.check(f)) })).toEqual([true, true])
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(255, 255, 255)')
+  expect(await page.evaluate(async () => { await document.fonts.ready; return ['300 20px "Bricolage Grotesque"', '16px "Bricolage Grotesque"'].map((f) => document.fonts.check(f)) })).toEqual([true, true])
 })
 
 // iPhone zooms the page when a field under 16px is tapped, and a double tap

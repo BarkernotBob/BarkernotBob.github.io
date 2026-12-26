@@ -1,11 +1,11 @@
 // Bank Bonus Tracker: detail.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { STORE, accounts, config, offers, setAccounts } from './store.js';
-import { $, confirmModal, edited, fmtDate, fmtMoneyInput, foldHTML, modal, money, parseMoney, shiftISO, still, toast, todayISO, uid, who } from './ui.js';
+import { $, barHTML, confirmModal, edited, fmtDate, fmtMoneyInput, foldHTML, modal, money, parseMoney, personHue, shiftISO, still, toast, todayISO, uid, who } from './ui.js';
 import { background, reportSaveError, rerenderCurrent, saveBatch, undoable } from './sync.js';
 import { beside, cameFrom, dateProblem, lastTab, openView, saveAccounts, show } from './load.js';
 import { REOPEN_FROM, closeCost, deadlinesFor, dollars, fillReopenAfter, reopenDate, reopenRule } from './rules.js';
-import { accountSteps, declineCardHTML, todoListHTML } from './steps.js';
+import { accountFill, accountSteps, declineCardHTML, todoListHTML } from './steps.js';
 import { futureReminders } from './opening.js';
 import { settleRow } from './today.js';
 import { backLabel, bankPage, earnText, factsHTML, feeText, toEarn } from './offers.js';
@@ -88,7 +88,7 @@ function summaryHTML(a){
   if(total > 0 && live && !d.bonusPaidOut){
     const landed = (a.ddPlan || []).filter(x => x.received).reduce((t, x) => t + (x.amount || 0), 0);
     html += `<div class="d-line"><span>${esc(dollars(landed))} of ${esc(dollars(total))} in direct deposit</span><span class="soft">${dl.reqDue ? 'by ' + esc(fmtDate(dl.reqDue)) : ''}</span></div>
-      <div class="prog" role="progressbar" aria-label="Direct deposit landed" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${landed}"><i style="width:${Math.min(100, Math.round(100 * landed / total))}%"></i></div>`;
+      ${barHTML(accountFill({...a, status: 'open'}), {cls: 'prog', attrs: `role="progressbar" aria-label="Direct deposit landed" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${landed}"`})}`;
   }
   const left = d.bonusPaidOut ? `Bonus paid ${fmtDate(d.bonusPaidOut)}` : a.status === 'open' && at('bonus') ? `Bonus due by ${fmtDate(at('bonus'))}` : '';
   const cost = closeCost(a);
@@ -179,9 +179,10 @@ export function render_detail(){
   else if(a.status === 'open') buttons = `<button class="sec" data-action="transferMoney"${moved ? ' disabled' : ''}>Money moved</button><button class="sec" data-action="closeAccount" data-a1="${id}">Close account</button>`;
   const tab = (t, label) => `<button class="${detailTab === t ? 'active' : ''}" role="tab" aria-selected="${detailTab === t}" data-action="detailTab" data-a1="${t}">${still(label)}</button>`;
   const need = earnText(a), paid = a.dates.bonusPaidOut, ends = a.status === 'planned' && !a.dates.applied && o && o.expires;
+  section.style.setProperty('--c', personHue(a.person));   // the bar and the checklist fill in their color
   section.innerHTML = `<div class="back-bar"><button class="back" data-action="backFromDetail"><span aria-hidden="true">‹</span>${esc(cameFrom ? 'Your plan' : backLabel())}</button></div>
     <div class="d-head"><h1>${esc(a.institution)}</h1><span>${who(a.person)}</span></div>
-    <div class="amt d-amt">${a.bonus ? esc(money(a.bonus)) : 'No bonus'}</div>
+    <div class="amt d-amt${a.bonus ? '' : ' none'}">${a.bonus ? esc(money(a.bonus)) : 'No bonus'}</div>
     <div class="d-sub">${need && !paid ? `after ${esc(need)}` : ''}</div>
     <div class="d-line soft"><span>${esc(headSub(a))}</span>${ends ? `<span class="${ends < (a.dates.plannedOpen || todayISO()) || ends < shiftISO(todayISO(), 14) ? 'late' : ''}">Offer end${ends < todayISO() ? 'ed' : 's'} ${esc(fmtDate(ends))}</span>` : `<span id="d_saved" aria-live="polite"></span>`}</div>
     <div id="d_summary">${summaryHTML(a)}</div>

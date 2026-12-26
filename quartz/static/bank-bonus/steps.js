@@ -1,7 +1,7 @@
 // Bank Bonus Tracker: steps.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
 import { accounts, config } from './store.js';
-import { fmtDate, foldHTML, modal, shiftISO, todayISO } from './ui.js';
+import { barHTML, fmtDate, foldHTML, modal, shiftISO, todayISO } from './ui.js';
 import { background, rerenderCurrent, undoable } from './sync.js';
 import { saveAccounts } from './load.js';
 import { addMonthsISO, avoidLabel, bonusPurchases, deadlinesFor, dollars, fillReopenAfter, isoDiff, rankOffer, rankSettings, timeOverrides } from './rules.js';
@@ -133,6 +133,31 @@ export function accountSteps(a, opts = {}){
     a.status === 'closed' ? (d.closed || opened) : null, {min: M.close + (fold ? M.transfer : 0)});
   return steps;
 }
+// How far along an open account is, as the parts of a bar: its deposits landed
+// toward what the bonus needs, or its steps when it needs none. Null when there's
+// nothing to measure, or nothing left to: a paid bonus doesn't need a loud line.
+export function accountFill(a){
+  if(!a || !a.dates || a.status !== 'open') return null;
+  if(a.dates.bonusPaidOut && a.dates.bonusPaidOut <= todayISO()) return null;
+  const total = a.directDepositTotal || 0;
+  if(total > 0){
+    const plan = (a.ddPlan || []).filter(x => x.amount > 0).sort((x, y) => (y.received ? 1 : 0) - (x.received ? 1 : 0) || String(x.payrollDate).localeCompare(String(y.payrollDate)));
+    const parts = [];
+    let left = total;
+    plan.forEach(x => { const n = Math.min(left, x.amount); left -= n; if(n > 0) parts.push({n, on: !!x.received}); });
+    return left > 0.004 ? [...parts, {n: left}] : parts;
+  }
+  if(!a.dates.opened) return null;
+  const steps = accountSteps(a);
+  return steps.map(st => ({n: 1, on: !!st.done})).sort((x, y) => (y.on ? 1 : 0) - (x.on ? 1 : 0));
+}
+// The same thing in words, so the line is never a guess.
+export function fillSays(a){
+  const parts = accountFill(a);
+  if(!parts) return '';
+  const on = parts.filter(x => x.on).reduce((s, x) => s + x.n, 0);
+  return a.directDepositTotal > 0 ? `${dollars(on)} of ${dollars(a.directDepositTotal)} in` : `${on} of ${parts.length} steps done`;
+}
 // Steps still to do across open and planned accounts. Opening and a typed close
 // date have their own cards on Today, so they're left out here.
 export function openSteps(){
@@ -254,7 +279,9 @@ export function todoListHTML(a){
     }
     return html;
   };
-  return `<div class="todo-list">${next.map(row).join('') || '<p class="empty">Everything is done.</p>'}${done.length ? foldHTML('steps', 'Done', done.length, done.map(row).join('')) : ''}</div>`;
+  const mins = next.reduce((s, st) => s + (st.min || 0), 0);
+  const sum = `<div class="step-sum"><div class="d-line"><span>${done.length} of ${steps.length} steps done</span><span class="soft">${mins ? `About ${fmtMinutes(mins)} left` : ''}</span></div>${barHTML([...done, ...next].map(st => ({n: 1, on: !!st.done})))}</div>`;
+  return `<div class="todo-list">${sum}${next.map(row).join('') || '<p class="empty">Everything is done.</p>'}${done.length ? foldHTML('steps', 'Done', done.length, done.map(row).join('')) : ''}</div>`;
 }
 
 // ---- Declines (his ask, Dec 4) ----

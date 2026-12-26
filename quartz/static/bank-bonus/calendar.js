@@ -5,7 +5,7 @@ import { $, count, fmtDate, fmtMoneyInput, itemHTML, modal, money, parseMoney, s
 import { rerenderCurrent, undoable } from './sync.js';
 import { dollars, planNow, rankOffer, rankSettings } from './rules.js';
 import { cap } from './today.js';
-import { calMonthGrid, isPayday, payState, paycheckAmountOn, usualPaycheckOn } from './paycheck.js';
+import { calMonthGrid, isPayday, payBar, payState, paycheckAmountOn, usualPaycheckOn } from './paycheck.js';
 
 // What the calendar shows (Isaiah, Dec 5: "the calendar doesn't show the planned
 // accounts"): paycheck deposits, and for each planned account and each one the
@@ -60,7 +60,7 @@ export async function calDay(iso){
     ${evs.length ? `<div class="list cal-day-evs">${evs.map(e => close(calRow(e, CAL_KINDS[e.kind]))).join('')}</div>` : ''}
     ${items.length ? `<div class="list">${items.map(x => close(calRow(x, 'Direct deposit', money(x.amount)))).join('')}</div>
       <div class="d-line"><span>${esc(money(total))} of ${esc(money(pay))} spoken for</span><span class="${total > pay + .005 ? 'late' : 'soft'}">${total > pay + .005 ? `${esc(money(total - pay))} too much` : `${esc(money(pay - total))} to you`}</span></div>
-      <div class="prog"><i style="width:${pay > 0 ? Math.min(100, Math.round(total / pay * 100)) : 100}%${total > pay + .005 ? ';background:var(--late)' : ''}"></i></div>` : ''}
+      ${payBar(items, pay, 'prog')}` : ''}
     ${!evs.length && !items.length ? `<p class="empty">${payday ? 'No account takes any of this paycheck.' : 'Nothing on this day.'}</p>` : ''}`);
   if(v === 'setpay') return setPaydayAmount(iso);
 }

@@ -121,9 +121,10 @@ export function render_offer(offerId, person){
     || (o.needsVerification ? "These terms haven't been checked on the bank's page yet." : r.float > free ? `It needs ${dollars(r.float)} sitting in it, and you have ${dollars(Math.max(0, free))} to spare.` : '');
   const earn = toEarn(o);
   const biz = isBusinessOffer(o);
+  section.style.removeProperty('--c');
   section.innerHTML = `<div class="back-bar"><button class="back" data-action="backFromDetail"><span aria-hidden="true">‹</span>${esc(cameFrom ? 'Your plan' : backLabel())}</button></div>
     <div class="d-head"><h1>${esc(o.institution)}</h1><span>${who(p)}</span></div>
-    <div class="amt d-amt">${esc(money(o.bonus) || 'No bonus on file')}</div>
+    <div class="amt d-amt${o.bonus ? '' : ' none'}">${esc(money(o.bonus) || 'No bonus on file')}</div>
     <div class="d-sub">${r.missingTerms ? 'Terms not on file' : `${esc(dollars(r.perHour))} an hour after tax`}</div>
     <div class="d-btns">${ig && ig.active ? `<button data-action="unignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Bring back</button>`
       : `<button data-action="openOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}"${canOpen ? '' : ' disabled'}>Open</button><button class="sec" data-action="ignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Ignore</button>`}

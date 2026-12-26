@@ -124,14 +124,23 @@ export function personClass(name){
   return i < 0 ? '' : 'p' + i % 6;
 }
 export const who = name => name ? `<span class="who ${personClass(name)}">${esc(name)}</span>` : '';
+export const personHue = name => `var(--${personClass(name) || 'act'})`;
+// The bar everything is drawn with. Parts are {n, on, hue}: how much, whether
+// it's filled, and its color when that isn't the bar's own. A part of nothing
+// isn't drawn. The words beside a bar always say the same thing, so screen
+// readers skip it.
+export const barHTML = (parts, {cls = '', hue = '', attrs = 'aria-hidden="true"'} = {}) =>
+  `<span class="bar${cls ? ' ' + cls : ''}" ${attrs}${hue ? ` style="--c:${esc(hue)}"` : ''}>${parts.filter(x => x.n > 0.004).map(x =>
+    `<i class="${x.on ? 'on' : ''}${x.sug ? ' sug' : ''}" style="--n:${+x.n}${x.hue ? `;--c:${esc(x.hue)}` : ''}"></i>`).join('')}</span>`;
 // One row of a list: the bank and person, up to two lines under it, an amount,
-// and buttons beside it. `action` is what tapping the row does.
-export function itemHTML({key, sel, action, a1, a2, title, person, subs = [], amount, per, end = '', cls = ''}){
+// and buttons beside it. `action` is what tapping the row does. `fill` is how
+// far along the account is, drawn as the line under the row.
+export function itemHTML({key, sel, action, a1, a2, title, person, subs = [], amount, per, end = '', cls = '', fill = null}){
   const line = x => !x ? '' : `<span class="sub${x.late ? ' late' : ''}">${esc(x.late || x)}</span>`;
   return `<div class="item ${cls}" data-key="${esc(key)}" data-inst="${esc(String(title || '').toLowerCase())}"${sel ? ` data-sel="${esc(sel)}"` : ''}>
     <button class="item-main" data-row="1" data-a1="${esc(a1 || '')}" data-a2="${esc(a2 || '')}"><span><b>${esc(title)}</b> ${who(person)}${subs.map(line).join('')}</span>${
-      amount ? `<span><span class="amt">${esc(amount)}</span>${per ? `<span class="per">${esc(per)}</span>` : ''}</span>` : ''}</button>
-    ${end ? `<div class="item-end">${end}</div>` : ''}</div>`.replace('data-row="1"', `data-action="${esc(action)}"`);
+      amount || per ? `<span>${amount ? `<span class="amt">${esc(amount)}</span>` : ''}${per ? `<span class="per">${esc(per)}</span>` : ''}</span>` : ''}</button>
+    ${end ? `<div class="item-end">${end}</div>` : ''}${fill ? barHTML(fill, {hue: personHue(person)}) : ''}</div>`.replace('data-row="1"', `data-action="${esc(action)}"`);
 }
 // A folded list. Which ones are open is remembered while the app is, so a
 // redraw doesn't shut one. `show` opens it regardless (a search looks inside).

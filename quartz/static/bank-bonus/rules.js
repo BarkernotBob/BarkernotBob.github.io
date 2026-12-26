@@ -373,7 +373,7 @@ export async function showFloat(){
     <p class="soft">What's sitting in open accounts instead of your savings. You set ${dollars(limit)} as the most.</p>
     <div class="d-line"><span>${dollars(used)} in them now</span><span class="${over ? 'late' : 'soft'}">${over ? `${dollars(used - limit)} over` : `${dollars(limit - used)} to spare`}</span></div>
     <div class="prog"><i style="width:${limit > 0 ? Math.min(100, Math.round(used / limit * 100)) : 0}%${over ? ';background:var(--late)' : ''}"></i></div>
-    ${peak > 0.5 ? `<p class="soft">With your planned accounts it reaches ${dollars(peak)} on ${esc(fmtDate(shiftISO(today, peakAt)))}.</p>` : ''}
+    ${peak > used + 0.5 ? `<p class="soft">With your planned accounts it reaches ${dollars(peak)} on ${esc(fmtDate(shiftISO(today, peakAt)))}.</p>` : ''}
     <div class="list">${rows.map(({a, held, end}) => itemHTML({key: 'float:' + a.id, action: 'editAccount', a1: a.id, title: a.institution, person: a.person,
       subs: [!end ? 'No closing date' : end < today ? `Could have closed ${fmtDate(end)}` : `Back to you ${fmtDate(end)}`], amount: dollars(held)}).replace('class="item-main"', 'class="item-main" data-mcancel')).join('')
       || '<p class="empty">No open account is holding cash.</p>'}</div>`);

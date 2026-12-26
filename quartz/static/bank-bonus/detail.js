@@ -16,7 +16,6 @@ import { ddWindow, planDeposits } from './paycheck.js';
 export let editingId = null;
 
 export function editAccount(accountId){
-  resetDetailView();   // an account always opens on To do
   openView({kind: 'account', id: accountId});
 }
 
@@ -176,8 +175,8 @@ export function render_detail(){
   let buttons = '';
   if(a.status === 'planned') buttons = a.dates.applied
     ? `<button data-action="approveApplied" data-a1="${id}">They approved me</button><button class="sec" data-action="declineApplied" data-a1="${id}">Declined</button>`
-    : `<button data-action="openPlanned" data-a1="${id}">Open account</button><button class="sec" data-action="movePlanned" data-a1="${id}">Move the date</button>`;
-  else if(a.status === 'open') buttons = `<button class="sec" data-action="transferMoney"${moved ? ' disabled' : ''}>${moved ? `Money out ${esc(fmtDate(moved, true))}` : 'Money moved out'}</button><button class="sec" data-action="closeAccount" data-a1="${id}">Close account</button>`;
+    : `<button data-action="openPlanned" data-a1="${id}">Open account</button><button class="sec" data-action="movePlanned" data-a1="${id}">Move date</button>`;
+  else if(a.status === 'open') buttons = `<button class="sec" data-action="transferMoney"${moved ? ' disabled' : ''}>Money moved</button><button class="sec" data-action="closeAccount" data-a1="${id}">Close account</button>`;
   const tab = (t, label) => `<button class="${detailTab === t ? 'active' : ''}" role="tab" aria-selected="${detailTab === t}" data-action="detailTab" data-a1="${t}">${still(label)}</button>`;
   const need = earnText(a), paid = a.dates.bonusPaidOut, ends = a.status === 'planned' && !a.dates.applied && o && o.expires;
   section.innerHTML = `<div class="back-bar"><button class="back" data-action="backFromDetail"><span aria-hidden="true">‹</span>${esc(cameFrom ? 'Your plan' : backLabel())}</button></div>

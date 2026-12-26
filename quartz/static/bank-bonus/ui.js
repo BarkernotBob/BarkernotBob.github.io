@@ -306,6 +306,9 @@ export function modal(innerHtml){
     };
     o._esc = () => close(null);   // let the global Esc handler cancel this modal
     o.addEventListener('click', e => { if(e.target===o) close(null); });
+    // A plain message still showing would sit on top of the dialog's title.
+    const t = $('#toast');
+    if(!t.querySelector('button')) t.classList.remove('show');
     document.body.appendChild(o);
     lockScroll();
     const focusEl = o.querySelector('[autofocus]') || o.querySelector('input, select, textarea');

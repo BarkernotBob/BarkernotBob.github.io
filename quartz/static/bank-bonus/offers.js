@@ -99,7 +99,7 @@ export function feeText(x){
   if(f.monthly == null) return x.avoidFees || 'Not on file';
   if(f.monthly === 0) return 'None';
   const w = (f.avoid || []).filter(v => v && v.type).map(avoidLabel);
-  return `${money(f.monthly)} a month${f.graceMonths ? ` after ${count(f.graceMonths, 'month')}` : ''}${w.length ? `. Waived by ${w.join(', or ')}` : ''}`;
+  return `${money(f.monthly)} a month${f.graceMonths ? ` after ${count(f.graceMonths, 'month')}` : ''}${w.length ? `. To skip it: ${w.join(', or ')}` : ''}`;
 }
 export const factsHTML = rows => `<dl class="facts">${rows.filter(r => r && r[1]).map(([k, v, html]) => `<dt>${esc(k)}</dt><dd>${html ? v : esc(v)}</dd>`).join('')}</dl>`;
 

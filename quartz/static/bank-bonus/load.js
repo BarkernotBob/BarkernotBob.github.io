@@ -9,7 +9,7 @@ import { render_active } from './accounts.js';
 import { render_offer, render_offers } from './offers.js';
 import { render_calendar } from './calendar.js';
 import { render_reports, render_settings } from './settings.js';
-import { render_detail, setEditingId } from './detail.js';
+import { render_detail, resetDetailView, setEditingId } from './detail.js';
 
 // --------- Tab navigation ---------
 export let lastTab = 'today';
@@ -60,6 +60,7 @@ function setView(v){
 export let cameFrom = null;
 export function openView(v){
   const same = viewKey(v) === viewKey(view);
+  if(!same) resetDetailView();   // an account always opens on To do
   if(!same) cameFrom = view && view.kind === 'plan' ? view : null;
   if(!beside() && !$('#section-detail').classList.contains('active')) scrolled[lastTab] = window.scrollY;
   setView(v);

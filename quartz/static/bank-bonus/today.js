@@ -8,6 +8,18 @@ import { getStartedHTML } from './hood.js';
 import { STEPS_FROM, accountSteps, openSteps, stepWhen } from './steps.js';
 import { paycheckAmountOn, paycheckDates } from './paycheck.js';
 
+// The opening checklist's leftovers are one line for each account, not six.
+function bundle(steps){
+  const out = [], by = new Map();
+  steps.forEach(x => {
+    if(!x.opening) return out.push(x);
+    const had = by.get(x.account);
+    if(!had){ by.set(x.account, {n: 1, at: out.length}); out.push(x); return; }
+    had.n++;
+    out[had.at] = {account: x.account, id: 'opening', opening: true, due: out[had.at].due < x.due ? out[had.at].due : x.due, label: `${had.n} opening steps left`};
+  });
+  return out;
+}
 export function computeDueToday(){
   const today = todayISO();
   const due = (iso) => !!iso && iso <= today;
@@ -37,8 +49,8 @@ export function computeDueToday(){
   // heads-up, and one already past may well be met and just awaiting the payout.
   const dueDeadlines = deadlines.filter(x => x.late === 0).length;
   // Steps due today or overdue count; the next week's show as a heads-up.
-  const steps = allSteps.filter(x => x.due <= today).map(x => ({...x, late: daysLate(x.due, today)}));
-  const stepsSoon = allSteps.filter(x => x.due > today && x.due <= shiftISO(today, 7));
+  const steps = bundle(allSteps.filter(x => x.due <= today)).map(x => ({...x, late: daysLate(x.due, today)}));
+  const stepsSoon = bundle(allSteps.filter(x => x.due > today && x.due <= shiftISO(today, 7)));
   const openSoon = live.filter(a => a.status === 'planned' && a.dates.plannedOpen > today && a.dates.plannedOpen <= shiftISO(today, 7))
     .sort((x, y) => x.dates.plannedOpen.localeCompare(y.dates.plannedOpen));
   return { toOpen, toClose, reminders, deadlines, steps, stepsSoon, openSoon,
@@ -171,8 +183,8 @@ export function render_today(){
   });
   D.steps.forEach(x => list.push({late: x.late, html: row(x.account, 'step:' + x.account.id + ':' + x.id, {
     subs: [x.label + (x.id === 'purchases' ? `, ${x.made} so far` : ''), late(x.late)],
-    end: (x.id === 'purchases' ? btn('addPurchase', '+1', x.account.id, '1') : x.id === 'close' ? btn('closeAccount', 'Close', x.account.id) : btn('markStep', 'Done', x.account.id, x.id))
-      + btn('snoozeStep', 'Later', x.account.id, x.id, true)})}));
+    end: (x.id === 'purchases' ? btn('addPurchase', '+1', x.account.id, '1') : x.id === 'close' ? btn('closeAccount', 'Close', x.account.id) : x.id === 'opening' ? btn('editAccount', 'See', x.account.id) : btn('markStep', 'Done', x.account.id, x.id))
+      + (x.id === 'opening' ? '' : btn('snoozeStep', 'Later', x.account.id, x.id, true))})}));
   D.toClose.forEach(a => list.push({late: a.late, html: row(a, 'close:' + a.id, {subs: ['Close it', late(a.late)], end: btn('closeAccount', 'Close', a.id)})}));
   D.reminders.forEach(r => list.push({late: r.late, html: row(r, 'rem:' + r.id, {subs: [r.note, late(r.late)], end: btn('markReminderDone', 'Done', r.accountId, r.id)})}));
   const dl = x => row(x.account, 'dl:' + x.kind + ':' + x.account.id, {subs: [x.kind === 'req' ? `Requirements ${x.late > 0 ? 'were ' : ''}due ${fmtDate(x.date)}` : `Keep the minimum balance until ${fmtDate(x.date)}`,
@@ -183,7 +195,7 @@ export function render_today(){
   const soon = [];
   D.openSoon.forEach(a => soon.push({on: a.dates.plannedOpen, html: row(a, 'open:' + a.id, {subs: [`Open it ${fmtDate(a.dates.plannedOpen)}`, offerEndLine(a, today)], end: btn('openPlanned', 'Open', a.id, null, true)})}));
   D.stepsSoon.forEach(x => soon.push({on: x.due, html: row(x.account, 'step:' + x.account.id + ':' + x.id, {subs: [x.label, cap(stepWhen(x, today))],
-    end: x.id === 'purchases' ? btn('addPurchase', '+1', x.account.id, '1', true) : x.id === 'close' ? btn('closeAccount', 'Close', x.account.id, null, true) : btn('markStep', 'Done', x.account.id, x.id, true)})}));
+    end: x.id === 'purchases' ? btn('addPurchase', '+1', x.account.id, '1', true) : x.id === 'close' ? btn('closeAccount', 'Close', x.account.id, null, true) : x.id === 'opening' ? btn('editAccount', 'See', x.account.id, null, true) : btn('markStep', 'Done', x.account.id, x.id, true)})}));
   D.deadlines.filter(x => x.late < 0).forEach(x => soon.push({on: x.date, html: dl(x)}));
   soon.sort((x, y) => x.on.localeCompare(y.on));
 

@@ -53,12 +53,12 @@ export function openPlan(){ openView({kind: 'plan'}); }
 
 // ---- The plan page ----
 export function planItemHTML(x){
-  const t = planTime(x), later = x.firm === false, o = x.offer;
+  const t = planTime(x), later = x.firm === false, o = x.offer, fee = Math.round((o.bonus || 0) - bonusBeforeTax(o));
   const dep = isBusinessOffer(o) ? (o.directDepositTotal ? `${dollars(o.directDepositTotal)} moved in when you open it` : '') : depositsText(x.deps);
   const why = x.early ? {late: earlyWhy(x)} : x.movedUp ? {late: `Moved up: it ends ${fmtDate(o.expires)}`}
     : x.comesBack ? `Counts on the offer coming back${o.expires ? ` after ${fmtDate(o.expires)}` : ''}` : x.cycle > 1 ? `Again, ${reopenWhy(o)}` : null;
   return itemHTML({key: 'plan:' + x.key + ':' + x.cycle, cls: 'plan-item', action: 'viewOffer', a1: o.id, a2: x.person, title: o.institution, person: x.person,
-    subs: [`Open ${x.open <= todayISO() ? 'today' : fmtDate(x.open)}`, dep || null, why, t.changes && !later ? `About ${fmtMinutes(t.now)}: the deposit changes ${t.changes === 1 ? 'once' : `${t.changes} times`}` : null,
+    subs: [`Open ${x.open <= todayISO() ? 'today' : fmtDate(x.open)}`, dep || null, fee > 0 ? `${dollars(o.bonus)}, less ${dollars(fee)} in fees` : null, why, t.changes && !later ? `About ${fmtMinutes(t.now)}: the deposit changes ${t.changes === 1 ? 'once' : `${t.changes} times`}` : null,
       o.needsVerification && !later ? {late: 'Check the terms first'} : null],
     amount: dollars(bonusBeforeTax(o)), per: `${dollars(x.r.perHour)} an hour`,
     end: later ? '' : `<button data-action="acceptPlan" data-a1="${esc(x.key)}">Accept</button><button class="sec" data-action="ignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(x.person)}">Ignore</button>`});

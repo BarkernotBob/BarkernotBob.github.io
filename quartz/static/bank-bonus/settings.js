@@ -1,9 +1,9 @@
 // Bank Bonus Tracker: settings.js, one part of the app (app.js starts it).
 import { esc } from '/static/shared/text.js';
-import { API, LS, STORE, accounts, config, offers, setAccounts, setConfig, setOffers } from './store.js';
-import { $, confirmModal, fmtDate, fmtMoneyInput, money, parseMoney, personChip, reformatMoney, statusPill, toast, todayISO } from './ui.js';
-import { SaveError, connectGitHub, dataBranch, disconnectGitHub, ghHeaders, reportSaveError, saveBatch } from './sync.js';
-import { DATA_VERSION, init, loadError, migrateData, saveConfig, show, updateAppbarUser } from './load.js';
+import { API, LS, STORE, accounts, config, offers } from './store.js';
+import { $, confirmModal, currentTab, fmtDate, fmtMoneyInput, modal, money, parseMoney, personChip, reformatMoney, shiftISO, statusPill, toast, todayISO } from './ui.js';
+import { adopt, background, connectGitHub, dataBranch, disconnectGitHub, ghFile, ghHeaders, ghJson, replaceToken, saveBatch, syncNow } from './sync.js';
+import { DATA_VERSION, dataNotices, dataProblems, init, loadError, migrateData, saveConfig, show, updateAppbarUser } from './load.js';
 import { RANK_DEFAULTS, US_STATES, dollars, planSettings, rankOffer, rankSettings } from './rules.js';
 import { pct } from './hood.js';
 import { nudgeOnOpen } from './today.js';
@@ -112,7 +112,8 @@ export function render_settings(){
   html += `<div class="card">
     <div class="card-header">Your data &amp; sync</div>`;
   if(synced){
-    html += `<p class="small" style="margin:0 0 10px"><b>Synced to GitHub</b> — repo <code>${esc(LS.repo)}</code>${LS.login?(' · @'+esc(LS.login)):''}. Saved on every change; open on any device by connecting the same repo. <a href="#" data-prevent="1" data-action="disconnectGitHub">Disconnect</a></p>`;
+    html += `<p class="small" style="margin:0 0 10px"><b>Synced to GitHub</b> — repo <code>${esc(LS.repo)}</code>${LS.login?(' · @'+esc(LS.login)):''}. Saved on every change; open on any device by connecting the same repo. <a href="#" data-prevent="1" data-action="disconnectGitHub">Disconnect</a></p>
+      <div class="action-bar" style="margin:4px 0 6px"><button class="sec" data-action="restoreVersion">Restore an earlier version</button><button class="sec" data-action="showToken">Replace token</button></div>`;
   } else {
     html += `<p class="small" style="margin:0 0 10px"><b>Saved on this device only.</b> Your data lives in this browser and is never sent anywhere. Clearing the browser erases it — back it up with <b>Export</b>, or turn on optional GitHub sync below.</p>`;
   }
@@ -146,6 +147,10 @@ export function render_settings(){
       <div class="row"><div class="row-item">
         <div class="label">GitHub token (stored only on this device)</div>
         <input type="password" id="set_token" value="" placeholder="github_pat_...">
+      </div></div>
+      <div class="row"><div class="row-item">
+        <div class="label">Token runs out on</div>
+        <input type="date" id="set_token_ends" value="${esc(shiftISO(todayISO(), 365))}">
       </div></div>
       <button style="margin-top:10px" data-action="saveSettings">Connect &amp; sync</button>
     </details>`;
@@ -305,7 +310,9 @@ export function render_settings(){
 export async function saveSettings(){
   const repoEl = $('#set_repo'), tokenEl = $('#set_token');
   if(repoEl && tokenEl){
-    await connectGitHub(repoEl.value, tokenEl.value);
+    toast('Connecting', 15000);
+    try { await connectGitHub(repoEl.value, tokenEl.value, ($('#set_token_ends') || {}).value); }
+    catch(e){ toast(e.message, 6000); }
     return;
   }
   toast('Saved');
@@ -347,39 +354,102 @@ export function exportData(){
   const blob = new Blob([JSON.stringify({ config, accounts, offers, exportedFrom: 'bank-bonus-tracker', version: DATA_VERSION }, null, 2)], {type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'bank-bonus-backup.json';
+  a.download = `bank-bonus-backup-${todayISO()}.json`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast('Backup downloaded');
 }
 
+// Put a whole set of data (a backup or an earlier version) in place of what's
+// here, as one save, with Undo. Nothing is touched until all of it checks out.
+async function replaceAll(data, message, done){
+  const bad = dataProblems(data);
+  if(bad.length){ toast(`That can't be used. ${bad.slice(0, 2).join(' ')}`, 8000); return false; }
+  const paths = ['db/config.json', 'db/accounts.json', 'db/offers.json'];
+  const before = JSON.parse(JSON.stringify([config, accounts, offers]));
+  const put = (values, msg) => {
+    paths.forEach((p, i) => adopt(p, values[i]));
+    migrateData();
+    background(saveBatch(paths, msg, {replacing: true}));
+    show(currentTab());
+  };
+  put([data.config, data.accounts, data.offers], message);
+  toast(done, 12000, 'Undo', () => { put(before, 'Undo: ' + message); toast('Undone'); });
+  return true;
+}
+const countOf = d => `${d.accounts.length} account${d.accounts.length === 1 ? '' : 's'} and ${d.offers.length} offer${d.offers.length === 1 ? '' : 's'}`;
+
 export async function importData(input){
   const file = input.files && input.files[0];
   input.value = '';   // allow re-importing the same file later
   if(!file) return;
-  if(!await confirmModal('Import this backup? It REPLACES the accounts, offers, and settings currently on this device.', 'Import', true)) return;
+  let data;
+  try { data = JSON.parse(await file.text()); } catch(_){ toast("That file isn't a backup.", 5000); return; }
+  const bad = dataProblems(data);
+  if(bad.length){ toast(`That backup can't be used. ${bad.slice(0, 2).join(' ')}`, 8000); return; }
+  if(!await confirmModal(`Replace what's here (${countOf({accounts, offers})}) with this backup (${countOf(data)})?`, 'Import', true)) return;
+  await replaceAll(data, 'Import backup', 'Backup imported');
+}
+
+// --------- Restore an earlier version ---------
+// Every save is a commit in the data repo, so any of them can be brought back.
+const whenSaved = iso => new Intl.DateTimeFormat('en-US', {month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  timeZone: (config && config.timezone) || 'America/New_York'}).format(new Date(iso));
+export async function restoreVersion(page = 1){
+  if(STORE.mode !== 'github') return;
+  if(await syncNow() !== 'saved'){ toast('Some changes are still waiting to sync. Try again once it says Saved.', 5000); return; }
+  toast('Looking up earlier versions', 10000);
+  let list;
+  try { list = await ghJson(`/commits?path=db&per_page=30&page=${page}`); }
+  catch(e){ toast(e.status === 401 ? 'Your GitHub token expired. Replace it first.' : "Can't reach GitHub right now.", 5000); return; }
+  toast('', 0);
+  const from = page === 1 ? 1 : 0;   // the newest one is what's on screen now
+  const pick = await modal(`<p><strong>Restore an earlier version</strong></p>
+    <p class="plan-text">Each line is one save. You'll see what's in it before anything changes.</p>
+    <div class="version-list">${list.slice(from).map(c => `<button class="sec version" data-mval="${esc(c.sha)}"><span>${esc(whenSaved(c.commit.committer.date))}</span><span class="version-what">${esc(c.commit.message.split('\n')[0])}</span></button>`).join('') || '<p>No earlier versions.</p>'}</div>
+    <div class="row"><button class="sec" data-mcancel>Cancel</button>${list.length === 30 ? '<button class="sec" data-mval="older">Older</button>' : ''}</div>`);
+  if(!pick) return;
+  if(pick === 'older') return restoreVersion(page + 1);
+  const at = list.find(c => c.sha === pick).commit.committer.date;
+  let data;
   try {
-    const data = JSON.parse(await file.text());
-    if(!data || !Array.isArray(data.accounts) || !Array.isArray(data.offers) || typeof data.config !== 'object'){
-      throw new Error('Not a Bank Bonus Tracker backup file');
-    }
-    setConfig(data.config); setAccounts(data.accounts); setOffers(data.offers);
-    migrateData();
-    await saveBatch(['db/config.json', 'db/accounts.json', 'db/offers.json'], 'Import backup');
-    toast('Backup imported ✓');
-    init();
-  } catch(e){
-    if(e instanceof SaveError){ reportSaveError(e); init(); return; }   // show what is actually saved
-    toast('Import failed: ' + (e.message || e));
-  }
+    const [c, a, o] = await Promise.all(['db/config.json', 'db/accounts.json', 'db/offers.json'].map(p => ghFile(p, pick)));
+    data = {config: JSON.parse(c.text), accounts: JSON.parse(a.text), offers: JSON.parse(o.text)};
+  } catch(e){ toast("That version couldn't be read. Nothing changed.", 5000); return; }
+  const what = await modal(`<p><strong>${esc(whenSaved(at))}</strong></p>
+    <p class="plan-text">That version has ${esc(countOf(data))}. Now you have ${esc(countOf({accounts, offers}))}.</p>
+    <div class="more-sheet"><button data-mval="accounts">Bring back the accounts</button><button class="sec" data-mval="all">Bring back everything, settings and offers too</button><button class="sec" data-mcancel>Cancel</button></div>`);
+  if(!what) return;
+  if(what === 'accounts') data = {config: JSON.parse(JSON.stringify(config)), accounts: data.accounts, offers: JSON.parse(JSON.stringify(offers))};
+  await replaceAll(data, 'Restore the version from ' + whenSaved(at), 'Restored the version from ' + whenSaved(at));
+}
+
+// --------- The GitHub token ---------
+export const TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens';
+export async function showToken(){
+  const done = await modal(`<p><strong>Replace your GitHub token</strong></p>
+    <ol class="token-steps"><li>Open <a href="${TOKEN_PAGE}" target="_blank" rel="noopener">your tokens on GitHub</a>, pick the one for ${esc(LS.repo.split('/')[1] || 'your data')}, then Regenerate token. Choose 1 year.</li><li>Copy it and paste it here.</li></ol>
+    <label class="label" for="tk_new">New token</label>
+    <input type="password" id="tk_new" autocomplete="off" placeholder="github_pat_" style="width:100%">
+    <label class="label" for="tk_ends">Runs out on</label>
+    <input type="date" id="tk_ends" value="${esc(shiftISO(todayISO(), 365))}" style="width:100%">
+    <p class="edit-hint">You'll see a reminder here two weeks before.</p>
+    <div class="row"><button class="sec" data-mcancel>Cancel</button><button data-mval="save">Replace</button></div>`);
+  if(done !== 'save') return;
+  try {
+    const r = await replaceToken($('#tk_new').value, $('#tk_ends').value);
+    toast(r === 'waiting' ? 'Token replaced. Still sending your changes.' : 'Token replaced. Everything is synced.', 4000);
+    if(loadError) await init(); else { dataNotices(); if(currentTab() === 'settings') render_settings(); }
+  } catch(e){ toast(e.message, 6000); showToken(); }
 }
 
 export async function saveRankingSettings(){
   const n = (id, dflt) => { const v = parseFloat($('#' + id).value); return isNaN(v) || v < 0 ? dflt : v; };
   const D = RANK_DEFAULTS, M = D.minutes;
   const float = parseMoney($('#rk_float').value);
-  config.ranking = {
-    minutes: {open: n('rk_open', M.open), close: n('rk_close', M.close), transfer: n('rk_transfer', M.transfer),
+  const was = config.ranking || {};
+  config.ranking = {...was,
+    minutes: {...(was.minutes || {}), open: n('rk_open', M.open), close: n('rk_close', M.close), transfer: n('rk_transfer', M.transfer),
       upkeep: n('rk_upkeep', M.upkeep), purchase: n('rk_purchase', M.purchase), purchaseMin: n('rk_purchaseMin', M.purchaseMin)},
     floatLimit: float == null || float < 0 ? D.floatLimit : float,
     savingsRate: n('rk_rate', D.savingsRate * 100) / 100,

@@ -31,30 +31,23 @@ test('opening an offer writes the account and the offer in one commit', async ({
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('if the commit fails, neither file changes and the screen shows what is saved', async ({ page }) => {
+test('if the commit fails, neither file changes, the screen keeps it and the retry lands once', async ({ page }) => {
   const { mock } = await bootSynced(page, { mock: strict })
   const accountsBefore = mock.readFile(ACCOUNTS)
   const offersBefore = mock.readFile(OFFERS)
-  // The next move of main fails outright (routes added later take precedence).
-  let failed = false
-  await page.route('https://api.github.com/repos/*/*/git/refs/heads/main', (route) => {
-    if (failed || route.request().method() !== 'PATCH') return route.fallback()
-    failed = true
-    return route.fulfill({ status: 500, json: { message: 'Server Error' } })
-  })
-  await promote(page, { close: false })
-  await expect(page.locator('.toast')).toContainText("Couldn't save")
+  // Moving main fails outright until let go (routes added later take precedence).
+  let failing = true
+  await page.route('https://api.github.com/repos/*/*/git/refs/heads/main', (route) =>
+    failing && route.request().method() === 'PATCH' ? route.fulfill({ status: 500, json: { message: 'Server Error' } }) : route.fallback())
+  await promote(page)
+  await expect(page.locator('.sync-mark').first()).toHaveText('Waiting to sync')
   expect(mock.readFile(ACCOUNTS)).toBe(accountsBefore)
   expect(mock.readFile(OFFERS)).toBe(offersBefore)
-  // Undone on screen too: Sam can still open it, and there's no new account.
-  await expect(offerCard(page, OFFER_NAME, 'Sam').getByRole('button', { name: 'Open', exact: true })).toBeVisible()
   await goTab(page, 'active')
-  await expect(page.locator('#section-active')).not.toContainText(OFFER_NAME)
-  await goTab(page, 'offers')
-
-  // Trying again after the failure works and lands once.
-  await promote(page)
-  await expect.poll(() => promotedRemotely(mock)).toBe(1)
+  await expect(page.locator('#section-active')).toContainText(OFFER_NAME)
+  failing = false
+  await expect.poll(() => promotedRemotely(mock), { timeout: 10000 }).toBe(1)
+  await expect(page.locator('.sync-mark').first()).toHaveText('Saved')
 })
 
 test('a busy main (409) is retried rather than undone', async ({ page }) => {

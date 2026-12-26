@@ -114,7 +114,7 @@ test('More holds the rare actions; Transfer money records the money as moved', a
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('Close account leaves at once; a failed save offers Retry and the retry lands', async ({ page }) => {
+test('Close account leaves at once; a failed save is sent again by itself', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-12T17:00:00Z'))
   const { mock } = await bootSynced(page)
   await goTab(page, 'active')
@@ -125,8 +125,5 @@ test('Close account leaves at once; a failed save offers Retry and the retry lan
   await page.locator('.modal-ov').getByRole('button', { name: 'Close account' }).click()
   await expect(page.locator('#section-active')).toBeVisible({ timeout: 1000 })
   await expect(page.locator('.toast')).toContainText('Openbank One closed', { timeout: 1000 })
-  const retry = page.locator('.toast .toast-btn')
-  await expect(page.locator('.toast')).toContainText("Openbank One wasn't saved as closed")
-  await retry.click()
-  await expect.poll(() => JSON.parse(mock.readFile('db/accounts.json')).find((a) => a.institution === 'Openbank One').status).toBe('closed')
+  await expect.poll(() => JSON.parse(mock.readFile('db/accounts.json')).find((a) => a.institution === 'Openbank One').status, { timeout: 8000 }).toBe('closed')
 })

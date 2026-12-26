@@ -78,9 +78,9 @@ async function installGitHubMock(page, opts = {}) {
     git.trees[sha] = Object.assign({}, map)
     return sha
   }
-  const putCommit = (treeSha, parents) => {
+  const putCommit = (treeSha, parents, message) => {
     const sha = 'commit-' + ++counter
-    git.commits[sha] = { treeSha, parents: parents || [] }
+    git.commits[sha] = { treeSha, parents: parents || [], message: message || 'Update', at: Date.UTC(2026, 10, 1) + counter * 3600000 }
     return sha
   }
   const headTreeMap = () => git.trees[git.commits[git.head.commitSha].treeSha]
@@ -259,9 +259,20 @@ async function installGitHubMock(page, opts = {}) {
     }
     if (method === 'POST' && new RegExp(`^${repoRe}/git/commits$`).test(p)) {
       const body = JSON.parse(req.postData() || '{}')
-      const sha = putCommit(body.tree, body.parents || [])
+      const sha = putCommit(body.tree, body.parents || [], body.message)
       state.commits.push({ sha, message: body.message })
       return json(route, { sha, message: body.message, tree: { sha: body.tree }, parents: (body.parents || []).map((s) => ({ sha: s })) })
+    }
+
+    // --- History: newest first, one page (the path filter is not modelled) ---
+    if (method === 'GET' && new RegExp(`^${repoRe}/commits$`).test(p)) {
+      const out = []
+      for (let sha = git.head.commitSha; sha; sha = git.commits[sha].parents[0]) {
+        const c = git.commits[sha]
+        out.push({ sha, commit: { message: c.message, committer: { date: new Date(c.at).toISOString() } } })
+      }
+      const per = Number(url.searchParams.get('per_page') || 30), page = Number(url.searchParams.get('page') || 1)
+      return json(route, out.slice((page - 1) * per, page * per))
     }
 
     // --- Git Data: trees ---
@@ -342,7 +353,9 @@ async function installGitHubMock(page, opts = {}) {
         // this matches the fixture until something is written. Served straight
         // from the stored blob: decoding to text and re-encoding would corrupt
         // any binary path (an image) that has been committed.
-        const committedSha = headTreeMap()[filePath]
+        const ref = url.searchParams.get('ref')
+        const at = ref && git.commits[ref] ? git.trees[git.commits[ref].treeSha] : headTreeMap()
+        const committedSha = at[filePath]
         if (committedSha != null) {
           const stored = git.blobs[committedSha]
           return json(route, {
@@ -401,7 +414,7 @@ async function installGitHubMock(page, opts = {}) {
         const map = Object.assign({}, headTreeMap())
         map[filePath] = sha
         const t = putTree(map)
-        const c = putCommit(t, [git.head.commitSha])
+        const c = putCommit(t, [git.head.commitSha], body.message)
         git.head = { commitSha: c, etag: '"' + c + '"' }
         if (state._putLost) {
           state._putLost = false

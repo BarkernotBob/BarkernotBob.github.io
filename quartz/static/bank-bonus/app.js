@@ -44,7 +44,7 @@ import './settings.js';
 import './detail.js';
 import { offers } from './store.js';
 import { applyTheme, el, holdPlace, markPlace, reformatMoney, showShortcuts, toggleTheme } from './ui.js';
-import { disconnectGitHub, reportSaveError } from './sync.js';
+import { disconnectGitHub, reportSaveError, syncNow } from './sync.js';
 import { init, show } from './load.js';
 import { ignoreOffer, showFloat, togglePlanInclude, unignoreOffer } from './rules.js';
 import { openPlan, showHowItWorks } from './hood.js';
@@ -54,7 +54,7 @@ import { markReminderDone, nudgeOnOpen } from './today.js';
 import { addAccount, openPlanned, quickUpdateDate, setPersonFilter, setSearchFilter, setStatusFilter } from './accounts.js';
 import { addOffer, addWaiverRow, deleteOffer, editOffer, editReopenRule, editTimeTotal, promoteOffer, removeWaiverRow, waiverTypeChange } from './offers.js';
 import { backToCalendar, calDay, calJumpUpcoming, calNav, calToday, shiftMonth, showCalTotalDD, showOverAllocated } from './calendar.js';
-import { addPaycheckAmount, addPerson, enableNotifications, exportData, importData, removePaycheckAmount, removePerson, saveMe, savePaycheckSettings, saveRankingSettings, saveSettings, saveState, setReportPerson, testNotification } from './settings.js';
+import { addPaycheckAmount, addPerson, enableNotifications, exportData, importData, removePaycheckAmount, removePerson, restoreVersion, saveMe, savePaycheckSettings, saveRankingSettings, saveSettings, saveState, setReportPerson, showToken, testNotification } from './settings.js';
 import { addDD, addReminder, autosaveDetail, backFromDetail, closeAccountDetail, deleteAccountDetail, deleteDD, deleteReminder, detailMore, editAccount, moveToOffers, onStatusSelectChange, saveAccountDetail, setDetailTab, suggestDD, toggleAddDD, toggleAddReminder, toggleEditTerms, toggleReminderDetail, toggleTask, transferMoney } from './detail.js';
 
 // Initialize — apply theme, then load (local-first; no sign-in round-trip).
@@ -173,7 +173,10 @@ const ACTIONS = {
   calToday: () => calToday(),
   backToCalendar: () => backToCalendar(),
   backFromDetail: () => backFromDetail(),
-  reloadApp: () => location.reload(),
+  reloadApp: () => reloadApp(),
+  syncNow: () => syncNow(),
+  showToken: () => showToken(),
+  restoreVersion: () => restoreVersion(),
 };
 
 // One listener per event type the markup uses. `data-stop` and `data-prevent`
@@ -232,6 +235,20 @@ if ('serviceWorker' in navigator) {
       });
     })
     .catch(() => {});
+}
+
+// Reload into the newest version: get it first, or the page would come back
+// from the old copy this device keeps for opening offline.
+async function reloadApp(){
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/static/bank-bonus/');
+    if(reg){
+      const swapped = new Promise(r => { navigator.serviceWorker.addEventListener('controllerchange', r, {once: true}); setTimeout(r, 4000); });
+      await reg.update();
+      if(reg.installing || reg.waiting) await swapped;
+    }
+  } catch(_){}
+  location.reload();
 }
 
 function showUpdateReady(){

@@ -5,6 +5,7 @@ import { fmtDate, itemHTML, money } from './ui.js';
 import { ghFile, redraw, undoable } from './sync.js';
 import { fillReopenAfter } from './rules.js';
 import { settleRow } from './today.js';
+import { freshening } from './load.js';
 
 /* ---- What the bank feed saw ----
    Every morning a job on the home Mac (tools/bank_feed.py in the data repo)
@@ -87,11 +88,19 @@ export function spotNo(el, id){
 }
 
 // Read behind the screen; a missing or unreadable file only means no suggestions.
+let lastLook = 0;
 export async function loadSpotted(){
-  if(STORE.mode !== 'github' || !config.bankFeed) return;
+  if(STORE.mode !== 'github') return;
+  lastLook = Date.now();
+  if(freshening) await freshening;   // what he already answered on another device
+  if(!config.bankFeed) return;
   try {
     const f = await ghFile('feed/suggestions.json');
     setSpotted(f ? JSON.parse(f.text).items : []);
     if(openSpots().length) redraw();
   } catch(e){ console.warn('No bank feed this time', e); }
 }
+// The app can stay open for days on a phone; look again on coming back.
+document.addEventListener('visibilitychange', () => {
+  if(document.visibilityState === 'visible' && lastLook && Date.now() - lastLook > 3600000) loadSpotted();
+});

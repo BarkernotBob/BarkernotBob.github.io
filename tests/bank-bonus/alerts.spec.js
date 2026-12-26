@@ -1,7 +1,7 @@
 const fs = require('fs')
 const path = require('path')
 const { test, expect } = require('@playwright/test')
-const { bootApp, bootSynced, fixture } = require('./support/boot')
+const { bootApp, bootSynced, fixture, goTab } = require('./support/boot')
 
 // The 7 AM email and phone alert run this app's own code on the home Mac
 // (tools/daily_alert.js in the data repo), so what they send and what Today
@@ -95,4 +95,23 @@ test('the bank feed only suggests: Yes records it, No is remembered, and Undo ta
   await page.reload()
   await expect(spots).toHaveCount(2)
   expect(errors).toEqual([])
+})
+
+test('coming back the next day shows what the feed saw since', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-26T17:00:00Z'))
+  const { mock } = await bootSynced(page, { prepare: (m) => m.injectRemote({
+    'db/config.json': JSON.stringify({ ...JSON.parse(fixture('config.json')), bankFeed: true }), 'feed/suggestions.json': '{"items": []}' }) })
+  await expect(page.locator('[data-list="spots"]')).toHaveCount(0)
+  mock.injectRemote({ 'feed/suggestions.json': JSON.stringify({ items: [{ id: 'u', kind: 'unknown', date: '2026-12-25', amount: 200 }] }) })
+  await page.clock.setFixedTime(new Date('2026-12-27T17:00:00Z'))
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.locator('[data-list="spots"] .item')).toHaveCount(1)
+})
+
+test('a token that cannot start the test alert says what to change', async ({ page }) => {
+  await bootSynced(page)
+  await page.route(/dispatches$/, (r) => r.fulfill({ status: 403, json: { message: 'Resource not accessible by personal access token' } }))
+  await goTab(page, 'settings')
+  await page.getByRole('button', { name: 'Send me a test' }).click()
+  await expect(page.locator('.toast, #toast').first()).toContainText('Actions: Read and write')
 })

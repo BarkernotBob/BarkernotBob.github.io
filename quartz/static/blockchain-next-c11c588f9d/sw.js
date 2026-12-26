@@ -4,7 +4,7 @@
 // fetched fresh when the network is there, from the cache when not. A room's textures and models are
 // kept the first time they load, so a table played once plays offline (both rooms up front would be
 // about 8 MB on a phone's data).
-const VERSION = "c79f0c139c3d";
+const VERSION = "6862cfb5d452";
 const FILES = ["apple-touch-icon.png","icon-192.png","icon-512.png","index.html","manifest.webmanifest"];
 const CACHE = 'game-' + VERSION;
 

@@ -3,10 +3,12 @@ import { esc } from '/static/shared/text.js';
 import { API, LS, STORE, accounts, config, offers } from './store.js';
 import { $, barHTML, confirmModal, count, currentTab, fmtDate, fmtMoneyInput, foldHTML, itemHTML, modal, money, parseMoney, personClass, personHue, shiftISO, still, toast, todayISO, who } from './ui.js';
 import { adopt, background, connectGitHub, dataBranch, ghFile, ghHeaders, ghJson, replaceToken, rerenderCurrent, saveBatch, syncNow, undoable } from './sync.js';
-import { DATA_VERSION, dataNotices, dataProblems, init, loadError, migrateData, show } from './load.js';
+import { dataNotices, dataProblems, init, loadError, migrateData, show } from './load.js';
 import { US_STATES, dollars, planSettings, rankOffer, rankSettings } from './rules.js';
 import { earnedOn, nudgeOnOpen } from './today.js';
 import { pcAmounts } from './paycheck.js';
+import { pullDeals } from './deals.js';
+import { IPHONE_STEPS, lastBackupText, noteBackup } from './backup.js';
 
 // The Settings footer shows which build is live, so you can tell a phone isn't
 // serving a cached old copy. The deploy stamps the date and commit in place of
@@ -105,7 +107,8 @@ export function setSetting(el, key){
 }
 
 export function render_settings(){
-  const synced = STORE.mode === 'github', RS = rankSettings(), RM = RS.minutes, PS = planSettings(), pc = config.paycheck || {};
+  // Only the data repo that reads the bank feed also sends the morning email.
+  const synced = STORE.mode === 'github', mails = synced && !!config.bankFeed, RS = rankSettings(), RM = RS.minutes, PS = planSettings(), pc = config.paycheck || {};
   const field = (key, label, value, unit, step) => `<div class="field"><label for="set_${key}">${label}</label><div class="unit-field"><input type="number" inputmode="${step ? 'decimal' : 'numeric'}" step="${step || 1}" min="0" id="set_${key}" value="${esc(String(value))}" data-change="setSetting" data-a1="${key}"><span class="unit">${unit}</span></div></div>`;
   const pick = (key, label, options, now) => `<div class="field"><label for="set_${key}">${label}</label><select id="set_${key}" data-change="setSetting" data-a1="${key}">${options.map(([v, l]) => `<option value="${esc(v)}"${v === now ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
   const flip = (key, label, help, on) => `<label class="field set-switch" for="set_${key}"><span>${label}<span class="soft sm">${help}</span></span><input type="checkbox" role="switch" class="switch" id="set_${key}"${on ? ' checked' : ''} data-change="setSetting" data-a1="${key}"></label>`;
@@ -138,22 +141,21 @@ export function render_settings(){
       ${field('post', 'Bonuses usually arrive after', RS.bonusPostDays, 'days')}
       ${foldHTML('minutes', 'How long things take you', '', `${field('open', 'Opening an account', RM.open, 'minutes')}${field('close', 'Closing one', RM.close, 'minutes')}${field('transfer', 'Moving money', RM.transfer, 'minutes')}
         ${field('upkeep', 'Keeping a balance up', RM.upkeep, 'minutes')}${field('purchase', 'A card purchase', RM.purchase, 'minutes')}${field('purchaseMin', 'A purchase with a minimum', RM.purchaseMin, 'minutes')}`)}`)}
-    ${group('alerts', 'Alerts', synced ? 'Every morning something is due, you get an email and a phone alert, whether or not the app is open.' : 'For a morning email, set up the online backup below.',
-      `${notifButtonHTML()}${synced ? '<div class="set-btns one"><button class="sec" data-action="testNotification">Send me a test</button></div>' : ''}`)}
-    ${group('data', 'Your data', synced ? `Kept in your private GitHub repo, <b>${esc(LS.repo)}</b>. Every change is saved there, so nothing is lost if this device is.` : 'Kept on this device only. Clearing the browser erases it, so export a backup now and then, or back it up online.',
+    ${group('alerts', 'Alerts', mails ? 'Every morning something is due, you get an email and a phone alert, whether or not the app is open.' : "The app can't message you while it's closed. To be reminded, open an account, tap More, then Change what's ahead, and add its dates to your phone's calendar.",
+      `${notifButtonHTML()}${mails ? '<div class="set-btns one"><button class="sec" data-action="testNotification">Send me a test</button></div>' : ''}`)}
+    ${group('data', 'Your data', synced ? `Kept in your private GitHub repo, <b>${esc(LS.repo)}</b>. Every change is saved there, so nothing is lost if this device is.` : 'Kept on this device only. Clearing the browser erases it, so save a backup now and then, or back it up online.' + lastBackupText(),
       `<div class="set-btns">${synced ? '<button class="sec" data-action="restoreVersion">Restore an earlier version</button><button class="sec" data-action="showToken">Replace token</button>' : ''}
-        <button class="sec" data-action="exportData">Export a backup</button><button class="sec" data-action="openImportPicker">Import a backup</button>
-        ${synced ? '<button class="sec" data-action="disconnectGitHub">Disconnect this device</button>' : ''}</div>
-      <input type="file" id="importFile" accept="application/json" hidden data-change="importData">${synced ? '' : connectHTML()}`)}
+        <button class="sec" data-action="exportData">Save a backup</button><button class="sec" data-action="openImportPicker">Open a backup</button>
+        ${synced ? '<button class="sec" data-action="disconnectGitHub">Disconnect this device</button>' : ''}</div>${synced ? '' : connectHTML()}`)}
     ${group('install', 'Put it on your phone', 'It opens like any app, and iPhone only allows its icon count and notifications this way.',
-      foldHTML('ios', 'iPhone', '', '<ol class="token-steps"><li>Open this page in Safari.</li><li>Tap Share. On newer iPhones it is in the menu beside the web address.</li><li>Tap Add to Home Screen, then Add. It can be under View More.</li><li>Open it from the new icon from now on.</li></ol>')
+      foldHTML('ios', 'iPhone', '', IPHONE_STEPS)
       + foldHTML('android', 'Android', '', '<ol class="token-steps"><li>Open this page in Chrome.</li><li>Tap the menu at the top right, then Install app.</li></ol>')
       + foldHTML('desktop', 'Computer', '', '<ol class="token-steps"><li>In Chrome or Edge, click the install icon at the right of the address bar.</li></ol><button class="link" data-action="showShortcuts">Keyboard shortcuts</button>'))}
     <p class="build">Build ${esc(BUILD)}</p>`;
 }
 // Optional GitHub sync, with his own token.
 function connectHTML(){
-  return foldHTML('connect', 'Back up online and get emails (uses GitHub)', '', `<ol class="token-steps">
+  return foldHTML('connect', 'Back up online (uses GitHub)', '', `<ol class="token-steps">
       <li>Make a free account at <a href="https://github.com/signup" target="_blank" rel="noopener">github.com/signup</a>, if you don't have one.</li>
       <li>Create a private repo: <a href="https://github.com/new?name=bank-bonus-data&visibility=private" target="_blank" rel="noopener">open this page</a>, keep the name and Private, then Create.</li>
       <li>Make a token: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">open this page</a>. Set it to run out in 1 year, pick only that repo, and under Permissions give Contents read and write. Generate it and copy it.</li></ol>
@@ -184,17 +186,7 @@ export async function enableNotifications(){
   if(p === 'granted') nudgeOnOpen();
 }
 
-// --------- Local backup / restore (works in local or synced mode) ---------
-export function exportData(){
-  const blob = new Blob([JSON.stringify({ config, accounts, offers, exportedFrom: 'bank-bonus-tracker', version: DATA_VERSION }, null, 2)], {type:'application/json'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `bank-bonus-backup-${todayISO()}.json`;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast('Backup downloaded');
-}
-
+// --------- Restore a backup (works in local or synced mode) ---------
 // Put a whole set of data (a backup or an earlier version) in place of what's
 // here, as one save, with Undo. Nothing is touched until all of it checks out.
 async function replaceAll(data, message, done){
@@ -222,8 +214,12 @@ export async function importData(input){
   try { data = JSON.parse(await file.text()); } catch(_){ toast("That file isn't a backup.", 5000); return; }
   const bad = dataProblems(data);
   if(bad.length){ toast(`That backup can't be used. ${bad.slice(0, 2).join(' ')}`, 8000); return; }
-  if(!await confirmModal(`Replace what's here (${countOf({accounts, offers})}) with this backup (${countOf(data)})?`, 'Import', true)) return;
-  await replaceAll(data, 'Import backup', 'Backup imported');
+  // Nothing of theirs is here yet on a new phone, so there's nothing to ask.
+  if(accounts.length && !await confirmModal(`Replace what's here (${countOf({accounts, offers})}) with this backup (${countOf(data)})?`, 'Open', true)) return;
+  if(!await replaceAll(data, 'Import backup', 'Backup opened')) return;
+  noteBackup();
+  rerenderCurrent();
+  pullDeals();   // its deals may be old
 }
 
 // --------- Restore an earlier version ---------

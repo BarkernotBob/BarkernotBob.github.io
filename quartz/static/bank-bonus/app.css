@@ -520,3 +520,7 @@ html.scroll-locked { overflow: hidden; }
 .deal-line b { color: var(--ink); font-weight: 650; }
 .deal-line .link { min-height: 22px; font-size: 13.5px; }
 .getting { color: var(--soft); text-align: center; padding-top: 34vh; }
+/* Backups: the card on Today. Answered, its buttons leave their space behind. */
+.keep-card h2 { margin-bottom: 4px; }
+.keep-card.answered .set-btns { visibility: hidden; }
+.gs-links { display: flex; gap: 28px; }

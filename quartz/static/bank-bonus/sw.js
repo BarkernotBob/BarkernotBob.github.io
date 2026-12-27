@@ -3,7 +3,7 @@
    fresh in the background so the next open always has the latest version.
    GitHub API calls always go to the network. */
 
-const CACHE = 'bb-v34';
+const CACHE = 'bb-v35';
 const SHELL = [
   '/static/bank-bonus/',
   '/static/bank-bonus/index.html',
@@ -26,6 +26,7 @@ const SHELL = [
   '/static/bank-bonus/paycheck.js',
   '/static/bank-bonus/calendar.js',
   '/static/bank-bonus/settings.js',
+  '/static/bank-bonus/backup.js',
   '/static/bank-bonus/detail.js',
   '/static/bank-bonus/manifest.webmanifest',
   '/static/bank-bonus/icon-192.png',

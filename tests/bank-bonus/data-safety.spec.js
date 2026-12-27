@@ -259,7 +259,7 @@ test('a bad backup changes nothing; a good one can be undone', async ({ page }) 
   }
   await pick({ config: { people: ['Me'] }, accounts: one, offers: [] })
   await expect(dialog(page)).toContainText('1 account')
-  await dialog(page).getByRole('button', { name: 'Import' }).click()
+  await dialog(page).getByRole('button', { name: 'Open' }).click()
   await expect.poll(() => rd(mock, A).length).toBe(1)
   await page.locator('#toast .toast-btn').click()
   await expect.poll(() => rd(mock, A).length).toBe(count)

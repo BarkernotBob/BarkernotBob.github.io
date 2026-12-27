@@ -5,6 +5,7 @@ import { $, count, fmtDate, foldHTML, itemHTML, modal, money, still, toast, toda
 import { openView } from './load.js';
 import { rerenderCurrent, undoable } from './sync.js';
 import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, isBusinessOffer, isLongTerm, planWindow, offerChecked, rankSettings, timeOverrides } from './rules.js';
+import { onPhoneTab } from './backup.js';
 import { accountFrom, backLabel, earnText, factsHTML, fmtMinutes } from './offers.js';
 
 // Time, best case and now: the ranking's minutes are the best case. A plan
@@ -129,11 +130,12 @@ export function getStartedHTML(){
   const step = (done, title, text, btn) => `<div class="gs-step${done ? ' step-done' : ''}"><span class="step-check${done ? ' on' : ''}" role="img" aria-label="${done ? 'Done' : 'Not done yet'}"></span><div><b>${title}</b><p class="soft">${text}</p>${btn}</div></div>`;
   return `<div class="list gs-card"><h2>Bank bonuses</h2>
     <p class="soft gs-lead">Banks pay you to open an account. This picks the good ones, fits them around your paychecks and tells you what to do next.</p>
+    ${onPhoneTab() && !had ? step(false, 'Put the app on your Home Screen', 'Do this first. The browser can erase what you enter here, and the Home Screen app starts with nothing in it.', `<button class="sec" data-action="showInstall">Show me how</button>`) : ''}
     ${step(paid, 'Your paycheck', 'How much it is and when it lands. Bonuses usually need part of it sent to the new bank.', `<button class="sec" data-action="show" data-a1="settings">Enter your pay</button>`)}
     ${step(had, 'Accounts you already have', "Open or recently closed ones, so it doesn't suggest a bank you can't get a bonus from again.", `<button class="sec" data-action="addAccount">Add an account</button>`)}
     ${step(false, 'Pick an offer', 'The ones that pay best for your time come first.', `<button class="sec" data-action="show" data-a1="offers">See offers</button>`)}
-    <p class="soft gs-keep">Everything stays on this device.${matchMedia('(display-mode: standalone)').matches ? '' : ` <button class="link" data-action="showInstall">Put the app on your Home Screen</button> so it isn't cleared.`}</p>
-    <button class="link gs-how" data-action="showHowItWorks">How it works</button></div>`;
+    <p class="soft gs-keep">Everything stays on this device.${matchMedia('(display-mode: standalone)').matches || onPhoneTab() ? '' : ` <button class="link" data-action="showInstall">Put the app on your Home Screen</button> so it isn't cleared.`}</p>
+    <div class="gs-links"><button class="link gs-how" data-action="showHowItWorks">How it works</button>${had ? '' : '<button class="link" data-action="openImportPicker">I have a backup</button>'}</div></div>`;
 }
 // Plain-language meanings, in one dialog.
 export function showHowItWorks(){

@@ -111,7 +111,8 @@ test('coming back the next day shows what the feed saw since', async ({ page }) 
 })
 
 test('a token that cannot start the test alert says what to change', async ({ page }) => {
-  await bootSynced(page)
+  await bootSynced(page, { prepare: (m) => m.injectRemote({
+    'db/config.json': JSON.stringify({ ...JSON.parse(fixture('config.json')), bankFeed: true }), 'feed/suggestions.json': '{"items": []}' }) })
   await page.route(/dispatches$/, (r) => r.fulfill({ status: 403, json: { message: 'Resource not accessible by personal access token' } }))
   await goTab(page, 'settings')
   await page.getByRole('button', { name: 'Send me a test' }).click()

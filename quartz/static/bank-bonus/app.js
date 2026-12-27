@@ -6,7 +6,7 @@
    (the plan and explainers), steps, opening, today, accounts, offers, deals
    (the open deal list),
    paycheck (paychecks and direct deposit planning), calendar, settings
-   (reports, settings, backup) and detail (the account screen).
+   (reports, settings, restoring), backup and detail (the account screen).
    Keep the import './x.js' lines one to a line and in that order:
    tools/app_loader.js in bank-bonuses joins the modules back up in that order
    to run the app's rules in Node.
@@ -40,8 +40,9 @@ import './deals.js';
 import './paycheck.js';
 import './calendar.js';
 import './settings.js';
+import './backup.js';
 import './detail.js';
-import { hideToast, holdPlace, markPlace, reformatMoney, showShortcuts } from './ui.js';
+import { hideToast, holdPlace, markPlace, modal, reformatMoney, showShortcuts } from './ui.js';
 import { disconnectGitHub, reportSaveError, syncNow } from './sync.js';
 import { actedIn, init, show } from './load.js';
 import { ignoreOffer, showFloat, togglePlanInclude, unignoreOffer } from './rules.js';
@@ -54,7 +55,8 @@ import { addAccount, closeSearch, movePlanned, openSearch, setPersonFilter, setS
 import { addOffer, addWaiverRow, editOffer, editReopenRule, editTimeTotal, removeWaiverRow, viewOffer, waiverTypeChange } from './offers.js';
 import { retryDeals } from './deals.js';
 import { calDay, calNav, calToday } from './calendar.js';
-import { addPaycheckAmount, addPerson, enableNotifications, exportData, importData, removePaycheckAmount, removePerson, restoreVersion, saveSettings, setReportPerson, setSetting, showToken, testNotification } from './settings.js';
+import { addPaycheckAmount, addPerson, enableNotifications, importData, removePaycheckAmount, removePerson, restoreVersion, saveSettings, setReportPerson, setSetting, showToken, testNotification } from './settings.js';
+import { IPHONE_STEPS, backupLater, exportData, onPhoneTab } from './backup.js';
 import { autosaveDetail, backFromDetail, closeAccount, deleteDD, deleteReminder, detailMore, editAccount, editDetailTerms, newDD, newReminder, setDetailTab, suggestDD, tickDeposit, toggleReminderDetail, transferMoney } from './detail.js';
 
 // Load the data and open the last tab, then the count on the icon.
@@ -139,7 +141,7 @@ const ACTIONS = {
   setPlanDates: () => setPlanDates(),
   acceptPlan: (el, key) => acceptPlan(key),
   showHowItWorks: () => showHowItWorks(),
-  showInstall: () => { show('settings'); requestAnimationFrame(() => { const s = document.getElementById('set-install'); if(s) s.scrollIntoView(); }); },
+  showInstall: () => { if(onPhoneTab()){ modal(`<h2>Put it on your Home Screen</h2>${IPHONE_STEPS}`); return; } show('settings'); requestAnimationFrame(() => { const s = document.getElementById('set-install'); if(s) s.scrollIntoView(); }); },
   // One account
   editAccount: (el, id) => editAccount(id),
   backFromDetail: () => backFromDetail(),
@@ -163,6 +165,7 @@ const ACTIONS = {
   enableNotifications: () => enableNotifications(),
   testNotification: () => testNotification(),
   exportData: () => exportData(),
+  backupLater: () => backupLater(),
   openImportPicker: () => document.getElementById('importFile').click(),
   restoreVersion: () => restoreVersion(),
   showToken: () => showToken(),

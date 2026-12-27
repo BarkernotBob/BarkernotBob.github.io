@@ -5,6 +5,7 @@ import { $, barHTML, count, el, fmtDate, itemHTML, money, personClass, shiftISO,
 import { undoable } from './sync.js';
 import { closeCost, daysLate, dollars, floatInUse, rankSettings, upcomingDeadlines } from './rules.js';
 import { getStartedHTML } from './hood.js';
+import { keepSafeHTML, onPhoneTab } from './backup.js';
 import { STEPS_FROM, accountSteps, openSteps, stepWhen } from './steps.js';
 import { liveDeposits, paycheckAmountOn, paycheckDates } from './paycheck.js';
 import { askedDeposit, openSpots, setSpotted, spotRows } from './feed.js';
@@ -240,11 +241,11 @@ export function render_today(){
   const ready = readyToClose(today).map(({a, why}) => row(a, 'ready:' + a.id, {subs: [why],
     end: btn('closeAccount', 'Closed it', a.id, null, true) + btn('keepOpen', 'Keep', a.id, null, true)}));
 
-  const spots = spotRows();
+  const spots = spotRows(), keep = keepSafeHTML();
   const sec = (title, rows, n) => rows.length ? `<div class="list" data-list="${n}"><div class="sec-head"><h2>${title}</h2></div>${rows.join('')}</div>` : '';
-  section.innerHTML = head(`${esc(dollars(earnedIn(today.slice(0, 4))))} earned in ${today.slice(0, 4)}`) + start + stubHTML()
+  section.innerHTML = head(`${esc(dollars(earnedIn(today.slice(0, 4))))} earned in ${today.slice(0, 4)}`) + (onPhoneTab() ? keep : '') + start + stubHTML()
     + `<div class="list" data-list="todo"><div class="sec-head"><h2>To do</h2></div>${list.length ? list.map(x => x.html).join('') : `<p class="empty">Nothing due today.${spots.length ? " There's a question below." : ''}</p>`}</div>`
-    + sec('Seen in your bank transactions', spots, 'spots') + sec('Coming up', soon.map(x => x.html), 'soon') + sec('Ready to close', ready, 'ready');
+    + (onPhoneTab() ? '' : keep) + sec('Seen in your bank transactions', spots, 'spots') + sec('Coming up', soon.map(x => x.html), 'soon') + sec('Ready to close', ready, 'ready');
 }
 export const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 

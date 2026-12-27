@@ -77,13 +77,13 @@ test('a commit racing another device is retried and keeps both changes', async (
   // Another device edits a different offer just as this commit lands.
   const other = JSON.parse(fixture('offers.json'))
   const elsewhere = other.find((o) => o.id !== OFFER_ID)
-  elsewhere.notes = 'Edited on another device'
+  elsewhere.myNotes = 'Edited on another device'
   mock.armRaceInject({ [OFFERS]: JSON.stringify(other, null, 2) })
   await promote(page)
   await expect.poll(() => promotedRemotely(mock)).toBe(1)
   const offers = remote(mock, OFFERS)
   expect(offers.find((o) => o.id === OFFER_ID).status).toBe('backlog')
-  expect(offers.find((o) => o.id === elsewhere.id).notes).toBe('Edited on another device')
+  expect(offers.find((o) => o.id === elsewhere.id).myNotes).toBe('Edited on another device')
   await expect(page.locator('.toast', { hasText: /couldn't|another device/i })).toHaveCount(0)
 })
 

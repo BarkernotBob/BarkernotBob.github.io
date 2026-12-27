@@ -7,6 +7,7 @@ import { beside, cameFrom, lastTab, openView, renderView, saveOffers, show, view
 import { REOPEN_FROM, WAIVER_TYPES, avoidLabel, bonusPurchases, dollars, eligibility, endsText, floatInUse, ignoreState, inPlanByHand, isBusinessOffer, offerChecked, offerPeople, parseStates, personGroup, rankOffer, rankSettings, recheckDue, reopenRule, timeOverrides } from './rules.js';
 import { planStripHTML, reopenWhy } from './hood.js';
 import { cap } from './today.js';
+import { dealLineHTML, dealsFailed, isNewDeal } from './deals.js';
 import { filterHTML, matches } from './accounts.js';
 import { openAdvice } from './opening.js';
 import { render_calendar } from './calendar.js';
@@ -27,31 +28,33 @@ export function toEarn(x){
 
 export function render_offers(){
   $('#section-offers').innerHTML = `<div class="top"><div><h1>Offers</h1><p class="soft">Best pay for your time first <button class="info-btn" data-action="showHowItWorks" aria-label="How it works">?</button></p></div><button class="link" data-action="addOffer">Add</button></div>
+    <p class="deal-line soft" id="deal-line">${dealLineHTML()}</p>
     <div id="plan-strip">${planStripHTML()}</div>${filterHTML('offers')}<div id="offer-list"></div>`;
   render_offerList();
 }
 // Where offers that can't be opened now are folded away, by personGroup().
-const GROUPS = [[8, 'Ends before it fits'], [1, 'Terms missing'], [2, 'Waiting to reopen'], [3, 'Already have one'], [4, 'Had one before, terms unclear'], [7, 'Only once, already had it'], [5, 'Not in your state'], [6, 'Ended']];
+const GROUPS = [[8, 'Ends before it fits'], [1, 'Terms missing'], [2, 'Waiting to reopen'], [3, 'Already have one'], [9, 'For a business'], [4, 'Had one before, terms unclear'], [7, 'Only once, already had it'], [5, 'Not in your state'], [6, 'Ended']];
 // One row for each person who could open it (Isaiah, Dec 5): Centra shows
 // twice for Me and Grace, and each can be opened or ignored on its own.
 export function render_offerList(){
   const box = $('#offer-list');
   if(!box) return;
-  const by = {}, ignored = [];
+  const by = {}, ignored = [], hasBiz = (config.people || []).some(q => /business/i.test(q));
   offers.filter(o => o.status === 'backlog').forEach(o => {
     const r = rankOffer(o), people = offerPeople(o);
     (people.length ? people : [null]).forEach(p => {
       if(!matches('offers', o.institution, p)) return;
       const ig = ignoreState(o, p);
       if(ig && ig.active){ ignored.push({o, p, ig}); return; }
-      const g = personGroup(o, r, p);
+      let g = personGroup(o, r, p);
+      if(!hasBiz && isBusinessOffer(o) && g !== 5 && g !== 6) g = 9;
       (by[g] || (by[g] = [])).push({o, r, p, ig, g});
     });
   });
   const row = ({o, r, p, ig, g}) => {
     const need = earnText(o);
     return itemHTML({key: 'o:' + o.id + '|' + (p || ''), sel: 'o:' + o.id + '|' + (p || ''), action: 'viewOffer', a1: o.id, a2: p, title: o.institution, person: p,
-      subs: [need || o.additionalRequirements || 'Terms not on file',
+      subs: [(isNewDeal(o.id) ? 'New. ' : '') + (need || o.additionalRequirements || 'Terms not on file'),
         ig && ig.changed ? {late: `Terms changed since you ignored it ${fmtDate(ig.on)}`}
           : g === 2 || g === 3 ? cap(eligibility(o, p).label) : endsText(o)],
       amount: money(o.bonus) || '', per: r.missingTerms ? '' : `about ${fmtMinutes(r.minutes)}`, perTitle: r.missingTerms ? '' : `${dollars(r.perHour)} an hour after tax`});
@@ -65,7 +68,7 @@ export function render_offerList(){
     html += foldHTML('ignored', 'Ignored', ignored.length, ignored.map(({o, p, ig}) => itemHTML({key: 'ig:' + o.id + '|' + (p || ''), action: 'viewOffer', a1: o.id, a2: p, title: o.institution, person: p,
       subs: [`Ignored ${fmtDate(ig.on)}`], end: `<button class="sec" data-action="unignoreOffer" data-a1="${esc(o.id)}" data-a2="${esc(p || '')}">Bring back</button>`})).join(''), searching);
   }
-  box.innerHTML = html || `<p class="empty">${offers.some(o => o.status === 'backlog') ? 'No offer matches.' : 'No offers yet. Add one you found.'}</p>`;
+  box.innerHTML = html || `<p class="empty">${offers.some(o => o.status === 'backlog') ? 'No offer matches.' : dealsFailed ? "The deals come from the internet. Check your connection, then try again above." : 'No offers yet. Add one you found.'}</p>`;
 }
 // The plan finished working in the background: draw only what shows it, so
 // nothing being typed or read moves.
@@ -125,7 +128,8 @@ export function render_offer(offerId, person){
     2: /^declined/.test(elig.label) ? `${p} was ${elig.label}.` : `${p} can get it ${elig.label}.`, 3: elig.label === 'planned' ? `${p} has this one planned already.` : `${p} already has one open.`, 4: `${p} had one before, and the terms on file don't say if it pays again.`,
     5: `Only for people in ${(o.states || []).join(', ')}.`, 7: `${p} already had this bonus, and it pays once.`}[g];
   const note = ig && ig.active ? `You ignored this ${fmtDate(ig.on)}.` : ig && ig.changed ? `The terms changed since you ignored it ${fmtDate(ig.on)}.` : why
-    || [o.needsVerification || !checked ? "Nobody has checked these terms yet. Read them on the bank's site before you open anything." : '',
+    || [!checked ? "Nobody has checked these terms yet. Read them on the bank's site before you open anything."
+      : o.needsVerification ? `Part of these terms isn't settled.${o.notes ? ' About this offer, below, says what.' : ''} Read the bank's page before you open anything.` : '',
       r.float > free ? `${dollars(r.float)} would stay in it until you close it. Your limit leaves ${dollars(Math.max(0, free))}.` : ''].filter(Boolean).join(' ');
   const earn = toEarn(o);
   const biz = isBusinessOffer(o);
@@ -154,8 +158,11 @@ export function render_offer(offerId, person){
       ['Terms checked', checked ? `${fmtDate(checked)}${recheckDue(o) ? ', due for another look' : ''}` : 'Not yet'],
       biz ? ['In your plan', `${inPlanByHand(o) ? 'Yes' : 'No, business offers stay out unless you add them'} <button class="link" data-action="togglePlanInclude" data-a1="${esc(o.id)}">${inPlanByHand(o) ? 'Take it out' : 'Add it'}</button>`, true] : null,
     ])}
-    ${o.notes ? foldHTML('research', 'Research notes', '', `<div class="prose">${esc(o.notes)}</div>`) : ''}</div>`;
+    ${offerNotesHTML(o)}</div>`;
 }
+// The list's notes on the offer, and the person's own.
+export const offerNotesHTML = o => (o.notes ? foldHTML('research', 'About this offer', '', `<div class="prose">${esc(o.notes)}</div>`) : '')
+  + (o.myNotes ? foldHTML('mynotes', 'Your notes on it', '', `<div class="prose">${esc(o.myNotes)}</div>`) : '');
 export const backLabel = () => ({today: 'Today', active: 'Accounts', offers: 'Offers', calendar: 'Calendar', reports: 'Reports'}[lastTab] || 'Back');
 
 export async function addOffer(){
@@ -169,7 +176,7 @@ export async function addOffer(){
   if(!inst){ toast("Add the bank's name"); return; }
   const o = {id: uid('o'), institution: inst, person: null, bonus: parseMoney($('#off_bonus').value) || 0, referralValue: null,
     directDepositTotal: parseMoney($('#off_dd').value) || 0, requiresMultipleDeposits: false, nbDeposits: null, minBalance: null, minBalDays: null,
-    additionalRequirements: '', daysToCompleteReq: 90, bonusTiming: '', avoidFees: '', churnable: false, monthsTillReopen: null, notes: '', status: 'backlog'};
+    additionalRequirements: '', daysToCompleteReq: 90, bonusTiming: '', avoidFees: '', churnable: false, monthsTillReopen: null, myNotes: '', status: 'backlog'};
   offers.push(o);
   background(saveOffers('Add offer: ' + inst));
   show('offers');
@@ -231,10 +238,10 @@ export function bankPage(o){
 // notes. A blank fee means "not on file"; 0 means no monthly fee. Every field
 // the user changes is listed in typedFields so the weekly review leaves it be.
 export const TERM_PATHS = ['institution', 'bonus', 'directDepositTotal', 'nbDeposits', 'daysToCompleteReq', 'minBalance',
-  'minBalDays', 'keepOpenDays', 'monthsTillReopen', 'reopenRule', 'reopenFrom', 'expires', 'states', 'additionalRequirements', 'source.bank',
+  'minBalDays', 'keepOpenDays', 'monthsTillReopen', 'reopenRule', 'reopenFrom', 'expires', 'ended', 'states', 'additionalRequirements', 'source.bank',
   'fee.monthly', 'fee.avoid', 'fee.expectAvoid', 'fee.graceMonths', 'fee.earlyCloseFee', 'fee.earlyCloseDays',
   'fee.minutes', 'avoidFees', 'time.open', 'time.transfer', 'time.upkeep', 'time.purchase', 'time.purchaseMin',
-  'time.close', 'notes'];
+  'time.close', 'myNotes'];
 export function termAt(o, path){
   const v = path.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
   if(path === 'fee.graceMonths' && !v) return null;   // 0 and blank both mean none
@@ -445,8 +452,8 @@ export async function editOffer(offerId, focus){
       ${avoid.length ? `<div class="time-line"><label for="eo_feemin">Meet the waiver, each month</label><div class="unit-field"><input type="number" inputmode="numeric" min="0" id="eo_feemin" value="${v(fee.minutes)}" placeholder="auto" data-input="editTimeTotal"><span class="unit">min</span></div></div>` : ''}
     </div>
     <div class="edit-card">
-      <div class="edit-sub">Notes</div>
-      <textarea id="eo_notes" rows="3" aria-label="Notes">${esc(o.notes || '')}</textarea>
+      <div class="edit-sub">Your notes</div>
+      <textarea id="eo_notes" rows="3" aria-label="Your notes">${esc(o.myNotes || '')}</textarea>
     </div>
     <div class="m-foot"><button class="sec" data-mval="delete">Delete</button><button class="sec" data-mcancel>Cancel</button><button data-mval="save">Save</button></div>
   `);
@@ -489,7 +496,7 @@ export async function editOffer(offerId, focus){
     })(),
     additionalRequirements: gs('eo_req'),
     avoidFees: gs('eo_feenotes'),
-    notes: gs('eo_notes'),
+    myNotes: gs('eo_notes'),
     states: parseStates(gs('eo_states')),
     fee: newFee,
   });

@@ -89,11 +89,11 @@ test('an offer form left open does not put old terms back over newer ones', asyn
   release()
   await expect.poll(async () => (await mem(page)).o.find((o) => o.id === 'seed_test_01').bonus).toBe(999)
   await dialog(page).getByRole('button', { name: 'Save' }).click()
-  await expect.poll(() => offer(mock, 'seed_test_01').notes).toBe('just a note')
+  await expect.poll(() => offer(mock, 'seed_test_01').myNotes).toBe('just a note')
   const now = offer(mock, 'seed_test_01')
   expect(now.bonus).toBe(999)
   expect(now.additionalRequirements).toBe('NEW TERM FROM REVIEW')
-  expect(now.typedFields).toEqual(['notes'])
+  expect(now.typedFields).toEqual(['myNotes'])
 })
 
 test('going back from an account page does not erase a note from another device', async ({ page }) => {
@@ -196,11 +196,11 @@ test('settings and terms this version does not know are kept', async ({ page }) 
   await (await openRow(page, offerCard(page, 'Fixture Federal Credit Union').first())).getByRole('button', { name: 'Edit terms' }).click()
   await page.locator('#eo_notes').fill('n')
   await dialog(page).getByRole('button', { name: 'Save' }).click()
-  await expect.poll(() => offer(mock, 'seed_test_01').notes).toBe('n')
+  await expect.poll(() => offer(mock, 'seed_test_01').myNotes).toBe('n')
   const f = offer(mock, 'seed_test_01')
   expect(f.fee.avoid).toEqual([{ type: 'streak', count: 3 }, { type: 'balance', kind: 'daily', amount: 500, extra: 1 }])
   expect(f.fee.newFee).toBe(3)
-  expect(f.typedFields).toEqual(['notes'])
+  expect(f.typedFields).toEqual(['myNotes'])
   await goTab(page, 'settings')
   await page.locator('[data-fold="minutes"] summary').click()
   await setSetting(page, 'close', '40')
@@ -223,7 +223,7 @@ test('a data upgrade is saved as one commit across all three files', async ({ pa
   await goTab(page, 'settings')
   await page.locator('#set_state').selectOption('IN')
   await expect.poll(() => rd(mock, C).state).toBe('IN')
-  expect(rd(mock, C).dataVersion).toBe(3)
+  expect(rd(mock, C).dataVersion).toBe(4)
   expect(Object.keys(rd(mock, C).ignored)).toEqual(['seed_test_01|Me'])
   expect(rd(mock, O)[0].fee.avoid[0].kind).toBe('total')
   expect(mock.refUpdates).toBe(1)
@@ -233,7 +233,7 @@ test('offers still in an old shape are upgraded even when the version says they 
   await bootSynced(page, {
     prepare: (m) => {
       const c = rd(m, C), o = rd(m, O)
-      c.dataVersion = 3
+      c.dataVersion = 4
       o[0].fee = { monthly: 5, avoid: [{ type: 'deposit', amount: 500 }] }
       m.injectRemote({ [C]: JSON.stringify(c), [O]: JSON.stringify(o) })
     },

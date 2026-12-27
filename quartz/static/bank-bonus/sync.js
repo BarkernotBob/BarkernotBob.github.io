@@ -92,6 +92,11 @@ export function mergeThreeWay(base, local, remote){
       const B = by(b), L = by(l), R = by(r);
       return [...new Set([...R.keys(), ...L.keys()])].map(id => go(B.get(id), L.get(id), R.get(id), [...path, id])).filter(x => x !== undefined);
     }
+    // Which terms were typed by hand: a list of names, so both sides' count.
+    if(path[path.length - 1] === 'typedFields' && Array.isArray(l) && Array.isArray(r)){
+      const was = Array.isArray(b) ? b : [];
+      return [...new Set([...l, ...r])].filter(x => !was.includes(x) || (l.includes(x) && r.includes(x))).sort();
+    }
     if(isObj(l) && isObj(r)){
       const out = {}, B = isObj(b) ? b : {};
       for(const k of new Set([...Object.keys(r), ...Object.keys(l)])){
@@ -355,6 +360,13 @@ export function mark(state = waiting().length ? (running ? 'saving' : 'waiting')
 // Reads the three files and folds in whatever changed, leaving anything edited
 // here alone. Runs on opening and on coming back to the app.
 let lastFresh = 0;
+// The file now reads `text` in the repo. Anything edited here goes on top of it.
+function takeSaved(p, text, sha){
+  adopt(p, mergeThreeWay(parse(DB[p].base), DATA_VARS[p].get(), JSON.parse(text)).value);
+  DB[p] = {value: DATA_VARS[p].get(), sha, base: text};
+  const o = OUTBOX.get(p);
+  if(o) OUTBOX.set(p, {...o, text: textOf(DATA_VARS[p].get()), base: text});
+}
 export async function freshen({quiet = false} = {}){
   if(STORE.mode !== 'github') return false;
   lastFresh = Date.now();
@@ -367,10 +379,7 @@ export async function freshen({quiet = false} = {}){
     PATHS.forEach((p, i) => {
       const f = files[i], e = DB[p];
       if(!f || !e || e.sha !== before[i] || f.sha === e.sha) return;
-      adopt(p, mergeThreeWay(parse(e.base), DATA_VARS[p].get(), JSON.parse(f.text)).value);
-      DB[p] = {value: DATA_VARS[p].get(), sha: f.sha, base: f.text};
-      const o = OUTBOX.get(p);
-      if(o) OUTBOX.set(p, {...o, text: textOf(DATA_VARS[p].get()), base: f.text});
+      takeSaved(p, f.text, f.sha);
       changed = true;
     });
     if(changed){ migrateData(); redraw(); }
@@ -390,6 +399,45 @@ function comeBack(){
 document.addEventListener('visibilitychange', comeBack);
 window.addEventListener('focus', comeBack);
 window.addEventListener('online', () => { if(waiting().length) syncNow(); });
+
+// A change nobody made by hand (the deal list). It's worked out from the saved
+// copy and never goes through the outbox, where it would win over an edit made
+// on another device: if the file has moved on, the newer copy is read and
+// change() runs again on that. change(saved) gives the new value, or null when
+// there's nothing to do. False when it has to wait for another time.
+export async function updateSaved(path, change, message){
+  if(STORE.mode !== 'github'){
+    const next = change(DATA_VARS[path].get());
+    if(next){ adopt(path, next); await saveBatch([path], message); }
+    return true;
+  }
+  for(let i = 0; i < 3; i++){
+    if(running) await running;
+    const e = DB[path];
+    if(waiting().length || !e || e.base == null) return false;
+    const next = change(parse(e.base));
+    if(!next) return true;
+    // Data in an older shape is brought up to date and saved first.
+    if((parse(DB['db/config.json'].base) || {}).dataVersion !== config.dataVersion){
+      if(await saveBatch(PATHS, 'Bring the data up to date') !== 'saved') return false;
+      continue;
+    }
+    let stale = false;
+    const text = textOf(next);
+    running = ghPut(path, text, e.sha, message).then(sha => { takeSaved(path, text, sha); return 'saved'; }, err => {
+      if(err.status !== 409) console.warn('Could not save the deal list', err);
+      stale = err.status === 409;
+      return 'waiting';
+    }).finally(() => { running = null; });
+    mark('saving');
+    const done = await running;
+    mark();
+    if(done === 'saved') return true;
+    if(!stale) return false;
+    await freshen({quiet: true});
+  }
+  return false;
+}
 
 // Draw the open screen again, once nobody is typing in it or in a dialog.
 let drawLater = null;

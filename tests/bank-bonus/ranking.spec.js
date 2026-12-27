@@ -111,7 +111,7 @@ test('older data is brought up to the current version on load and saved with it'
   await boot(page)
   await goTab(page, 'settings')
   await setSetting(page, 'float', '20000')
-  expect((await saved(page, 'config')).dataVersion).toBe(3)
+  expect((await saved(page, 'config')).dataVersion).toBe(4)
 })
 
 test('editing an offer saves its terms and fee and re-ranks it', async ({ page }) => {

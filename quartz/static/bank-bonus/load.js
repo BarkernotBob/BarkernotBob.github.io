@@ -3,6 +3,7 @@ import { CACHE, DB, LKEY, LS, STORE, accounts, config, offers, setAccounts, setC
 import { $, $$, fmtDate, isWide, notice, shiftISO, steady, toast, todayISO, typingIn } from './ui.js';
 import { freshen, loadJson, mark, replayOutbox, saveAllNext, saveJson, tokenExpired } from './sync.js';
 import { termsKey } from './rules.js';
+import { pullDeals } from './deals.js';
 import { render_plan } from './hood.js';
 import { refreshAppBadge, render_today } from './today.js';
 import { render_active } from './accounts.js';
@@ -144,16 +145,15 @@ export function defaultConfig(){
     taxRate:0.22, ranking:{floatLimit:5000}, plan:{perPeriod:1}, notify:[], timezone:'America/New_York', dataVersion: DATA_VERSION};
 }
 
-// First run on this device (local mode): pre-fill the browser store with a
-// generic config and the starter catalog of offers, so the app opens with
-// banks to work from instead of an empty screen. Runs once, ever.
+// First run on this device (local mode): an example config and empty lists.
+// The offers come from the open deal list (deals.js).
 export function seedLocalIfNeeded(){
   if(STORE.mode === 'github') return;
   if(localStorage.getItem('bb_seeded')) return;
   if(localStorage.getItem(LKEY('db/config.json')) == null)
     localStorage.setItem(LKEY('db/config.json'), JSON.stringify(defaultConfig(), null, 2));
   if(localStorage.getItem(LKEY('db/offers.json')) == null)
-    localStorage.setItem(LKEY('db/offers.json'), JSON.stringify(typeof STARTER_OFFERS !== 'undefined' ? STARTER_OFFERS : [], null, 2));
+    localStorage.setItem(LKEY('db/offers.json'), '[]');
   if(localStorage.getItem(LKEY('db/accounts.json')) == null)
     localStorage.setItem(LKEY('db/accounts.json'), '[]');
   localStorage.setItem('bb_seeded', '1');
@@ -168,8 +168,10 @@ export function seedLocalIfNeeded(){
 //      offers may set their own minutes (o.time) and fee.expectAvoid.
 //   3: config.ignored holds per-person ignores ("<offer id>|<person>":
 //      {on, terms}); the plan's old skip list (config.plan.skipped) moves there.
-//      An offer may have status 'deleted' (kept so the deal scrape knows it).
-export const DATA_VERSION = 3;
+//      An offer may have status 'deleted' (kept so the deal list can't bring it back).
+//   4: a person's own notes on an offer are o.myNotes. o.notes belongs to the
+//      deal list, which writes over it.
+export const DATA_VERSION = 4;
 // Data written by a newer version of the app than this one: it is shown but
 // never saved over, because this version doesn't know what's in it.
 export function tooNew(){ return !!(config && config.dataVersion > DATA_VERSION); }
@@ -185,6 +187,15 @@ export function migrateData(){
       if(w.type === 'deposit'){ w.kind = 'total'; changed = true; }
       if(w.type === 'balance'){ w.kind = 'daily'; changed = true; }
     });
+  });
+  (offers || []).forEach(o => {
+    if(!o) return;
+    const typed = Array.isArray(o.typedFields) && o.typedFields.includes('notes');
+    // 'notes' typed by hand can still come in from a device that hadn't updated.
+    if((config.dataVersion || 1) >= 4 && !typed) return;
+    if(o.notes) o.myNotes = !o.myNotes || o.myNotes === o.notes ? o.notes : o.myNotes + '\n\n' + o.notes;
+    if('notes' in o){ delete o.notes; changed = true; }
+    if(typed){ o.typedFields = [...new Set(o.typedFields.map(f => f === 'notes' ? 'myNotes' : f))].sort(); changed = true; }
   });
   if(config.plan && config.plan.skipped){
     const ig = {...(config.ignored || {})};
@@ -335,14 +346,21 @@ export async function init(){
     return;
   }
 
-  // Local-first: seed the browser store on the very first run so the app opens
-  // with the starter catalog instead of an empty screen.
+  // Local-first: set up the browser store on the very first run.
   seedLocalIfNeeded();
 
   // Load data and render. On failure, fall back to Settings (which stays
   // reachable) rather than wiping the page.
   if(await loadAll()) {
     loadError = '';
+    const pull = pullDeals();
+    // Nothing to show without the list, so wait for it rather than have it land
+    // on a screen someone has started to read.
+    if(STORE.mode !== 'github' && !offers.length && !accounts.length){
+      main.insertAdjacentHTML('afterbegin', '<p class="getting" role="status">Getting the latest deals</p>');
+      await Promise.race([pull, new Promise(r => setTimeout(r, 10000))]);
+      main.querySelector('.getting').remove();
+    }
     keepData();
     mark();
     dataNotices();

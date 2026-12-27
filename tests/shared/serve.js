@@ -15,8 +15,10 @@ const TYPES = {
 http.createServer((req, res) => {
   let p = path.normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname))
   if (p.endsWith('/')) p += 'index.html'
-  const file = path.join(ROOT, p)
-  if (!file.startsWith(ROOT)) { res.writeHead(403).end(); return }
+  // The bank bonus app's deal list is another repo's page on the same site.
+  const deals = p === '/bank-bonus-deals/deals.json'
+  const file = deals ? path.join(__dirname, '..', 'bank-bonus', 'fixtures', 'deals.json') : path.join(ROOT, p)
+  if (!deals && !file.startsWith(ROOT)) { res.writeHead(403).end(); return }
   fs.readFile(file, (err, body) => {
     if (err) { res.writeHead(404).end('not found'); return }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }).end(body)

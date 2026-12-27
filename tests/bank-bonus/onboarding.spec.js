@@ -11,7 +11,7 @@ test('with no accounts, Today walks through getting started', async ({ page }) =
   await expect(card.locator('.gs-step b')).toHaveText(['Your paycheck', 'Accounts you already have', 'Pick an offer'])
   await page.screenshot({ path: path.join(__dirname, 'screenshots', 'get-started.png') })
   await card.getByRole('button', { name: 'How it works' }).click()
-  await expect(dialog(page).locator('.how-item b')).toHaveText(['A bank bonus', 'Direct deposit', 'What can go wrong', 'Your plan', 'Best pay for your time'])
+  await expect(dialog(page).locator('.how-item b')).toHaveText(['A bank bonus', 'Direct deposit', 'What can go wrong', 'The offers', 'Your plan', 'Best pay for your time'])
   await dialog(page).locator('.modal-x').click()
   await card.getByRole('button', { name: 'See offers' }).click()
   await page.locator('#section-offers').getByRole('button', { name: 'How it works' }).click()

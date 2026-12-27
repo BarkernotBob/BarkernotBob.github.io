@@ -1,0 +1,4 @@
+{
+  "format": 1, "updated": "2026-11-01", "scope": "Test deals.",
+  "deals": [{ "id": "deal_over", "institution": "Gone Bank", "bonus": 100, "ended": true, "fee": {}, "source": { "bank": "https://gone.example.com/", "read": "2026-11-01" }, "notes": "Over, so no test sees it." }]
+}

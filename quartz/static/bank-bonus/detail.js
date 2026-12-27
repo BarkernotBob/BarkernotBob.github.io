@@ -8,7 +8,7 @@ import { REOPEN_FROM, closeCost, deadlinesFor, dollars, fillReopenAfter, reopenD
 import { accountFill, accountSteps, declineCardHTML, stepSumHTML, todoListHTML } from './steps.js';
 import { futureReminders } from './opening.js';
 import { settleRow } from './today.js';
-import { backLabel, bankPage, earnText, factsHTML, feeText, timingText, toEarn } from './offers.js';
+import { backLabel, bankPage, earnText, factsHTML, feeText, offerNotesHTML, timingText, toEarn } from './offers.js';
 import { reopenWhy } from './hood.js';
 import { ddWindow, planDeposits } from './paycheck.js';
 
@@ -123,14 +123,14 @@ function termsTab(a, page){
   const o = offers.find(x => x.id === a.offerId), days = a.daysToCompleteReq;
   // Accounts made before research notes stayed with the offer carry a copy of
   // them. That copy isn't shown as his own note.
-  const copied = o && a.notes && a.notes === o.notes, research = o && o.notes;
+  const copied = o && a.notes && [o.notes, o.myNotes].includes(a.notes);
   return `<div class="d-block"><div class="head"><h2>Terms</h2><button class="link" data-action="editDetailTerms">Edit terms</button></div>
     ${factsHTML([['To earn it', toEarn(a) || 'Not on file'],
       days ? ['Time to do it', `${days} days from opening`] : null,
       a.referralValue ? ['Referral', dollars(a.referralValue)] : null,
       ['Bonus arrives', timingText(a)], ['Monthly fee', feeText(a)], ['Early closing fee', earlyFeeText(a)], ['Get it again', reopenText(a)],
       page ? ["Bank's page", `<a href="${esc(page)}" target="_blank" rel="noopener noreferrer">${esc(a.institution)} offer</a>`, true] : null])}
-    ${research ? foldHTML('research', 'Research notes', '', `<div class="prose">${esc(o.notes)}</div>`) : ''}</div>
+    ${o ? offerNotesHTML(o) : ''}</div>
     <div class="d-block"><h2><label for="d_notes">Your notes</label></h2><textarea id="d_notes" rows="4" placeholder="Anything worth keeping about this account" data-change="autosaveDetail">${esc(copied ? '' : a.notes || '')}</textarea></div>`;
 }
 // The terms, as a form. Each field saves as it changes.
@@ -358,7 +358,7 @@ export function moveToOffers(){
       ...(a.fee ? {fee: JSON.parse(JSON.stringify(a.fee))} : {}), keepOpenDays: a.keepOpenDays ?? null,
       churnable: a.churnable, monthsTillReopen: a.monthsTillReopen,
       ...(a.reopenRule ? {reopenRule: a.reopenRule} : {}), ...(a.reopenFrom ? {reopenFrom: a.reopenFrom} : {}),
-      notes: a.notes, status: 'backlog'
+      myNotes: a.notes, status: 'backlog'
     });
     setAccounts(accounts.filter(x => x.id !== a.id));
   });

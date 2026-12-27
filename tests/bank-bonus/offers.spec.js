@@ -98,7 +98,7 @@ test("the plan's old skips become ignores when the data is brought up to date", 
   await ignored(page).getByRole('button', { name: 'Bring back' }).click()
   await expect(ignored(page)).toHaveCount(0)
   const cfg = await store(page, 'config.json')
-  expect(cfg.dataVersion).toBe(3)
+  expect(cfg.dataVersion).toBe(4)
   expect(cfg.plan.skipped).toBeUndefined()
   expect(cfg.ignored).toEqual({})
   expect(errors).toEqual([])

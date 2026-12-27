@@ -143,6 +143,7 @@ export function showHowItWorks(){
     ${item('A bank bonus', 'A bank pays you, often a few hundred dollars, for opening an account and using it the way the offer says. Usually that means sending part of your paycheck there. You wait for the bonus, then move your money back.')}
     ${item('Direct deposit', 'Pay your employer sends straight to a bank. Payroll can usually split it between accounts.')}
     ${item('What can go wrong', 'Miss a date, drop below the balance it asks for or close too soon, and you can lose the bonus or pay a fee. Bonuses are taxed. Opening many accounts at once can get you turned down.')}
+    ${item('The offers', 'One list for everyone, checked against the banks\' own pages about once a week. It covers offers someone in Indiana can open, plus nationwide ones. What you change or type here stays yours.')}
     ${item('Your plan', `Puts the best offers on dates that fit your paydays and never hold more than ${dollars(S.floatLimit)} at once. Accept adds one to your planned accounts. Ignore takes it out until its terms change.`)}
     ${item('Best pay for your time', 'The bonus after tax, less any fee and the savings interest your money misses, for the time it takes to open, use and close the account.')}`);
 }

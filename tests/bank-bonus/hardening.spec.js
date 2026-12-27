@@ -17,7 +17,7 @@ test('every module is listed in app.js and cached for offline use', () => {
   // app.js lists each module on its own line, in source order; the data repo's
   // tools/app_loader.js joins them back up from that list. A module missing
   // from the service worker's shell would stop the app launching offline.
-  const onDisk = fs.readdirSync(DIR).filter((f) => f.endsWith('.js') && !['app.js', 'sw.js', 'starter-offers.js'].includes(f)).sort()
+  const onDisk = fs.readdirSync(DIR).filter((f) => f.endsWith('.js') && !['app.js', 'sw.js'].includes(f)).sort()
   expect([...MODULES].sort()).toEqual(onDisk)
   const sw = read('sw.js')
   for (const f of ['app.js', ...MODULES]) expect(sw, f).toContain(`'/static/bank-bonus/${f}'`)

@@ -4,7 +4,7 @@
 // fetched fresh when the network is there, from the cache when not. A room's textures and models are
 // kept the first time they load, so a table played once plays offline (both rooms up front would be
 // about 8 MB on a phone's data).
-const VERSION = "95795bcfe0bd";
+const VERSION = "e6afd9320c9f";
 const FILES = ["apple-touch-icon.png","icon-192.png","icon-512.png","index.html","manifest.webmanifest","replays/wild-west-1.json"];
 const CACHE = 'game-' + VERSION;
 

@@ -29,16 +29,8 @@ GAMES=(
   "$HOME/Projects/blockchain/Dodecachain.standalone.html|Dodecachain.html"
   "$HOME/Projects/tax-modeling/Tax Modeler.html|Tax-Modeler.html"
 )
-# Blockchain is a folder (the page plus its assets), built with `node game/build.mjs` in ~/Projects/blockchain.
-# quartz/static/Blockchain.html only forwards there; the old game stays at /static/blockchain-classic/.
-BC_DIST="$HOME/Projects/blockchain/game/dist"
-if [ -f "$BC_DIST/index.html" ]; then
-  if ! diff -rq "$BC_DIST" quartz/static/blockchain >/dev/null 2>&1; then
-    rm -rf quartz/static/blockchain && mkdir -p quartz/static/blockchain && cp -R "$BC_DIST/." quartz/static/blockchain/ && echo "Picked up your latest Blockchain."
-  fi
-else
-  echo "Note: couldn't find Blockchain's build at $BC_DIST (run: node game/build.mjs) — using the copy already in the site folder."
-fi
+# Blockchain is not copied from this Mac: it is a folder (quartz/static/blockchain/) published from a cloud
+# thread, so an older build here can never replace the live one. quartz/static/Blockchain.html only forwards there.
 for entry in "${GAMES[@]}"; do
   src="${entry%%|*}"; dst="quartz/static/${entry##*|}"; name="${dst:t:r}"
   if [ ! -f "$src" ]; then

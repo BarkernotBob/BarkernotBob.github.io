@@ -61,8 +61,9 @@ SITE_ORIGIN="https://barkernotbob.github.io"
 typeset -A LAUNCH_FOLDER
 LAUNCH_FOLDER=(Blockchain games Hexchain games BallChain games Dodecachain games VeggieTales-Chess games Tax-Modeler tools Logos-Concordance tools)
 # Apps that stay HIDDEN: no menu/sidebar page is made; share their /static URL directly.
+# (Blockchain.html is only a forward: content/games/Blockchain.md opens /static/blockchain/ itself.)
 typeset -A LAUNCH_SKIP
-LAUNCH_SKIP=(Trashback 1 Backlog 1)
+LAUNCH_SKIP=(Trashback 1 Backlog 1 Blockchain 1)
 for f in quartz/static/*.html(N); do
   fname="${f:t}"; base="${f:t:r}"
   if [ -n "${LAUNCH_SKIP[$base]}" ]; then continue; fi

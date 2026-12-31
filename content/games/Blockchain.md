@@ -8,4 +8,4 @@ order: 1
 publish: true
 ---
 
-Loading **BlockChain 3D**… if it doesn't open automatically, <a href="https://barkernotbob.github.io/static/Blockchain.html" data-static-redirect="/static/Blockchain.html" data-router-ignore>click here to play</a>.
+Loading **BlockChain 3D**… if it doesn't open automatically, <a href="https://barkernotbob.github.io/static/blockchain/index.html" data-static-redirect="/static/blockchain/index.html" data-router-ignore>click here to play</a>.

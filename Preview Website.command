@@ -37,12 +37,13 @@ fi
 # --- is copied to quartz/static/<Name>.html. To add a game or app, add a line here AND in
 # --- "Publish Changes.command". (Games live in ~/Projects/<repo>.)
 GAMES=(
-  "$HOME/Projects/blockchain/Blockchain.standalone.html|Blockchain.html"
   "$HOME/Projects/blockchain/Hexchain.standalone.html|Hexchain.html"
   "$HOME/Projects/blockchain/BallChain.standalone.html|BallChain.html"
   "$HOME/Projects/blockchain/Dodecachain.standalone.html|Dodecachain.html"
   "$HOME/Projects/tax-modeling/Tax Modeler.html|Tax-Modeler.html"
 )
+# Blockchain is not copied from this Mac: it is a folder (quartz/static/blockchain/) published from a cloud
+# thread, so an older build here can never replace the live one. quartz/static/Blockchain.html only forwards there.
 for entry in "${GAMES[@]}"; do
   src="${entry%%|*}"; dst="quartz/static/${entry##*|}"; name="${dst:t:r}"
   if [ ! -f "$src" ]; then

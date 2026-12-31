@@ -515,3 +515,12 @@ html.scroll-locked { overflow: hidden; }
   .agenda, .cal-key { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+/* The line under the Offers title has its space before the deal list arrives. */
+.deal-line { height: 22px; margin: -10px 0 18px; font-size: 13.5px; line-height: 22px; white-space: nowrap; }
+.deal-line b { color: var(--ink); font-weight: 650; }
+.deal-line .link { min-height: 22px; font-size: 13.5px; }
+.getting { color: var(--soft); text-align: center; padding-top: 34vh; }
+/* Backups: the card on Today. Answered, its buttons leave their space behind. */
+.keep-card h2 { margin-bottom: 4px; }
+.keep-card.answered .set-btns { visibility: hidden; }
+.gs-links { display: flex; gap: 28px; }

@@ -5,6 +5,7 @@ import { $, count, fmtDate, foldHTML, itemHTML, modal, money, still, toast, toda
 import { openView } from './load.js';
 import { rerenderCurrent, undoable } from './sync.js';
 import { PLAN_RANGE_KEY, bonusBeforeTax, dollars, isBusinessOffer, isLongTerm, planWindow, offerChecked, rankSettings, timeOverrides } from './rules.js';
+import { onPhoneTab } from './backup.js';
 import { accountFrom, backLabel, earnText, factsHTML, fmtMinutes } from './offers.js';
 
 // Time, best case and now: the ranking's minutes are the best case. A plan
@@ -129,11 +130,12 @@ export function getStartedHTML(){
   const step = (done, title, text, btn) => `<div class="gs-step${done ? ' step-done' : ''}"><span class="step-check${done ? ' on' : ''}" role="img" aria-label="${done ? 'Done' : 'Not done yet'}"></span><div><b>${title}</b><p class="soft">${text}</p>${btn}</div></div>`;
   return `<div class="list gs-card"><h2>Bank bonuses</h2>
     <p class="soft gs-lead">Banks pay you to open an account. This picks the good ones, fits them around your paychecks and tells you what to do next.</p>
+    ${onPhoneTab() && !had ? step(false, 'Put the app on your Home Screen', 'Do this first. The browser can erase what you enter here, and the Home Screen app starts with nothing in it.', `<button class="sec" data-action="showInstall">Show me how</button>`) : ''}
     ${step(paid, 'Your paycheck', 'How much it is and when it lands. Bonuses usually need part of it sent to the new bank.', `<button class="sec" data-action="show" data-a1="settings">Enter your pay</button>`)}
     ${step(had, 'Accounts you already have', "Open or recently closed ones, so it doesn't suggest a bank you can't get a bonus from again.", `<button class="sec" data-action="addAccount">Add an account</button>`)}
     ${step(false, 'Pick an offer', 'The ones that pay best for your time come first.', `<button class="sec" data-action="show" data-a1="offers">See offers</button>`)}
-    <p class="soft gs-keep">Everything stays on this device.${matchMedia('(display-mode: standalone)').matches ? '' : ` <button class="link" data-action="showInstall">Put the app on your Home Screen</button> so it isn't cleared.`}</p>
-    <button class="link gs-how" data-action="showHowItWorks">How it works</button></div>`;
+    <p class="soft gs-keep">Everything stays on this device.${matchMedia('(display-mode: standalone)').matches || onPhoneTab() ? '' : ` <button class="link" data-action="showInstall">Put the app on your Home Screen</button> so it isn't cleared.`}</p>
+    <div class="gs-links"><button class="link gs-how" data-action="showHowItWorks">How it works</button>${had ? '' : '<button class="link" data-action="openImportPicker">I have a backup</button>'}</div></div>`;
 }
 // Plain-language meanings, in one dialog.
 export function showHowItWorks(){
@@ -143,6 +145,7 @@ export function showHowItWorks(){
     ${item('A bank bonus', 'A bank pays you, often a few hundred dollars, for opening an account and using it the way the offer says. Usually that means sending part of your paycheck there. You wait for the bonus, then move your money back.')}
     ${item('Direct deposit', 'Pay your employer sends straight to a bank. Payroll can usually split it between accounts.')}
     ${item('What can go wrong', 'Miss a date, drop below the balance it asks for or close too soon, and you can lose the bonus or pay a fee. Bonuses are taxed. Opening many accounts at once can get you turned down.')}
+    ${item('The offers', 'One list for everyone, checked against the banks\' own pages about once a week. It covers offers someone in Indiana can open, plus nationwide ones. What you change or type here stays yours.')}
     ${item('Your plan', `Puts the best offers on dates that fit your paydays and never hold more than ${dollars(S.floatLimit)} at once. Accept adds one to your planned accounts. Ignore takes it out until its terms change.`)}
     ${item('Best pay for your time', 'The bonus after tax, less any fee and the savings interest your money misses, for the time it takes to open, use and close the account.')}`);
 }

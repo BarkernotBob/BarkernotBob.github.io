@@ -99,8 +99,8 @@ test("an account shows the offer's research apart from your notes", async ({ pag
   await d.getByRole('tab', { name: 'Terms' }).click()
   // Older accounts carry a copy of the research. That isn't his note.
   await expect(d.locator('#d_notes')).toHaveValue('')
-  await d.locator('[data-fold="research"] summary').click()
-  await expect(d.locator('[data-fold="research"] .prose')).toHaveText(offer.notes)
+  await d.locator('[data-fold="mynotes"] summary').click()
+  await expect(d.locator('[data-fold="mynotes"] .prose')).toHaveText(offer.notes)
 })
 
 test('More holds the rare actions; Money is out is recorded and can be undone', async ({ page }) => {

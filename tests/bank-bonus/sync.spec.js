@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test')
-const { bootSynced, goTab, accountPage, dialog } = require('./support/boot')
+const { bootSynced, goTab, accountPage, dialog, fixture } = require('./support/boot')
 
 // The other half of the data layer: with a token connected the app reads and
 // writes a private GitHub repo through the Contents API. Backed by the shared
@@ -50,7 +50,8 @@ test('Settings reports the connected repo, not local-only storage', async ({ pag
 // repo. Settings has no setup steps, email field or RSS feed any more, just a
 // button that runs the workflow once as a test.
 test('Settings sends a test of the daily email through the data repo workflow', async ({ page }) => {
-  const { errors } = await bootSynced(page)
+  const { errors } = await bootSynced(page, { prepare: (m) => m.injectRemote({
+    'db/config.json': JSON.stringify({ ...JSON.parse(fixture('config.json')), bankFeed: true }), 'feed/suggestions.json': '{"items": []}' }) })
   const dispatched = []
   await page.route('https://api.github.com/repos/testuser/bank-bonus-data/actions/workflows/daily-alert.yml/dispatches', (route, req) => {
     dispatched.push(JSON.parse(req.postData()))
@@ -67,12 +68,20 @@ test('Settings sends a test of the daily email through the data repo workflow', 
   expect(errors, errors.join('\n')).toEqual([])
 })
 
-test('without sync, Settings says to turn it on for the daily email', async ({ page }) => {
+test('synced to a repo without the morning run, Settings promises no emails either', async ({ page }) => {
+  await bootSynced(page)
+  await goTab(page, 'settings')
+  await expect(page.locator('#set-alerts')).toContainText("can't message you while it's closed")
+  await expect(page.getByRole('button', { name: 'Send me a test' })).toHaveCount(0)
+})
+
+test('without the morning run, Settings promises no emails', async ({ page }) => {
   const { bootApp } = require('./support/boot')
   await bootApp(page)
   await goTab(page, 'settings')
   const settings = page.locator('#section-settings')
-  await expect(settings).toContainText('set up the online backup below')
+  await expect(settings).toContainText("can't message you while it's closed")
+  await expect(settings).not.toContainText('email')
   await expect(settings).not.toContainText('RSS')
 })
 

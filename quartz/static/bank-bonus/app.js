@@ -3,9 +3,10 @@
    holds the click table. The rest is in one module per part, listed below in
    source order: store (saved keys and the shared data), ui, sync (GitHub and
    saving), load (tabs and loading), rules (deadlines, ranking, the plan), hood
-   (the plan and explainers), steps, opening, today, accounts, offers,
+   (the plan and explainers), steps, opening, today, accounts, offers, deals
+   (the open deal list),
    paycheck (paychecks and direct deposit planning), calendar, settings
-   (reports, settings, backup) and detail (the account screen).
+   (reports, settings, restoring), backup and detail (the account screen).
    Keep the import './x.js' lines one to a line and in that order:
    tools/app_loader.js in bank-bonuses joins the modules back up in that order
    to run the app's rules in Node.
@@ -22,10 +23,7 @@
    The local esc() this replaces did NOT escape the single quote; the shared
    one does. Read shared/text.js before reaching for it in a new place — it is
    safe for text and for quoted attribute values, and is NOT a fix for putting
-   data inside an inline handler.
-
-   starter-offers.js stays a classic script in index.html: it is
-   parser-blocking, so its global is set before this deferred module runs. ---- */
+   data inside an inline handler. ---- */
 import './store.js';
 import './ui.js';
 import './sync.js';
@@ -38,11 +36,13 @@ import './today.js';
 import './feed.js';
 import './accounts.js';
 import './offers.js';
+import './deals.js';
 import './paycheck.js';
 import './calendar.js';
 import './settings.js';
+import './backup.js';
 import './detail.js';
-import { hideToast, holdPlace, markPlace, reformatMoney, showShortcuts } from './ui.js';
+import { hideToast, holdPlace, markPlace, modal, reformatMoney, showShortcuts } from './ui.js';
 import { disconnectGitHub, reportSaveError, syncNow } from './sync.js';
 import { actedIn, init, show } from './load.js';
 import { ignoreOffer, showFloat, togglePlanInclude, unignoreOffer } from './rules.js';
@@ -53,8 +53,10 @@ import { keepOpen, markReminderDone, nudgeOnOpen } from './today.js';
 import { loadSpotted, spotNo, spotYes } from './feed.js';
 import { addAccount, closeSearch, movePlanned, openSearch, setPersonFilter, setSearch } from './accounts.js';
 import { addOffer, addWaiverRow, editOffer, editReopenRule, editTimeTotal, removeWaiverRow, viewOffer, waiverTypeChange } from './offers.js';
+import { retryDeals } from './deals.js';
 import { calDay, calNav, calToday } from './calendar.js';
-import { addPaycheckAmount, addPerson, enableNotifications, exportData, importData, removePaycheckAmount, removePerson, restoreVersion, saveSettings, setReportPerson, setSetting, showToken, testNotification } from './settings.js';
+import { addPaycheckAmount, addPerson, enableNotifications, importData, removePaycheckAmount, removePerson, restoreVersion, saveSettings, setReportPerson, setSetting, showToken, testNotification } from './settings.js';
+import { IPHONE_STEPS, backupLater, exportData, onPhoneTab } from './backup.js';
 import { autosaveDetail, backFromDetail, closeAccount, deleteDD, deleteReminder, detailMore, editAccount, editDetailTerms, newDD, newReminder, setDetailTab, suggestDD, tickDeposit, toggleReminderDetail, transferMoney } from './detail.js';
 
 // Load the data and open the last tab, then the count on the icon.
@@ -123,6 +125,7 @@ const ACTIONS = {
   addAccount: () => addAccount(),
   // Offers and the plan
   addOffer: () => addOffer(),
+  retryDeals: () => retryDeals(),
   viewOffer: (el, id, person) => viewOffer(id, person || null),
   openOffer: (el, id, person) => openChecklist(id, person || undefined),
   ignoreOffer: (el, id, person) => ignoreOffer(id, person || null),
@@ -138,7 +141,7 @@ const ACTIONS = {
   setPlanDates: () => setPlanDates(),
   acceptPlan: (el, key) => acceptPlan(key),
   showHowItWorks: () => showHowItWorks(),
-  showInstall: () => { show('settings'); requestAnimationFrame(() => { const s = document.getElementById('set-install'); if(s) s.scrollIntoView(); }); },
+  showInstall: () => { if(onPhoneTab()){ modal(`<h2>Put it on your Home Screen</h2>${IPHONE_STEPS}`); return; } show('settings'); requestAnimationFrame(() => { const s = document.getElementById('set-install'); if(s) s.scrollIntoView(); }); },
   // One account
   editAccount: (el, id) => editAccount(id),
   backFromDetail: () => backFromDetail(),
@@ -162,6 +165,7 @@ const ACTIONS = {
   enableNotifications: () => enableNotifications(),
   testNotification: () => testNotification(),
   exportData: () => exportData(),
+  backupLater: () => backupLater(),
   openImportPicker: () => document.getElementById('importFile').click(),
   restoreVersion: () => restoreVersion(),
   showToken: () => showToken(),
